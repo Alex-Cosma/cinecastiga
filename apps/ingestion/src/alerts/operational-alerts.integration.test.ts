@@ -11,6 +11,7 @@ describe.skipIf(!connection)('operational alerts',()=>{
   await q`truncate app.operational_alerts,app.processing_runs,app.collection_audit,core.quarantine,app.collection_requests`;
   await q`delete from auth.users where id like 'alert-fixture-%'`;
   await q`update app.collection_control set blocked_reason=null,paused=false,maintenance=false,paused_streams='[]' where id=1`;
+  await q`insert into app.document_collection_control(id,enabled) values(1,false) on conflict(id) do update set enabled=false,heartbeat_at=null`;
  });
  it('mails each incident once to verified admins and reopens a cleared collection stop',async()=>{
   const q=connection!.sql,sent:Parameters<SendAlert>[0][]=[];
@@ -91,6 +92,39 @@ describe.skipIf(!connection)('operational alerts',()=>{
   await q`insert into app.processing_runs(scheduled_day,scope,status,stage,control_revision,before_control,completed_at)
    values('2026-10-19','daily','ready','complete',1,'{}',now()-interval '1 hour')`;
   expect(await deliverOperationalAlerts(q,send,origin)).toBe(0);
+  expect(sent).toHaveLength(2);
+ });
+ it('warns once when the document worker stops giving a sign, and closes the incident when it comes back',async()=>{
+  const q=connection!.sql,sent:Parameters<SendAlert>[0][]=[];
+  const send:SendAlert=async m=>{sent.push(m);};
+  await q`insert into auth.users(id,name,email,email_verified,role) values('alert-fixture-1','Admin','admin@example.invalid',true,'admin')`;
+  const beat=(minutesAgo:number)=>q`update app.document_collection_control set heartbeat_at=now()-make_interval(mins=>${minutesAgo}) where id=1`;
+  const open=async()=>(await q`select count(*)::int n from app.operational_alerts where kind='documents-stalled' and resolved_at is null`)[0]!.n;
+  // Switched off, a silent worker is what was asked for.
+  await beat(600);
+  expect(await deliverOperationalAlerts(q,send,origin)).toBe(0);
+  // Switched on: a restart's few minutes are not an incident, seven silent minutes are.
+  await q`update app.document_collection_control set enabled=true where id=1`;
+  await beat(3);
+  expect(await deliverOperationalAlerts(q,send,origin)).toBe(0);
+  await beat(7);
+  expect(await deliverOperationalAlerts(q,send,origin)).toBe(1);
+  expect(sent[0]!.subject).toBe('Procesul de documente nu mai dă niciun semn de 6 minute');
+  expect(sent[0]!.text).toContain(`${origin}/admin/fisiere`);
+  // The same silence is one message, however long it lasts.
+  expect(await deliverOperationalAlerts(q,send,origin)).toBe(0);
+  expect(await open()).toBe(1);
+  // Maintenance stops the worker on purpose: nothing new, nothing closed.
+  await q`update app.collection_control set maintenance=true where id=1`;
+  expect(await deliverOperationalAlerts(q,send,origin)).toBe(0);
+  expect(await open()).toBe(1);
+  await q`update app.collection_control set maintenance=false where id=1`;
+  // The worker is back: the incident closes, and the next silence is a new one.
+  await beat(0);
+  expect(await deliverOperationalAlerts(q,send,origin)).toBe(0);
+  expect(await open()).toBe(0);
+  await beat(20);
+  expect(await deliverOperationalAlerts(q,send,origin)).toBe(1);
   expect(sent).toHaveLength(2);
  });
  it('retries a failed delivery a bounded number of times and never throws',async()=>{

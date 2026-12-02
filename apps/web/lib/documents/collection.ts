@@ -108,7 +108,8 @@ export const NETWORK_LANES=100,PROCESSING_SLOTS=[0,101,102,103];
 export function documentLaneCap(lanes:number,proxies:number,dataActive:boolean){
  return Math.max(0,Math.min(lanes,NETWORK_LANES,dataActive?Math.floor(proxies/2):proxies-20));
 }
-export async function runAutomaticCollector(sql:DbSql,shutdown:AbortSignal,work=runDocumentJob){
+/** `beat` is called at every turn of the loop: the worker script watches it and exits when the loop stops turning (watchdog.ts). */
+export async function runAutomaticCollector(sql:DbSql,shutdown:AbortSignal,work=runDocumentJob,beat:()=>void=()=>{}){
  const [enabled]=await sql`select enabled from app.document_collection_control where id=1`;
  if(!enabled?.enabled)return false;
  const owner=await sql.reserve(),q=owner as unknown as DbSql,stop=new AbortController(),abort=()=>stop.abort();
@@ -121,8 +122,10 @@ export async function runAutomaticCollector(sql:DbSql,shutdown:AbortSignal,work=
   if((await q`select id from app.document_jobs where batch_id is not null and status='running' limit 1`).length)return false;
   const recovered=await recoverAutomaticJobs(q);
   const manual=await q`update app.document_jobs set status='queued',retry_at=now()+interval '120 seconds',error='Reluare după repornirea workerului.' where not automatic and batch_id is null and status='running' returning id`;
+  beat();
   if(recovered||manual.length)await sleep(120000,undefined,{signal:stop.signal});
   while(!stop.signal.aborted){
+   beat();
    const [state]=await q`select c.*,s.paused source_paused,s.maintenance,s.blocked_reason,s.paused_streams,p.enabled proxy_enabled,pg_backend_pid() pid
     from app.document_collection_control c cross join app.collection_control s cross join app.collection_proxy_control p where c.id=1 and s.id=1 and p.id=1`;
    if(!state||state.pid!==lock.pid)throw Error('Document supervisor lost its database session.');

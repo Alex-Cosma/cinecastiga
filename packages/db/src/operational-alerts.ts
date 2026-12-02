@@ -78,6 +78,7 @@ export async function detectOperationalAlerts(q: DbSql, origin: string): Promise
     });
   }
   alerts.push(...await idleCollectionAlerts(q, admin));
+  alerts.push(...await documentWorkerAlerts(q, admin));
   // A global stop has no natural ID: one open incident until the block clears.
   const [control] = await q`select blocked_reason from app.collection_control where id=1`;
   if (control?.blocked_reason) {
@@ -120,6 +121,30 @@ async function idleCollectionAlerts(q: DbSql, admin: string): Promise<Operationa
     key: `collection-idle:collector:${new Date(since).toISOString()}:${reminder}`, kind: 'collection-idle',
     subject: `${reminder ? 'Reamintire: c' : 'C'}olectorul nu a mai făcut nicio cerere de ${Math.floor(hours)} ore`,
     body: `Ultima cerere: ${seen} (ora României).\n\nNu există nicio pauză sau blocaj în setări: probabil colectorul nu rulează (container oprit).\n\nMesajul se repetă la ${COLLECTOR_SILENT_HOURS} de ore cât timp colectorul tace. Verifică ${admin}.`,
+  }];
+}
+
+// The document worker's loop writes its heartbeat every second while the collection of documents is switched on. On
+// 1 December 2026 the loop stopped with its container still up, and requests for documents waited 17 hours unseen.
+// The worker now ends itself after ten silent minutes (apps/web/lib/documents/watchdog.ts) and Docker starts it
+// again; this message comes first, and stays open if the restart did not help. One incident per silence: its key is
+// the last heartbeat. Maintenance stops the worker on purpose and has the processing alerts.
+export const DOCUMENT_WORKER_SILENT_MINUTES = 6;
+
+async function documentWorkerAlerts(q: DbSql, admin: string): Promise<OperationalAlert[]> {
+  const [d] = await q`select d.enabled,c.maintenance,d.heartbeat_at,
+      coalesce(d.heartbeat_at<now()-make_interval(mins=>${DOCUMENT_WORKER_SILENT_MINUTES}),false) silent,
+      to_char(d.heartbeat_at at time zone 'Europe/Bucharest','DD.MM.YYYY HH24:MI') seen
+    from app.document_collection_control d cross join app.collection_control c where d.id=1 and c.id=1`;
+  if (!d || d.maintenance) return [];
+  if (!d.enabled || !d.silent) {
+    await q`update app.operational_alerts set resolved_at=clock_timestamp() where kind='documents-stalled' and resolved_at is null`;
+    return [];
+  }
+  return [{
+    key: `documents-stalled:${new Date(d.heartbeat_at).toISOString()}`, kind: 'documents-stalled',
+    subject: `Procesul de documente nu mai dă niciun semn de ${DOCUMENT_WORKER_SILENT_MINUTES} minute`,
+    body: `Ultimul semn: ${d.seen} (ora României).\n\nCererile de documente rămân în coadă până revine. Procesul se oprește singur după zece minute fără semn și Docker îl pornește din nou, cu coada păstrată.\n\nDacă starea din ${admin}/fisiere rămâne „Așteaptă serviciul de documente”, repornește containerul „documents” pe server.`,
   }];
 }
 
