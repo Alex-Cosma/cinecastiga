@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   FIRM_DUTY, PROFILE_FLAG_CODES, SCORE_FAMILY, familyStrength, familyStrengths, firmDutyCap, ramp, scoreBand, scoreCountCap,
   scoreOf, scoreOfCriteria, scorePoints, scoreValueCap, splitGroupRecurring, splitGroupWeight, strengthAbove, strengthCapacity,
-  strengthConcentration, strengthDependence, strengthRound, strengthSplit, strengthYearEnd, splitMateriality,
+  strengthConcentration, strengthDependence, strengthRound, strengthSplit, strengthYearEnd, splitMateriality, START_STRENGTH,
 } from "./profile-flags.js";
 
 // Values from the audit's simulation on the local copy (3 November 2026).
@@ -185,5 +185,20 @@ describe("risk score (rf-2026.22)", () => {
     expect(strengthCapacity({ ratio: null, implausible: false, young: false, zeroStaff: true })).toBe(1);
     expect(strengthCapacity({ ratio: 34, implausible: false, young: false, zeroStaff: false }, 1.4)).toBe(1.4); // B3: the evidence cap
     expect(ramp(5, [[1.5, 1], [3, 2], [10, 3]])).toBeCloseTo(2 + 2 / 7);
+  });
+
+  it("gives a firm at its start one level, alone 20 points, never more for having both signals (rf-2026.26)", () => {
+    expect(SCORE_FAMILY.da_first_month).toBe("start");
+    expect(SCORE_FAMILY.fin_young_reliance).toBe("start");
+    expect(PROFILE_FLAG_CODES.authority).not.toContain("fin_young_reliance");
+    expect(familyStrengths("supplier", { fin_young_reliance: START_STRENGTH }).start).toBe(1);
+    expect(familyStrengths("supplier", { da_first_month: START_STRENGTH, fin_young_reliance: START_STRENGTH }).start).toBe(1);
+    expect(familyStrengths("authority", { da_first_month: START_STRENGTH } as never).start).toBe(0);
+    expect(scoreOfCriteria("supplier", { fin_young_reliance: START_STRENGTH })).toBeCloseTo(20);
+    expect(scoreOfCriteria("supplier", { da_first_month: START_STRENGTH, fin_young_reliance: START_STRENGTH })).toBeCloseTo(20);
+    // It does not lift capacity out of "alone at half": only avoidance or a relationship does.
+    expect(scoreOfCriteria("supplier", { da_capacity: 2, fin_young_reliance: START_STRENGTH })).toBeCloseTo(100 * (1 - (1 - 0.2 * 1) * 0.8));
+    const pts = scorePoints("supplier", { da_first_month: START_STRENGTH, fin_young_reliance: START_STRENGTH });
+    expect((pts.da_first_month ?? 0) + (pts.fin_young_reliance ?? 0)).toBe(20);
   });
 });

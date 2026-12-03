@@ -224,8 +224,10 @@ describe("redesigned signal navigation", () => {
   it.each(["-1","1.5","Infinity","6"])("rejects invalid criteria %s", criteria=>{
     expect(parseSignalState({view:"cri",criteria}).criteria).toBeNull();
   });
-  it("caps the number of patterns at the role's criteria (5 institutions, 4 firms)",()=>{
-    expect(parseSignalState({view:"cri",rol:"supplier",criteria:"5"}).criteria).toBeNull();
+  it("caps the number of patterns at the role's criteria (5 institutions, 7 firms since rf-2026.26)",()=>{
+    expect(parseSignalState({view:"cri",rol:"supplier",criteria:"7"}).criteria).toBe(7);
+    expect(parseSignalState({view:"cri",rol:"supplier",criteria:"8"}).criteria).toBeNull();
+    expect(parseSignalState({view:"cri",rol:"authority",criteria:"6"}).criteria).toBeNull();
     expect(parseSignalState({view:"cri",criteria:"0"}).criteria).toBe(0);
   });
 });

@@ -51,7 +51,7 @@ const PAST_YEARS = 4;                     // a year against the one four years b
 const NO_NOTICE = "Negociere fara publicare prealabila";
 /** The signals a fact counts, and what one flagged subject is. A signal is a lead, never proof. */
 const SIGNALS: Record<string, "firms" | "institutions" | "records"> = {
-  net_shared_admin: "firms", fin_public_reliance: "firms", fin_tiny_staff: "firms", da_capacity: "firms", da_dependence: "firms",
+  net_shared_admin: "firms", fin_public_reliance: "firms", fin_young_reliance: "firms", fin_tiny_staff: "firms", da_capacity: "firms", da_dependence: "firms",
   da_year_end: "institutions", da_first_month_buyer: "institutions", da_split: "institutions", da_concentration: "institutions",
   da_round: "records", da_above_ceiling: "records", award_calloffs_over_ceiling: "records",
 };

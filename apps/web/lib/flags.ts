@@ -130,6 +130,7 @@ export const FLAG_META: Record<string, FlagMeta> = {
   da_first_month: {
     code: "da_first_month",
     title: "Contracte în prima lună de la înființare",
+    entityRule: "Achizițiile directe acceptate ale firmei, publicate în primele 30 de zile de la înmatricularea ei, însumează cel puțin 100.000 lei. În scor valorează o treaptă, oricât de mare e suma; împreună cu „Statul, client principal la început”, tot o treaptă.",
     subject: "supplier",
     short: "Achizițiile directe din primele 30 de zile de la înmatricularea firmei însumează cel puțin 100.000 lei.",
     description:
@@ -137,7 +138,7 @@ export const FLAG_META: Record<string, FlagMeta> = {
     rationale:
       "O firmă abia înființată nu are încă istoric de arătat. Merită verificat cum a fost aleasă, cine o conduce și cine a executat contractul.",
     caveat:
-      "Firma nouă poate fi a unui furnizor cu experiență: dovezile arată când un reprezentant legal al ei are și o firmă mai veche, furnizoare a statului. Circa unu din zece furnizori noi are prima achiziție în prima lună; semnalul pornește de la sumă, nu de la vârstă. Achiziția directă sub plafon este legală. Data înmatriculării vine din ultimul import ONRC, deci o firmă înființată după el nu este încă evaluată. Semnalul nu intră în scor.",
+      "Firma nouă poate fi a unui furnizor cu experiență: dovezile arată când un reprezentant legal al ei are și o firmă mai veche, furnizoare a statului. Circa unu din zece furnizori noi are prima achiziție în prima lună; semnalul pornește de la sumă, nu de la vârstă. Achiziția directă sub plafon este legală. Data înmatriculării vine din ultimul import ONRC, deci o firmă înființată după el nu este încă evaluată. Intră în scorul firmei ca o treaptă, împreună cu „Statul, client principal în primii ani de la înființare”: oricare dintre ele, sau amândouă, înseamnă o singură treaptă.",
   },
   da_first_month_buyer: {
     code: "da_first_month_buyer",
@@ -224,6 +225,20 @@ export const FLAG_META: Record<string, FlagMeta> = {
     caveat:
       "Firma poate lucra cu subcontractori sau colaboratori, care nu apar ca salariați ai ei. Dealerii și importatorii pot avea legitim puțini salariați. Numărul mediu de salariați nu măsoară singur capacitatea de execuție. Valorile sunt contractate, nu plăți efective; plafoanele acordurilor-cadru sunt excluse.",
   },
+  fin_young_reliance: {
+    code: "fin_young_reliance",
+    title: "Statul, client principal în primii ani de la înființare",
+    label: "Statul, client principal la început",
+    entityRule: "Într-unul din primii trei ani calendaristici ai firmei, achizițiile directe și cotele din contracte însumează cel puțin 250.000 lei și cel puțin 75% din cifra de afaceri din bilanțul aceluiași an. Un an fără bilanț, cum e anul în curs, nu se evaluează. În scor valorează o treaptă; împreună cu „Contracte în prima lună de la înființare”, tot o treaptă.",
+    subject: "supplier",
+    short: "Într-unul din primii trei ani de la înființare, valorile contractate cu statul sunt cel puțin 250.000 lei și cel puțin 75% din cifra de afaceri a anului.",
+    description:
+      "Într-unul din primii trei ani calendaristici ai firmei (anul înmatriculării la Registrul Comerțului și următorii doi), achizițiile directe și cotele din contracte înregistrate în acel an însumează cel puțin 250.000 lei și cel puțin 75% din cifra de afaceri din bilanțul aceluiași an. Vârsta se numără de la cea mai veche înmatriculare a CUI-ului (o mutare de sediu dă un număr nou, nu o firmă nouă). Un CUI se leagă de bilanțul MF și de ONRC doar când firma nu este indicată drept străină sau ONRC înregistrează numărul sub un nume asemănător.",
+    rationale:
+      "O firmă aflată la început, cu aproape toată activitatea din contracte publice, nu are încă alți clienți care să-i arate experiența. Merită verificat cum a fost aleasă, cine o conduce și la ce prețuri a vândut.",
+    caveat:
+      "Compară valori contractate cu cifra de afaceri, nu încasări cu venituri; un contract pe mai mulți ani poate duce raportul peste 100%. Multe firme pornesc legitim cu un client public. Un an se evaluează doar după ce firma își depune bilanțul, deci cazurile lui apar în vara următoare. Intră în scorul firmei ca o treaptă, împreună cu „Contracte în prima lună de la înființare”: oricare dintre ele, sau amândouă, înseamnă o singură treaptă.",
+  },
   fin_public_reliance: {
     code: "fin_public_reliance",
     title: "Valori contractate raportate la cifra de afaceri",
@@ -268,6 +283,7 @@ export const FLAG_ORDER = [
   "da_round",
   "da_above_ceiling",
   "da_first_month",
+  "fin_young_reliance",
   "da_first_month_buyer",
   "award_no_competition",
   "award_single_bid",

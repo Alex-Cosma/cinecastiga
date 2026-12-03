@@ -177,6 +177,22 @@ function headOf(d: SignalPageData): Head {
         },
       };
     }
+    // rf-2026.26 (owner, 3 December 2026): one of the firm's first three years.
+    case "fin_young_reliance": {
+      const ratio = numOf(e.ratio), firmYear = numOf(e.firm_year), year = numOf(e.year) ?? d.period;
+      const words = ratio === null ? "necunoscută" : ratio >= 1 ? `${ratioNumber(ratio)}×` : shareWords(ratio);
+      return {
+        title: ratio !== null && ratio >= 1
+          ? <>În {year}, contractele publice ale firmei au fost de {ratioNumber(ratio)} ori cifra ei de afaceri</>
+          : <>În {year}, contractele publice ale firmei au fost {words} din cifra ei de afaceri</>,
+        parties: <>{entity}{firmYear !== null ? ` · anul ${firmYear} de la înființare` : ""}</>,
+        value: {
+          amount: words, label: "valori contractate față de cifra de afaceri a anului",
+          notes: [<>{lei(e.public_total)} contractați · <span style={{ whiteSpace: "nowrap" }}>{lei(e.turnover)} cifră de afaceri{" "}
+            <InfoMark title="Pragul semnalului" text="În primii trei ani ai firmei: cel puțin 250.000 lei și 75% din cifra de afaceri a anului. Nu e partea încasărilor de la stat." /></span></>],
+        },
+      };
+    }
     case "net_shared_admin": {
       const firms = numOf(e.n_firms);
       // The firms with records at the institution (the ones the rule counts), else the group the registry links.
@@ -220,7 +236,7 @@ function Shares({ d }: { d: SignalPageData }) {
 
 /** The years a firm signal reads, marked in its balance sheets. */
 function signalYears(d: SignalPageData): number[] {
-  if (d.code === "fin_tiny_staff") return [Number(d.evidence.year ?? d.period)].filter(Number.isInteger);
+  if (d.code === "fin_tiny_staff" || d.code === "fin_young_reliance") return [Number(d.evidence.year ?? d.period)].filter(Number.isInteger);
   if (d.code === "fin_public_reliance" && Array.isArray(d.source.context.financials))
     return (d.source.context.financials as { year: unknown }[]).map((f) => Number(f.year)).filter(Number.isInteger);
   return [];

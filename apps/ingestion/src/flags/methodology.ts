@@ -51,6 +51,11 @@ import { FLAGS_METHODOLOGY_VERSION } from "@seap/db";
 //   weighted share of its DA value (level 2 at 8% as before, no corners, no cut under 1%), times a weight from 0.5 to 1
 //   by the same groups' share of everything it contracted, procedures too (splitMateriality): a large buyer whose groups
 //   are a sliver of its money keeps the lead at half. Firms unchanged; no other signal or rule changes.
+// rf-2026.26: fin_young_reliance (owner, 3 December 2026): a firm in its first three calendar years whose direct
+//   purchases and contract shares of one year are at least 250,000 lei and at least 75% of that year's turnover. It
+//   enters the firm's score in a new family, „firma la început”, with da_first_month, until now informative: either
+//   signal, or both, is one level (the mild variant the owner chose from the simulation of that day). Institutions
+//   unchanged; no other signal or rule changes.
 // The version itself lives in @seap/db, where the nightly scheduler reads it.
 export const METHODOLOGY_VERSION = FLAGS_METHODOLOGY_VERSION;
 
@@ -152,7 +157,7 @@ export const FLAG_DEFS: FlagDef[] = [
     rationale:
       "O firmă abia înființată nu are încă istoric de arătat. Merită verificat cum a fost aleasă, cine o conduce și cine a executat contractul.",
     caveat:
-      "Firma nouă poate fi a unui furnizor cu experiență: dovezile arată când un reprezentant legal al ei are și o firmă mai veche, furnizoare a statului. Circa unu din zece furnizori noi are prima achiziție în prima lună; semnalul pornește de la sumă, nu de la vârstă. Achiziția directă sub plafon este legală. Data înmatriculării vine din ultimul import ONRC, deci o firmă înființată după el nu este încă evaluată. Semnalul nu intră în scor.",
+      "Firma nouă poate fi a unui furnizor cu experiență: dovezile arată când un reprezentant legal al ei are și o firmă mai veche, furnizoare a statului. Circa unu din zece furnizori noi are prima achiziție în prima lună; semnalul pornește de la sumă, nu de la vârstă. Achiziția directă sub plafon este legală. Data înmatriculării vine din ultimul import ONRC, deci o firmă înființată după el nu este încă evaluată. Intră în scorul firmei ca o treaptă, împreună cu „Statul, client principal în primii ani de la înființare”: oricare dintre ele, sau amândouă, înseamnă o singură treaptă.",
   },
   {
     code: "da_first_month_buyer",
@@ -231,6 +236,17 @@ export const FLAG_DEFS: FlagDef[] = [
       "Merită verificat cum au fost îndeplinite contractele: personal propriu, subcontractori, echipamente sau revânzare de produse.",
     caveat:
       "Firma poate lucra cu subcontractori sau colaboratori, care nu apar ca salariați ai ei. Dealerii și importatorii pot avea legitim puțini salariați. Numărul mediu de salariați nu măsoară singur capacitatea de execuție. Valorile sunt contractate, nu plăți efective; plafoanele acordurilor-cadru sunt excluse.",
+  },
+  {
+    code: "fin_young_reliance",
+    title: "Statul, client principal în primii ani de la înființare",
+    subject: "supplier",
+    description:
+      "Într-unul din primii trei ani calendaristici ai firmei (anul înmatriculării la Registrul Comerțului și următorii doi), achizițiile directe și cotele din contracte înregistrate în acel an însumează cel puțin 250.000 lei și cel puțin 75% din cifra de afaceri din bilanțul aceluiași an. Vârsta se numără de la cea mai veche înmatriculare a CUI-ului (o mutare de sediu dă un număr nou, nu o firmă nouă). Un CUI se leagă de bilanțul MF și de ONRC doar când firma nu este indicată drept străină sau ONRC înregistrează numărul sub un nume asemănător.",
+    rationale:
+      "O firmă aflată la început, cu aproape toată activitatea din contracte publice, nu are încă alți clienți care să-i arate experiența. Merită verificat cum a fost aleasă, cine o conduce și la ce prețuri a vândut.",
+    caveat:
+      "Compară valori contractate cu cifra de afaceri, nu încasări cu venituri; un contract pe mai mulți ani poate duce raportul peste 100%. Multe firme pornesc legitim cu un client public. Un an se evaluează doar după ce firma își depune bilanțul, deci cazurile lui apar în vara următoare. Intră în scorul firmei ca o treaptă, împreună cu „Contracte în prima lună de la înființare”: oricare dintre ele, sau amândouă, înseamnă o singură treaptă.",
   },
   {
     code: "fin_public_reliance",

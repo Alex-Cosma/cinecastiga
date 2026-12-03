@@ -28,17 +28,19 @@ const buyer = {
 const input = (evidence: Record<string, unknown>, partnerName: string | null = null) => ({ id: "1", partnerId: partnerName ? "9" : null, partnerName, period: "2023", evidence, records: [] });
 
 describe("contracte în prima lună de la înființare (rf-2026.24)", () => {
-  it("has its two names, on the firm and on the institution, outside the score", () => {
+  it("has its two names, on the firm (in its score since rf-2026.26) and on the institution (outside the score)", () => {
     expect(flagLabel("da_first_month")).toBe("Contracte în prima lună de la înființare");
     expect(flagLabel("da_first_month_buyer")).toBe("Contracte cu firme în prima lună de la înființare");
     expect(FLAG_META.da_first_month!.subject).toBe("supplier");
     expect(FLAG_META.da_first_month_buyer!.subject).toBe("authority");
     expect(FLAG_ORDER).toContain("da_first_month");
     expect(FLAG_ORDER).toContain("da_first_month_buyer");
-    // Informative: neither is a criterion of the risk score.
-    expect([...RISK_CRITERIA.supplier, ...RISK_CRITERIA.authority] as string[]).not.toContain("da_first_month");
+    // Owner, 3 December 2026: the firm's signal is a criterion of its score, in the family „firma la început”; the
+    // institution's reverse of the same fact stays informative.
+    expect(RISK_CRITERIA.supplier as readonly string[]).toContain("da_first_month");
+    expect(RISK_CRITERIA.authority as readonly string[]).not.toContain("da_first_month");
     expect([...RISK_CRITERIA.supplier, ...RISK_CRITERIA.authority] as string[]).not.toContain("da_first_month_buyer");
-    expect(FLAG_META.da_first_month!.caveat).toContain("nu intră în scor");
+    expect(FLAG_META.da_first_month!.caveat).toContain("Intră în scorul firmei ca o treaptă");
     expect(FLAG_META.da_first_month_buyer!.caveat).toContain("nu intră în scor");
   });
 

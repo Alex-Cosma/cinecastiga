@@ -95,10 +95,10 @@ export async function readSignalEvidence(sql: DbSql, id: string): Promise<Source
   } else if (["award_concentration", "award_dependence"].includes(code)) {
     records = await readContractEvidence(sql, sql`ct.closing_value > 0 and ct.authority_id is not null and ct.supplier_id is not null
       and ${flag.subject_type === "authority" ? sql`ct.authority_id = ${flag.subject}` : sql`ct.supplier_id = ${flag.subject}`}`);
-  } else if (["fin_tiny_staff", "fin_public_reliance"].includes(code)) {
+  } else if (["fin_tiny_staff", "fin_public_reliance", "fin_young_reliance"].includes(code)) {
     const financials = await sql`select f.year, f.employees, f.net_turnover::text turnover
       from reference.company_financials f join core.entities ent on ent.cui_canonical = f.cui where ent.id = ${flag.subject} and ${cuiCorroborated(sql, "ent")}
-        and ${code === "fin_tiny_staff" ? sql`f.year::text = ${flag.period}` : sql`f.net_turnover > 0`}`;
+        and ${code === "fin_public_reliance" ? sql`f.net_turnover > 0` : sql`f.year::text = ${flag.period}`}`;
     context.financials = financials;
     const years = financials.map(row => Number(row.year));
     if (years.length) records = [

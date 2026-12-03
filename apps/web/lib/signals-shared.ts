@@ -63,7 +63,7 @@ export function parseSignalState(params: Record<string, string | undefined>): Si
   if (view === "signals" && (subject === "authority" || subject === "supplier")) role = subject;
   const criteriaValue = Number(params.criteria);
   const criteria = view === "cri" && params.criteria !== undefined && /^\d+$/.test(params.criteria)
-    && Number.isSafeInteger(criteriaValue) && criteriaValue <= (role === "authority" ? 5 : 4) ? criteriaValue : null;
+    && Number.isSafeInteger(criteriaValue) && criteriaValue <= RISK_CRITERIA[role].length ? criteriaValue : null;
   const sort = RISK_SORTS.includes(params.sort as RiskGroupSort) ? params.sort as RiskGroupSort : "cri";
   const p = Number(params.p ?? 0);
   return { view, criteria, code, role, county, page: Number.isSafeInteger(p) && p >= 0 ? p : 0,

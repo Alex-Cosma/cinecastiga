@@ -1,5 +1,5 @@
 import {
-  PROFILE_FLAG_CODES, SCORE_BAND_MIN, SCORE_MIN_DAS, firmDutyCap, scoreCountCap, scoreOfCriteria, scorePoints, scoreValueCap,
+  PROFILE_FLAG_CODES, SCORE_BAND_MIN, SCORE_MIN_DAS, START_STRENGTH, firmDutyCap, scoreCountCap, scoreOfCriteria, scorePoints, scoreValueCap,
   splitGroupWeight, strengthAbove, strengthCapacity, strengthConcentration, strengthDependence, strengthRound, strengthSplit,
   strengthYearEnd, type DbSql, type FamilyContext, type ProfileFlagCode, type ProfileFlagRole,
 } from "@seap/db";
@@ -115,6 +115,10 @@ export interface ProfileMeasures {
   dependence: { share: number; partnerShare: number; partner: string } | null;
   capacity: { year: number; ratio: number | null; turnover: number | null; turnoverYear: number | null; value: number;
     employees: number | null; implausible: boolean; young: boolean; zeroStaff: boolean }[];
+  /** Firms (rf-2026.26): the case of contracts in the first month from the registration (da_first_month). */
+  firstMonth?: { total: number; count: number; ageDays: number | null } | null;
+  /** Firms (rf-2026.26): the years, among the first three, with most of the turnover contracted with the state. */
+  youngReliance?: { year: number; ratio: number; value: number; turnover: number; firmYear: number }[];
 }
 
 export interface ProfileScore {
@@ -192,6 +196,17 @@ export function scoreProfile(m: ProfileMeasures): ProfileScore {
       x.da_capacity = xCap;
       facts.da_capacity = { year: best.year, ratio: best.ratio == null ? null : Math.round(best.ratio * 10) / 10, turnover: best.turnover,
         turnoverYear: best.turnoverYear, value: best.value, employees: best.employees, implausible: best.implausible, young: best.young, zeroStaff: best.zeroStaff };
+    }
+    // rf-2026.26 (owner, 3 December 2026): a firm at its start. Either signal is one level; the facts keep the size.
+    if (m.firstMonth) {
+      x.da_first_month = START_STRENGTH;
+      facts.da_first_month = { total: Math.round(m.firstMonth.total), count: m.firstMonth.count, ageDays: m.firstMonth.ageDays };
+    }
+    if (m.youngReliance?.length) {
+      // The year said is the one with the largest value among the years that qualify.
+      const top = m.youngReliance.reduce((a, b) => (b.value > a.value ? b : a));
+      x.fin_young_reliance = START_STRENGTH;
+      facts.fin_young_reliance = { year: top.year, ratio: r4(top.ratio), value: Math.round(top.value), turnover: Math.round(top.turnover), firmYear: top.firmYear, years: m.youngReliance.length };
     }
     if (m.dependence) {
       x.da_dependence = strengthDependence(m.dependence.share, m.dependence.partnerShare, countCap);
@@ -332,6 +347,7 @@ export async function measureProfiles(q: DbSql, opts: ScoreOptions): Promise<Pro
   const relation = (await q`
     select flag_code, subject_id::text eid, partner_id::text partner, evidence
     from core.flags where flag_code in ('da_concentration', 'da_dependence', 'da_capacity')
+      or (flag_code in ('da_first_month', 'fin_young_reliance') and subject_type = 'supplier')
   `) as unknown as Row[];
 
   const prof = new Map<string, ProfileMeasures>();
@@ -339,7 +355,7 @@ export async function measureProfiles(q: DbSql, opts: ScoreOptions): Promise<Pro
     prof.set(key(p["role"], p["eid"]), {
       eid: String(p["eid"]), role: p["role"] as ProfileFlagRole, n: num(p["n"]), v: num(p["v"]), total: num(p["total"]),
       regime: (p["regime"] as string | null) ?? null, utility: Boolean(p["utility"]), inhouse: Boolean(p["inhouse"]),
-      above: null, groups: [], round: null, december: null, concentration: null, dependence: null, capacity: [],
+      above: null, groups: [], round: null, december: null, concentration: null, dependence: null, capacity: [], firstMonth: null, youngReliance: [],
     });
   }
   for (const r of above) {
@@ -368,6 +384,12 @@ export async function measureProfiles(q: DbSql, opts: ScoreOptions): Promise<Pro
     } else if (r["flag_code"] === "da_dependence") {
       const m = prof.get(key("supplier", r["eid"]));
       if (m) m.dependence = { share: num(e["top_authority_pct"]), partnerShare: num(e["authority_share"]), partner: String(r["partner"]) };
+    } else if (r["flag_code"] === "da_first_month") {
+      const m = prof.get(key("supplier", r["eid"]));
+      if (m) m.firstMonth = { total: num(e["total"]), count: num(e["count"]), ageDays: e["age_days"] == null ? null : num(e["age_days"]) };
+    } else if (r["flag_code"] === "fin_young_reliance") {
+      const m = prof.get(key("supplier", r["eid"]));
+      if (m) m.youngReliance!.push({ year: num(e["year"]), ratio: num(e["ratio"]), value: num(e["public_total"]), turnover: num(e["turnover"]), firmYear: num(e["firm_year"]) });
     } else {
       const m = prof.get(key("supplier", r["eid"]));
       if (m) m.capacity.push({

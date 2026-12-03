@@ -100,6 +100,7 @@ function measureOf(sql: DbSql, code: string): ReturnType<DbSql> | null {
     case "da_concentration": return sql`100 * ${n("top_supplier_pct")}`;
     case "da_dependence": return sql`100 * ${n("top_authority_pct")}`;
     case "da_capacity": return sql`${n("ratio")}`;
+    case "fin_young_reliance": return sql`100 * ${n("ratio")}`;
     case "da_first_month": case "da_first_month_buyer": return sql`${n("age_days")}`;
     default: return null;
   }

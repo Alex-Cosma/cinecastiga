@@ -49,7 +49,19 @@ export const SIGNAL_GUIDANCE: Record<RiskCriterion, SignalGuidance> = {
     check: "Dacă firma avea oameni și cifră de afaceri pentru ce a vândut.",
     explain: "Subcontractori, o firmă nouă al cărei bilanț nu e încă publicat.",
   },
+  // rf-2026.26 (owner, 3 December 2026): a firm at its start.
+  da_first_month: {
+    check: "Cum a fost aleasă o firmă abia înființată și cine o conduce.",
+    explain: "Firma nouă a unui furnizor cu experiență, o reorganizare.",
+  },
+  fin_young_reliance: {
+    check: "Cum a fost aleasă firma și la ce prețuri a vândut.",
+    explain: "Un prim client public, un contract pe mai mulți ani semnat într-un singur an.",
+  },
 };
+
+/** „primul”, „al doilea”, „al treilea” year of a firm. */
+const FIRM_YEAR = ["", "primul", "al doilea", "al treilea"] as const;
 
 /**
  * What was found, as a sentence: "De 4 ori, aceeași firmă a primit …". Falls
@@ -93,6 +105,12 @@ export function signalSentence(code: RiskCriterion, part: ScorePart, role: RiskR
       return part.share == null ? null
         : `${pct(n(part.share))} din ce vinde firma prin achiziții directe${part.value != null ? `, ${formatRon(n(part.value))},` : ""} vine de la o singură instituție; pentru ea, firma înseamnă ${pct(n(part.partnerShare))} din achizițiile directe.`
           + (part.capture === true ? " Firma vinde și peste capacitatea ei." : "");
+    case "da_first_month":
+      return part.total == null ? null
+        : `În primele 30 de zile de la înființare, firma a câștigat ${countWords(n(part.count), "achiziție directă", "achiziții directe")} de ${formatRon(n(part.total))}.`;
+    case "fin_young_reliance":
+      return part.value == null || part.ratio == null ? null
+        : `În ${n(part.year)}, ${FIRM_YEAR[n(part.firmYear)] ?? `al ${formatInt(n(part.firmYear))}-lea`} an al firmei, valorile contractate cu statul (${formatRon(n(part.value))}) au fost ${pct(n(part.ratio))} din cifra ei de afaceri.`;
     default:
       return null;
   }

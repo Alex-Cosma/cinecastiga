@@ -37,6 +37,14 @@
  * just under the ceiling expects at least 0.5 and needs 5 / 8 records for
  * levels 2 / 3; a firm's buyer-duty cap holds the whole family; repeated
  * medical supplies (CPV 33) and small recurring orders are not splitting.
+ *
+ * rf-2026.26 (owner decisions of 3 December 2026): a fifth family for firms,
+ *   start     (firma la început)     da_first_month, fin_young_reliance     cap 1
+ * A firm with contracts in its first month, or one that in its first three
+ * years contracted with the state at least 75% of its turnover, has one
+ * level, whichever and however many of the two it has: the owner chose the
+ * mild variant, in which such a firm alone reads 20 ("slab") and no profile
+ * climbs a band by this family's size. The size stays in the evidence.
  */
 /**
  * The methodology of the signals and the risk score, stamped on every flag
@@ -44,7 +52,7 @@
  * publication records it; when it differs, the next scheduled run is full
  * (processing.ts), since a daily run keeps the previous risk.
  */
-export const FLAGS_METHODOLOGY_VERSION = 'rf-2026.25';
+export const FLAGS_METHODOLOGY_VERSION = 'rf-2026.26';
 
 /**
  * Buyers reviewed by hand (owner decision S6 of 5 November 2026), by CUI:
@@ -65,7 +73,7 @@ export const BUYER_REGIME_OVERRIDES: readonly { cui: string; regime: 'classic' |
 
 export const PROFILE_FLAG_CODES = {
   authority: ['da_split', 'da_round', 'da_year_end', 'da_concentration', 'da_above_ceiling'],
-  supplier: ['da_split', 'da_round', 'da_dependence', 'da_above_ceiling', 'da_capacity'],
+  supplier: ['da_split', 'da_round', 'da_dependence', 'da_above_ceiling', 'da_capacity', 'da_first_month', 'fin_young_reliance'],
 } as const;
 export type ProfileFlagRole = keyof typeof PROFILE_FLAG_CODES;
 export type ProfileFlagCode = (typeof PROFILE_FLAG_CODES)[ProfileFlagRole][number];
@@ -76,19 +84,20 @@ export const PROFILE_FLAGS_APPLICABLE = {
   supplier: PROFILE_FLAG_CODES.supplier.length,
 } as const;
 
-export type ScoreFamily = 'avoid' | 'relation' | 'calendar' | 'capacity';
-export const SCORE_FAMILIES: readonly ScoreFamily[] = ['avoid', 'relation', 'calendar', 'capacity'];
+export type ScoreFamily = 'avoid' | 'relation' | 'calendar' | 'capacity' | 'start';
+export const SCORE_FAMILIES: readonly ScoreFamily[] = ['avoid', 'relation', 'calendar', 'capacity', 'start'];
 /** The family of each criterion. */
 export const SCORE_FAMILY: Record<ProfileFlagCode, ScoreFamily> = {
   da_above_ceiling: 'avoid', da_split: 'avoid', da_round: 'avoid',
   da_concentration: 'relation', da_dependence: 'relation',
   da_year_end: 'calendar',
   da_capacity: 'capacity',
+  da_first_month: 'start', fin_young_reliance: 'start',
 };
 /** The most a family can count, per role. */
 export const SCORE_FAMILY_CAP: Record<ProfileFlagRole, Record<ScoreFamily, number>> = {
-  authority: { avoid: 4, relation: 2, calendar: 1.25, capacity: 0 },
-  supplier: { avoid: 4, relation: 3, calendar: 0, capacity: 3 },
+  authority: { avoid: 4, relation: 2, calendar: 1.25, capacity: 0, start: 0 },
+  supplier: { avoid: 4, relation: 3, calendar: 0, capacity: 3, start: 1 },
 };
 /** Inside a family, each criterion after the strongest adds this share of its strength. */
 export const SCORE_FAMILY_REST = 0.4;
@@ -346,6 +355,13 @@ export function strengthCapacity(m: { ratio: number | null; implausible: boolean
   return capped(x, gate);
 }
 
+/**
+ * A firm at its start (rf-2026.26, owner decision of 3 December 2026): contracts in its first month, or most of its
+ * turnover contracted with the state in one of its first three years. Either is one level; the family's cap of 1
+ * keeps both together at one level too.
+ */
+export const START_STRENGTH = 1;
+
 /** A family's strength: its strongest criterion plus 0.4 of the others, at most the cap. */
 export function familyStrength(xs: readonly number[], cap: number): number {
   const s = xs.filter((x) => x > 0).sort((a, b) => b - a);
@@ -367,7 +383,7 @@ export interface FamilyContext {
 
 /** The families' strengths of one profile's criteria (capacity alone at half, a firm's buyer duty capped). */
 export function familyStrengths(role: ProfileFlagRole, x: Strengths, ctx: FamilyContext = {}): Record<ScoreFamily, number> {
-  const out = { avoid: 0, relation: 0, calendar: 0, capacity: 0 } as Record<ScoreFamily, number>;
+  const out = { avoid: 0, relation: 0, calendar: 0, capacity: 0, start: 0 } as Record<ScoreFamily, number>;
   for (const f of SCORE_FAMILIES) {
     const xs = (PROFILE_FLAG_CODES[role] as readonly ProfileFlagCode[]).filter((c) => SCORE_FAMILY[c] === f).map((c) => x[c] ?? 0);
     out[f] = familyStrength(xs, SCORE_FAMILY_CAP[role][f]);

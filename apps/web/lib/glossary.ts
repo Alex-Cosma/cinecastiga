@@ -280,7 +280,7 @@ export const GLOSSARY = {
   },
   "criterii-risc": {
     title: "Tiparele riscului",
-    text: "Cinci tipare la instituții și cinci la firme, din achizițiile directe acceptate ale întregii arhive, în patru familii. Fiecare adaugă puncte după cât de pronunțat e; o familie singură ajunge cel mult la 80. Un semnal de verificat, nu o dovadă.",
+    text: "Cinci tipare la instituții și șapte la firme, mai ales din achizițiile directe acceptate ale întregii arhive, în cinci familii. Fiecare adaugă puncte după cât de pronunțat e; o familie singură ajunge cel mult la 80. Un semnal de verificat, nu o dovadă.",
   },
   // Ask's verification (fact_check-2, final fact_check §4.1, §4.4): its third verdict and its line "Concurență".
   "acord-cadru": {

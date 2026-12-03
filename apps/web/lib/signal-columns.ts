@@ -20,6 +20,7 @@ export const SIGNAL_MEASURES: Readonly<Record<string, SignalMeasure>> = {
   da_concentration: { label: "Ponderea ei", unit: "%" },
   da_dependence: { label: "Ponderea lui", unit: "%" },
   da_capacity: { label: "Față de cifra de afaceri", unit: "×" },
+  fin_young_reliance: { label: "Față de cifra de afaceri", unit: "%" },
   da_first_month: { label: "Prima achiziție", unit: "zile" },
   da_first_month_buyer: { label: "Prima achiziție", unit: "zile" },
 };

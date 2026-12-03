@@ -137,7 +137,7 @@ export function caseUnitNouns(code: string): readonly [string, string] {
     case "da_split": return ["grup", "grupuri"];
     case "da_round": return ["sumă", "sume"];
     case "da_above_ceiling": return ["achiziție", "achiziții"];
-    case "da_year_end": case "da_capacity": case "fin_tiny_staff": return ["an", "ani"];
+    case "da_year_end": case "da_capacity": case "fin_tiny_staff": case "fin_young_reliance": return ["an", "ani"];
     case "award_no_competition": case "award_single_bid": case "award_calloffs_over_ceiling": return ["procedură", "proceduri"];
     case "net_shared_admin": return ["legătură", "legături"];
     case "da_first_month_buyer": return ["firmă", "firme"];

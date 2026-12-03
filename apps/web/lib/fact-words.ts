@@ -129,6 +129,7 @@ function domainWords(d: Record<string, unknown>): string {
 /** What a signal's count says: the unit after the figure and the sentence that continues it. */
 const SIGNAL_WORDS: Record<string, { many: string; statement: string; context?: (d: Record<string, unknown>) => string }> = {
   net_shared_admin: { many: "firme", statement: "au un reprezentant legal comun cu o altă firmă care a câștigat de la aceeași instituție." },
+  fin_young_reliance: { many: "firme", statement: "au contractat cu statul, într-unul din primii lor trei ani, cel puțin 75% din cât e cifra lor de afaceri din acel an." },
   fin_public_reliance: { many: "firme", statement: "au câștigat din achiziții publice, într-un an, cel puțin 75% din cât e toată cifra lor de afaceri." },
   fin_tiny_staff: { many: "firme", statement: "cu cel mult 5 salariați au câștigat, într-un an, cel puțin 2 milioane de lei din achiziții publice." },
   da_capacity: { many: "firme", statement: "au câștigat prin achiziții directe, într-un an, de cel puțin 1,5 ori cifra lor de afaceri, sau 500.000 de lei fără niciun angajat." },

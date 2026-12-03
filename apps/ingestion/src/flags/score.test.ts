@@ -114,6 +114,28 @@ describe("scoreProfile", () => {
     expect(scoreProfile(measures({ groups: [{ ...medical, cpvClass: "4521" }] })).score).toBeGreaterThan(0);
   });
 
+  it("counts a firm at its start as one level, whichever of the two signals it has, and keeps their facts (rf-2026.26)", () => {
+    const young = [{ year: 2024, ratio: 0.8, value: 300_000, turnover: 375_000, firmYear: 2 }, { year: 2025, ratio: 0.93, value: 357_677, turnover: 384_156, firmYear: 3 }];
+    const one = scoreProfile(measures({ ...firm, n: 56, v: 931_869, youngReliance: young }));
+    expect(one).toMatchObject({ score: 20, codes: ["fin_young_reliance"] });
+    // The year said is the one with the largest value; the family's size is not the ratio's.
+    expect(one.parts["fin_young_reliance"]).toMatchObject({ x: 1, pts: 20, year: 2025, ratio: 0.93, value: 357_677, turnover: 384_156, firmYear: 3, years: 2 });
+    const first = scoreProfile(measures({ ...firm, n: 12, v: 400_000, firstMonth: { total: 1_250_000, count: 3, ageDays: 11 } }));
+    expect(first).toMatchObject({ score: 20, codes: ["da_first_month"] });
+    expect(first.parts["da_first_month"]).toMatchObject({ x: 1, pts: 20, total: 1_250_000, count: 3, ageDays: 11 });
+    // Both together are still one level, their points adding up to the same score.
+    const both = scoreProfile(measures({ ...firm, n: 56, v: 931_869, youngReliance: young, firstMonth: { total: 150_000, count: 2, ageDays: 20 } }));
+    expect(both.score).toBe(20);
+    expect(both.codes).toEqual(["da_first_month", "fin_young_reliance"]);
+    expect(Object.values(both.parts).reduce((a, p) => a + Number(p["pts"]), 0)).toBe(20);
+    // Beside another family it combines as any family does: 100 × (1 − (1 − 0.2 × 2) × (1 − 0.2)).
+    const beside = scoreProfile(measures({ ...firm, n: 40, v: 2_000_000, youngReliance: young, dependence: { share: 0.925, partnerShare: 0.3, partner: "3" } }));
+    expect(beside.scoreRaw).toBeCloseTo(100 * (1 - (1 - 0.2 * Number(beside.parts["da_dependence"]!["x"])) * 0.8), 2);
+    // Under 10 direct purchases there is no score, as for every criterion; an institution has no such family.
+    expect(scoreProfile(measures({ ...firm, n: 9, v: 931_869, youngReliance: young })).score).toBe(0);
+    expect(scoreProfile(measures({ youngReliance: young, firstMonth: { total: 150_000, count: 2, ageDays: 20 } })).score).toBe(0);
+  });
+
   it("notes the regime of an association, and gives a private buyer no score (rf-2026.22, S10)", () => {
     expect(scoreProfile(measures({ regime: "association", round: { o: 8, e: 0 } })).note).toBe("association");
     expect(scoreProfile(measures({ regime: "private_buyer", round: { o: 40, e: 1 } }))).toMatchObject({ score: 0, codes: [], note: "private_buyer" });

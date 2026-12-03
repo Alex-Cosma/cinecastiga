@@ -70,6 +70,11 @@ export function caseMeter(code: string, evidence: Record<string, unknown> | null
       const sheet = e.implausible === true ? "cifră de afaceri nerealistă" : turnover > 0 ? `cifra de afaceri de ${formatRon(turnover)}` : "cifra de afaceri";
       return r > 0 ? { value: ratioWords(r), note: `${countWords(num(e.da_count), "achiziție directă", "achiziții directe")} · ${sheet}${year ? ` (bilanț ${year})` : ""}`, bar: null, tip: [] } : null;
     }
+    // rf-2026.26: how much of the year's turnover the firm contracted with the state, and which of its years it was.
+    case "fin_young_reliance": {
+      const r = num(e.ratio), turnover = num(e.turnover);
+      return r > 0 ? { value: r >= 1 ? ratioWords(r) : pctWords(r), note: `${r >= 1 ? "cifra de afaceri" : "din cifra de afaceri"}${turnover > 0 ? ` de ${formatRon(turnover)}` : ""} · anul ${formatInt(num(e.firm_year))} al firmei`, bar: null, tip: [] } : null;
+    }
     // A firm's first month (rf-2026.24): how soon after its registration the first direct award came, against the window.
     case "da_first_month": case "da_first_month_buyer": {
       if (e.age_days == null) return null;

@@ -219,6 +219,9 @@ export function riskEvidenceLine(code: string, evidence: Record<string, unknown>
       return `${s("year")}: ${c("employees", "salariat", "salariați")} în medie · ${money("total")} în achiziții înregistrate.`;
     case "fin_public_reliance":
       return `Raport valori contractate / cifră de afaceri: ${pct("ratio")} (${money("public_total")} / ${money("revenue_total")}, ${c("years", "an", "ani")} cu bilanț). Nu reprezintă ponderea încasărilor de la stat.`;
+    case "fin_young_reliance":
+      // rf-2026.26: one of the firm's first three years, both channels against that year's turnover.
+      return `${s("year")}, anul ${s("firm_year")} al firmei: ${money("public_total")} contractați cu statul, din care ${money("da_total")} prin ${c("da_count", "achiziție directă", "achiziții directe")} · cifră de afaceri ${money("turnover")} · ${pct("ratio")}. Nu reprezintă ponderea încasărilor de la stat.`;
     case "net_shared_admin":
       // A name that ends in a full stop („… S.A.”) ends the sentence (UX audit bug: „S.A..”).
       return `${s("person")} apare ca reprezentant legal pentru ${c("n_firms", "firmă", "firme")} cu ${money("combined")} în achiziții înregistrate la ${s("authority").replace(/\s+$/, "").replace(/\.+$/, "")}.${onrcRoleNote(evidence)}`;
@@ -277,6 +280,8 @@ export function riskListLine(code: string, evidence: Record<string, unknown> | n
       return { text: `${c("employees", "salariat", "salariați")} în medie.`, mark: null };
     case "fin_public_reliance":
       return { text: `Raport valori contractate / cifră de afaceri: ${n("ratio") === null ? "pondere necunoscută" : `${Math.round(n("ratio")! * 100)}%`} (${money("public_total")} / ${money("revenue_total")}, ${c("years", "an", "ani")} cu bilanț).`, mark: null };
+    case "fin_young_reliance":
+      return { text: `Anul ${s("firm_year")} al firmei: ${n("ratio") === null ? "pondere necunoscută" : `${Math.round(n("ratio")! * 100)}%`} din cifra de afaceri (${money("public_total")} / ${money("turnover")}).`, mark: null };
     case "net_shared_admin":
       return { text: `${s("person")} apare ca reprezentant legal pentru ${c("n_firms", "firmă", "firme")}.${onrcRoleNote(evidence)}`, mark: null };
   }

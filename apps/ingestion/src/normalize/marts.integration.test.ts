@@ -41,8 +41,8 @@ function isolatedSql(connection: DbSql, prefix: string): DbSql {
 }
 
 const tables = {
-  core: ["risk_thresholds", "contracts", "awards", "contract_winners", "entities", "cpv_codes", "direct_acquisitions", "notices", "ted_lot_results", "ted_notices", "flags"],
-  marts: ["cui_corroborations", "contract_value_review", "contract_notice_frameworks", "contract_transactions_held", "contract_identity_exclusions", "contract_identity_archives", "contract_identity_members", "contract_identity_decisions", "contract_identity_candidates", "contract_identity_observations", "national_stats", "spend_by_type", "spend_by_cpv", "spend_by_county", "entity_profile", "entity_top_partners", "top_entities", "authority_concentration", "contract_transactions", "contract_competition", "da_transactions", "data_coverage"],
+  core: ["risk_thresholds", "contracts", "awards", "contract_winners", "entities", "cpv_codes", "direct_acquisitions", "da_items", "notices", "ted_lot_results", "ted_notices", "flags"],
+  marts: ["cui_corroborations", "contract_value_review", "contract_notice_frameworks", "contract_transactions_held", "contract_identity_exclusions", "contract_identity_archives", "contract_identity_members", "contract_identity_decisions", "contract_identity_candidates", "contract_identity_observations", "national_stats", "spend_by_type", "spend_by_cpv", "spend_by_county", "entity_profile", "entity_top_partners", "top_entities", "authority_concentration", "contract_transactions", "contract_competition", "da_transactions", "entity_packages", "data_coverage"],
   // uat: the December comparison's institution kinds (rf-2026.18, flags/score.ts authorityKindSql).
   reference: ["authority_uat", "uat", "company_financials", "company_reps", "onrc_firm"],
   raw: ["raw_documents"],
@@ -703,7 +703,9 @@ describe("ONRC and MF joins only through a corroborated CUI", () => {
           values (${threshold.key},${threshold.validFrom + "T00:00:00Z"},${threshold.validTo ? threshold.validTo + "T00:00:00Z" : null},${threshold.valueNum},'fixture')`;
       }
       for (const [key, value] of Object.entries({ fin_tiny_min_value: 1, fin_reliance_min_public: 1,
-        fin_reliance_min_turnover: 1, fin_reliance_min_ratio: 0.1, net_admin_min_total: 1 })) {
+        fin_reliance_min_turnover: 1, fin_reliance_min_ratio: 0.1, net_admin_min_total: 1,
+        // rf-2026.26: a firm in its first three years (12, registered in 2024) against an old one (11).
+        fin_young_min_public: 1, fin_young_min_ratio: 0.4 })) {
         await q`insert into core.risk_thresholds (key,valid_from,value_num) values (${key},'2020-01-01',${value})`;
       }
       // 10: Italian firm whose partita IVA passes the CUI checksum; ONRC holds an
@@ -722,6 +724,8 @@ describe("ONRC and MF joins only through a corroborated CUI", () => {
         ('J2','13328043','COMPANIA NATIONALA DE TRANSPORT AL ENERGIEI ELECTRICE "TRANSELECTRICA" SA','2026-09-01'),
         ('J3','12','FURNIZOR EXEMPLU SRL','2026-09-01'),
         ('J4','16853659','MEGASPEED TRANS SRL','2026-09-01')`;
+      // The registration year is read from the number (firm-registry.ts): 12 is of 2024, 11 of 2010.
+      await q`update reference.onrc_firm set j_number = case cui when '12' then 'J40/123/2024' else 'J40/55/2010' end where cui in ('12','13328043')`;
       await q`insert into reference.company_financials (cui,year,category,source_vintage,employees,net_turnover)
         select cui, year, 'fixture', year, 1, 1000 from unnest(array['1152147','13328043','12','16853659']) cui, unnest(array[2024,2025]) year`;
       await q`insert into reference.company_reps (j_number,cui,person_key,person_name,calitate,birth_date,snapshot_date)
@@ -756,6 +760,11 @@ describe("ONRC and MF joins only through a corroborated CUI", () => {
         where flag_code=${code} order by subject_id, period`).map(r => r["id"]);
       expect(await subjects("fin_tiny_staff")).toEqual(["11", "11", "12"]);
       expect(await subjects("fin_public_reliance")).toEqual(["11", "12"]);
+      // rf-2026.26: only the firm registered in 2024, for 2025, its second year: 500 lei of direct purchases against a
+      // turnover of 1,000. The firm of 2010 with the same figures is not at its start.
+      expect(await subjects("fin_young_reliance")).toEqual(["12"]);
+      expect((await q`select period, evidence from core.flags where flag_code='fin_young_reliance'`)[0]).toMatchObject({ period: "2025",
+        evidence: { year: 2025, firm_year: 2, registered_year: 2024, public_total: 500, da_total: 500, da_count: 1, turnover: 1000, ratio: 0.5 } });
       expect(await subjects("net_shared_admin")).toEqual(["11", "12"]);
       const [shared] = await q`select evidence from core.flags where flag_code='net_shared_admin' and subject_id=11`;
       expect(shared?.["evidence"]).toMatchObject({ n_firms: 2 });

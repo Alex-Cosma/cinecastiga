@@ -14,6 +14,8 @@ describe("risk score on the pages", () => {
     const cases: [ProfileFlagRole, Record<string, number>][] = [
       ["authority", { da_split: 1.51, da_round: 1.17 }], ["authority", { da_split: 2.51, da_concentration: 2.24 }],
       ["authority", { da_split: 3, da_year_end: 1, da_round: 1.81, da_concentration: 2.15 }], ["supplier", { da_dependence: 2, da_capacity: 1.5 }],
+      // rf-2026.26: a firm at its start, one signal alone, both, and beside another family.
+      ["supplier", { fin_young_reliance: 1 }], ["supplier", { da_first_month: 1, fin_young_reliance: 1 }], ["supplier", { da_split: 2, da_first_month: 1 }],
     ];
     for (const [role, x] of cases) {
       const pts = scorePoints(role, x);

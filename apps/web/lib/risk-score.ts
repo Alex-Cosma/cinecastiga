@@ -13,7 +13,7 @@ import { formatInt, formatRon } from "./format";
 /** The criteria of the score, per role, in the order a profile lists them. */
 export const RISK_CRITERIA = {
   authority: ["da_split", "da_round", "da_year_end", "da_concentration", "da_above_ceiling"],
-  supplier: ["da_split", "da_round", "da_dependence", "da_above_ceiling", "da_capacity"],
+  supplier: ["da_split", "da_round", "da_dependence", "da_above_ceiling", "da_capacity", "da_first_month", "fin_young_reliance"],
 } as const;
 export type RiskRole = keyof typeof RISK_CRITERIA;
 export type RiskCriterion = (typeof RISK_CRITERIA)[RiskRole][number];
@@ -193,5 +193,10 @@ export function riskFact(code: RiskCriterion, part: ScorePart, role?: RiskRole):
       if (part.implausible === true) return `${n(part.year)}: cifră de afaceri ${formatRon(n(part.turnover))}, ${formatRon(n(part.value))} în achiziții directe${young}`;
       return `${n(part.year)}: achiziții directe de ${ratioWords(n(part.ratio))}× cifra de afaceri (${formatRon(n(part.turnover))})${young}`;
     }
+    // rf-2026.26 (owner, 3 December 2026): a firm at its start; either is one level of the score, the size is said here.
+    case "da_first_month":
+      return `${formatRon(n(part.total))} în prima lună de la înființare · ${countWords(n(part.count), "achiziție directă", "achiziții directe")}`;
+    case "fin_young_reliance":
+      return `${n(part.year)}, anul ${n(part.firmYear)} al firmei: ${formatRon(n(part.value))} contractați cu statul, ${pct(n(part.ratio))} din cifra de afaceri (${formatRon(n(part.turnover))})`;
   }
 }

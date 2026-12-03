@@ -83,6 +83,13 @@ const DEFAULTS: Record<string, number> = {
   // the firm's entire net turnover. Ratio can legitimately exceed 1 (framework
   // ceilings, multi-year contracts) — that's why we sum across years first.
   fin_reliance_min_ratio: 0.75,
+  // rf-2026.26 (owner, 3 December 2026): fin_young_reliance, a firm in its first three calendar years (the year of
+  // its registration and the two after) whose direct purchases and contract shares of one year are at least
+  // 250,000 lei and at least 75% of that year's turnover.
+  fin_young_years: 3,
+  fin_young_min_public: 250_000,
+  fin_young_min_ratio: 0.75,
+  fin_young_sev_ref: 1_000_000,
   fin_reliance_min_public: 1_000_000,
   fin_reliance_min_turnover: 250_000,
   // ── shared-administrator network (ONRC reps) ───────────────────────────────
@@ -609,6 +616,46 @@ async function buildFlags(
     where rev_total >= ${finRelMinTurnover}::numeric
       and pub_total >= ${finRelMinPublic}::numeric
       and pub_total / rev_total >= ${finRelMinRatio}::float8
+  `;
+
+  // ── fin_young_reliance: in its first years, most of the turnover contracted with the state ──
+  // rf-2026.26 (owner decisions of 3 December 2026): per supplier-year, both channels, against the balance sheet
+  // of the same year through a corroborated CUI (as da_capacity: a year without its balance sheet is not judged,
+  // so a year's cases appear when the firms file, the summer after). The age is in calendar years from the oldest
+  // ONRC registration of the CUI (marts.entity_profile.registered_year); a foreign firm has none.
+  const youngYears = await t("fin_young_years");
+  const youngMinPublic = await t("fin_young_min_public");
+  const youngMinRatio = await t("fin_young_min_ratio");
+  const youngSevRef = await t("fin_young_sev_ref");
+  await sql`
+    insert into core.flags (subject_type, subject_id, flag_code, period, triggered, severity, evidence, methodology_version)
+    with ${pubYearCte},
+    reg as (
+      select entity_id eid, registered_year from marts.entity_profile
+      where role = 'supplier' and registered_year is not null
+    ),
+    y as (
+      select distinct on (t.eid, t.y) t.eid, t.y, t.val, f.net_turnover ca, f.employees, reg.registered_year
+      from tot t
+      join reg on reg.eid = t.eid and t.y between reg.registered_year and reg.registered_year + ${youngYears}::int - 1
+      join fin f on f.eid = t.eid and f.y = t.y and f.net_turnover > 0
+      where t.val >= ${youngMinPublic}::numeric and t.val / f.net_turnover >= ${youngMinRatio}::float8
+      order by t.eid, t.y, f.net_turnover desc
+    )
+    select 'supplier', y.eid, 'fin_young_reliance', y.y::text, true,
+      least(1, y.val / ${youngSevRef}::numeric),
+      jsonb_build_object('year', y.y, 'public_total', y.val, 'da_total', d.v, 'da_count', d.n, 'turnover', y.ca,
+        'ratio', round((y.val / y.ca)::numeric, 4), 'registered_year', y.registered_year,
+        'firm_year', y.y - y.registered_year + 1, 'employees', y.employees), ${V}
+    from y
+    cross join lateral (
+      select coalesce(sum(da.closing_value), 0) v, count(*)::int n
+      from core.direct_acquisitions da
+      where da.supplier_entity_id = y.eid and da.state = 'Oferta acceptata'
+        and da.supplier_entity_id is distinct from da.authority_entity_id
+        and da.closing_value > 0 and da.closing_value <= ${maxPlausible}::numeric
+        and da.finalization_date is not null and extract(year from da.finalization_date)::int = y.y
+    ) d
   `;
 
   // ── net_shared_admin: sibling firms of one person milking one authority ────

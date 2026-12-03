@@ -28,14 +28,17 @@ describe("the signals of a profile", () => {
   it("are the risk score's criteria and the build's codes, in one order for the build, the score and the cloud", () => {
     // rf-2026.20: „Peste cifra de afaceri” (da_capacity) counts in a firm's score but is no signal of the cloud: the
     // cloud's records (scatter-records.ts) have no definition for it. The cloud keeps the other criteria, in order.
-    const cloudOf = (role: "authority" | "supplier") => RISK_CRITERIA[role].filter((code) => code !== "da_capacity");
+    // rf-2026.26: the same for a firm at its start (da_first_month, fin_young_reliance), facts about its age and its
+    // balance sheet, not about the direct purchases the cloud draws.
+    const outside: readonly string[] = ["da_capacity", "da_first_month", "fin_young_reliance"];
+    const cloudOf = (role: "authority" | "supplier") => RISK_CRITERIA[role].filter((code) => !outside.includes(code));
     for (const role of ["authority", "supplier"] as const) {
       expect([...SCATTER_FLAGS_BY_ROLE[role]]).toEqual(cloudOf(role));
       expect(scatterFlagsOf(role)).toEqual(cloudOf(role));
       expect([...PROFILE_FLAG_CODES[role]]).toEqual([...RISK_CRITERIA[role]]);
       expect(PROFILE_FLAGS_APPLICABLE[role]).toBe(RISK_CRITERIA[role].length);
     }
-    expect(RISK_CRITERIA.supplier).toContain("da_capacity");
+    for (const code of outside) expect(RISK_CRITERIA.supplier).toContain(code);
     expect([...SCATTER_FLAGS].sort()).toEqual([...new Set([...cloudOf("authority"), ...cloudOf("supplier")])].sort());
     expect([...SCATTER_FLAGS].sort()).toEqual([...SCATTER_FLAG_ORDER].sort());
     // „Finalizare rapidă” no longer counts (owner decision, 1 November 2026).
