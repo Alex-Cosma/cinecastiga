@@ -391,6 +391,9 @@ export const daTransactions = martsSchema.table(
      *  always a data-entry typo (unit price with a thousands separator). Row
      *  counts; its VALUE is excluded from sums and warned about in the UI. */
     valueSuspect: boolean("value_suspect").notNull().default(false),
+    /** „Pachet fără detalii” (owner, 3 December 2026; src/opaque-packages.ts): goods bought as packages, whose
+     *  products and prices the record does not show. A description, not a signal; the value counts as any other. */
+    package: boolean("package").notNull().default(false),
   },
   (t) => [
     index("da_tx_authority_idx").on(t.authorityId, t.finalizationDate),

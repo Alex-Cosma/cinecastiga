@@ -848,6 +848,13 @@
       "when": 1795708800000,
       "tag": "0120_contract_notice_frameworks",
       "breakpoints": true
+    },
+    {
+      "idx": 121,
+      "version": "7",
+      "when": 1796256000000,
+      "tag": "0121_opaque_packages",
+      "breakpoints": true
     }
   ]
 }

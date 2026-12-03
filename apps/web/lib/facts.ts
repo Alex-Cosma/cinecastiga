@@ -24,7 +24,7 @@ export const FACT_POOL_MAX = 300;
 export const FACT_TEXT_MAX = 320;
 
 /** The order of the proposals in the console: what is about the whole country before what names one institution. */
-const RECIPE_ORDER = ["firms_one_client", "institutions_one_firm", "top_firms_share", "year_total", "december", "da_per_day", "first_month", "single_bidder",
+const RECIPE_ORDER = ["firms_one_client", "institutions_one_firm", "top_firms_share", "year_total", "december", "da_per_day", "packages", "first_month", "single_bidder",
   "archive_value", "archive_records", "year_vs_past", "da_share_count", "top_buyers_share", "firms_active", "foreign_share", "no_notice", "zero_staff", "new_firms",
   "busiest_day_contracts", "busiest_day_da", "local_firms", "signal", "domain_year", "foreign_country",
   "biggest_buyer", "largest_contract", "one_firm_majority", "most_da", "many_buyers", "pair_contracts", "per_capita_town"];

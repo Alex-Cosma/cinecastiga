@@ -530,3 +530,7 @@
 .ent-risk-why{margin:8px 0 0;font-size:13.5px;line-height:1.5;color:var(--ink2);max-width:34ch}
 /* polish L14: the years card's title is a year and a sum: „mld. lei” keeps its lower case (the card's caps are for words) */
 .ent-years-tip.tipcard .tipcard-t{text-transform:none;letter-spacing:.02em}
+
+/* „Pachet fără detalii” in the records table (owner, 3 December 2026): a description under the row's object, in the
+   site's amber, never the signals' colours. */
+.ent-tx .package-tag{margin-top:3px}

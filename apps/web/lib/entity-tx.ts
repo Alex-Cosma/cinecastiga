@@ -1,5 +1,5 @@
 import { canonicalEntityId, contractKind, createDb, type DbSql } from "@seap/db";
-import { NO_SIGNAL, SINGLE_BIDDER, txColumns } from "./entity-tx-columns";
+import { NO_PACKAGE, NO_SIGNAL, PACKAGE, SINGLE_BIDDER, txColumns } from "./entity-tx-columns";
 import type { DaTx, Role } from "./marts";
 import { facetOf, normalizedPattern, unionOf, type Binding, type Channel, type FacetRequest, type FilterSource } from "./table-filters/server/query";
 import type { Facet, FilterState } from "./table-filters/types";
@@ -73,6 +73,11 @@ function daSignals(sql: DbSql): Binding {
   };
 }
 
+/** A direct purchase of goods written as packages, or not (owner, 3 December 2026). */
+function daPackage(sql: DbSql): Binding {
+  return { kind: "list", value: sql`case when t.package then ${PACKAGE}::text else ${NO_PACKAGE}::text end` };
+}
+
 /** A contract's lead: a single reported offer, or none. */
 function contractSignals(sql: DbSql): Binding {
   return {
@@ -95,13 +100,13 @@ export function entityTxSource(sql: DbSql, id: string, role: Role): FilterSource
       name: "directe",
       from: sql`marts.da_transactions t`,
       where: sql`${s.own} = ${id} and t.closing_value > 0 and t.closing_value <= ${VALUE_CAP}`,
-      bindings: { ...shared, tip: { kind: "constant", value: "directe" }, semnale: daSignals(sql) },
+      bindings: { ...shared, tip: { kind: "constant", value: "directe" }, semnale: daSignals(sql), pachet: daPackage(sql) },
     },
     {
       name: "excluse",
       from: sql`marts.da_transactions t`,
       where: sql`${s.own} = ${id} and (t.closing_value is null or t.closing_value <= 0 or t.closing_value > ${VALUE_CAP})`,
-      bindings: { ...shared, tip: { kind: "constant", value: "excluse" }, semnale: daSignals(sql) },
+      bindings: { ...shared, tip: { kind: "constant", value: "excluse" }, semnale: daSignals(sql), pachet: daPackage(sql) },
       optIn: "tip",
     },
     {
@@ -110,7 +115,7 @@ export function entityTxSource(sql: DbSql, id: string, role: Role): FilterSource
       from: sql`(select x.*, false value_held from marts.contract_transactions x
         union all select h.*, true from marts.contract_transactions_held h) t left join core.contracts cc on cc.id = t.contract_id`,
       where: sql`${s.own} = ${id} and t.closing_value > 0`,
-      bindings: { ...shared, tip: { kind: "constant", value: "contracte" }, semnale: contractSignals(sql) },
+      bindings: { ...shared, tip: { kind: "constant", value: "contracte" }, semnale: contractSignals(sql), pachet: { kind: "constant", value: NO_PACKAGE } },
     },
   ];
   return { columns: txColumns(role === "authority"), channels };
@@ -125,14 +130,14 @@ function projection(sql: DbSql, role: Role, channel: Channel): Fragment {
       t.finalization_date, array[]::text[] da_flags,
       t.procedure_type, t.ca_notice_id, t.is_single_bidder single_bidder,
       cc.ca_notice_contract_id nat_id, false value_suspect,
-      t.n_winners, t.contract_value_full, ${contractKind(sql, "cc")} financial_kind, t.value_held`;
+      t.n_winners, t.contract_value_full, ${contractKind(sql, "cc")} financial_kind, t.value_held, false package`;
   }
   return sql`'da' src, t.sicap_da_id::text rid, t.da_code code, ${s.partnerName} cp_name, ${s.partnerId} cp_id,
     t.county, t.cpv_code, t.cpv_name, t.estimated_value_ron, t.closing_value,
     t.finalization_date, t.da_flags,
     null::text procedure_type, null::bigint ca_notice_id, null::boolean single_bidder,
     null::bigint nat_id, t.value_suspect,
-    null::int n_winners, null::numeric contract_value_full, null::text financial_kind, false value_held`;
+    null::int n_winners, null::numeric contract_value_full, null::text financial_kind, false value_held, t.package`;
 }
 
 export interface TxPage {
@@ -255,6 +260,7 @@ export async function getEntityTransactions(entityId: string, role: Role, q: TxP
       singleBidder: (r["single_bidder"] as boolean | null) ?? null,
       natId: r["nat_id"] != null ? String(r["nat_id"]) : null,
       valueSuspect: Boolean(r["value_suspect"]),
+      package: r["package"] === true,
       valueHeld: r["value_held"] === true,
       nWinners: r["n_winners"] != null ? Number(r["n_winners"]) : null,
       contractValueFull: r["contract_value_full"] != null ? Number(r["contract_value_full"]) : null,

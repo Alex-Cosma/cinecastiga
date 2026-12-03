@@ -120,6 +120,8 @@ export default async function Acquisition({ params }: { params: Promise<{ id: st
         namedByProducts ? <span key="t">fără titlu în SEAP <Term tip title="Fără titlu în SEAP" text="Titlul lipsește în SEAP; numim achiziția după primele ei produse, cu cuvintele instituției. Categoria CPV e în Datele achiziției." /></span>
           : !d.title && d.cpvName && <span key="t">titlu din categoria CPV <Term tip id="titlu-cpv" /></span>,
         // An accepted offer is the default state (a refused one has its own row); the code is in Sources (Z7-07, Z7-29).
+        // Goods written as packages (owner, 3 December 2026): said beside the kind, explained on a tap. Not a signal.
+        x.package && <span key="p"><Term tip hold="box" id="pachet-fara-detalii" className="package-tag">Pachet fără detalii</Term></span>,
         d.finalizedAt ? `Finalizată ${formatCalendarDate(d.finalizedAt)}` : d.publishedAt ? `Publicată ${formatCalendarDate(d.publishedAt)}` : null,
         purchase && state.kind !== "accepted" ? state.label : null]}
       actions={<>
@@ -154,7 +156,7 @@ export default async function Acquisition({ params }: { params: Promise<{ id: st
       <table className="record-items">
         <thead><tr><th scope="col">Produs sau serviciu</th><th scope="col" className="record-num">Cantitate</th><th scope="col">Unitate</th><th scope="col" className="record-num" data-only="complet">Preț unitar</th><th scope="col" className="record-num">Total</th></tr></thead>
         <tbody>{x.items.map((it, i) => { const total = lineTotal(it.quantity, it.unitPriceRon); return <tr key={i} className={i >= 10 ? "record-item-later" : undefined}>
-          <td>{it.name ?? "Denumire neprecizată"}{(() => {
+          <td>{it.name ?? "Denumire neprecizată"}{x.package && <span className="record-package-line">Conținutul și prețurile pe produs nu sunt în SEAP.</span>}{(() => {
             // The line's price per kilogram, litre or piece beside its product's median that year (unit prices, owner 11 November 2026).
             const p = prices[it.itemId];
             if (!p) return null;

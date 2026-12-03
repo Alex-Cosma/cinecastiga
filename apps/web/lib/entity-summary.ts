@@ -32,6 +32,11 @@ export interface SummaryInput {
    * Contracts the value review holds out of the total (above 1 mld. lei and not admitted, or excluded by an
    * administrator as a probable error: owner, 26 November 2026), largest first. The page's table lists them, marked.
    */
+  /**
+   * Goods written in SEAP as packages (owner, 3 December 2026; lib/entity-packages.ts): given only when their share of
+   * the goods bought or sold directly in those years is worth a line. `href` opens the table of records with them.
+   */
+  packages?: { from: number; to: number; goodsValue: number; packageN: number; packageValue: number; href: string } | null | undefined;
   aboveCap?: { count: number; totalExact: string; rows: readonly { natId: string; title: string | null; contractNo: string | null; valueRonExact: string }[] } | undefined;
 }
 
@@ -132,6 +137,21 @@ function withPreposition(prep: "prin" | "din", phrase: string): string {
   return prep === "din" && /^(un|o) /.test(phrase) ? `dintr-${phrase}` : `${prep} ${phrase}`;
 }
 
+/**
+ * One line under the top: „24% din valoarea produselor cumpărate direct în 2025–2026 e în pachete fără detalii ·
+ * 211 achiziții, 1,94 mil. lei · Vezi în tabel ↓”. A description of the records, not a signal.
+ */
+export function packagesSentence(role: SummaryInput["role"], p: SummaryInput["packages"]): Segment[] | null {
+  if (!p || !(p.goodsValue > 0) || p.packageN <= 0) return null;
+  return [
+    { text: shareLabel(p.packageValue / p.goodsValue), strong: true },
+    ` din valoarea produselor ${role === "authority" ? "cumpărate" : "vândute"} direct în ${p.from}–${p.to} e în `,
+    { text: "pachete fără detalii", tip: "pachet-fara-detalii" },
+    ` · ${roCount(p.packageN, "o achiziție", "achiziții")}, ${formatRon(String(p.packageValue))} · `,
+    { text: "Vezi în tabel ↓", href: p.href },
+  ];
+}
+
 export function composeEntitySummary(input: SummaryInput): EntitySummary | null {
   const total = Number(input.totalExact);
   if (!Number.isFinite(total) || total <= 0 || input.nDa + input.nContracts === 0) return null;
@@ -173,6 +193,9 @@ export function composeEntitySummary(input: SummaryInput): EntitySummary | null 
     sentences.push(consortium);
     notes.push(consortium);
   }
+
+  const packages = packagesSentence(input.role, input.packages);
+  if (packages) notes.push(packages);
 
   const subjects: SummaryBar[] = input.divisions.slice(0, 3).map((d) => {
     const share = Number(d.valueExact) / total;

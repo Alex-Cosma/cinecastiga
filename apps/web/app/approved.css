@@ -261,3 +261,9 @@
 /* Polish 20 Nov (L13): in the dark theme the search field's step shadow is darker than the page, not a lighter second border. */
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .d-search>form{box-shadow:0 4px 0 rgb(0 0 0 / .28)}}
 :root[data-theme="dark"] .d-search>form{box-shadow:0 4px 0 rgb(0 0 0 / .28)}
+
+/* „Pachet fără detalii” (owner, 3 December 2026): goods written in SEAP as packages. A description of the record, not
+   a signal: the site's amber, a tag that explains itself on a tap (Term). Shared by the purchase page and the tables. */
+.package-tag{display:inline-flex;align-items:center;padding:2px 9px;border:0;border-radius:6px;background:var(--amber-soft);color:var(--amber-ink);font:600 12.5px/1.4 var(--body);white-space:nowrap;cursor:help}
+.package-tag.sm{padding:1px 7px;font-size:12px}
+.record-package-line{display:block;margin-top:3px;font-size:12.5px;line-height:1.5;color:var(--muted)}

@@ -179,6 +179,13 @@ const RECIPES: Record<string, Recipe> = {
     context: `${int(d.n)} într-un an, în medie ${int(d.average)} lei fiecare; împreună, ${money(n(d.total))}.`,
     linkHref: inYears(NATIONAL_DA_COUNT_SPEC, year(d)), linkLabel: "Vezi achizițiile directe",
   }),
+  // Owner, 3 December 2026: goods written in SEAP as packages. A description of the records, said without a verdict.
+  packages: (d) => ({
+    figure: factPercent(n(d.share)), unit: null,
+    statement: `din valoarea produselor cumpărate direct în ${year(d)}${d.partial ? ", până acum," : ""} e trecută în SEAP ca „pachet”, fără produse și fără prețuri.`,
+    context: `${int(d.packages)} din ${roCount(n(d.n), "o achiziție", "achiziții")} de produse; împreună, ${money(n(d.packageTotal))}.`,
+    linkHref: null, linkLabel: null,
+  }),
   most_da: (d) => ({
     figure: int(d.n), unit: unitOf(n(d.n), "achiziții directe"),
     statement: `a făcut ${name(d.authority)} în ${year(d)}.`,
@@ -389,6 +396,7 @@ const CHARTS: Record<string, (d: Record<string, unknown>) => FactChart | null> =
   institutions_one_firm: (d) => ({ kind: "share", share: n(d.share), label: `${int(d.majority)} din ${roCount(n(d.institutions), "o instituție", "instituții")} cu peste 10 mil. lei, ${ALL_YEARS}` }),
   top_firms_share: (d) => ({ kind: "share", share: n(d.top10), label: `10 din ${roCount(n(d.firms), "o firmă", "firme")}` }),
   december: (d) => ({ kind: "share", share: n(d.share), label: `${factPercent(n(d.share))} din tot ce s-a contractat în ${year(d)}` }),
+  packages: (d) => ({ kind: "share", share: n(d.share), label: `${money(n(d.packageTotal))} din ${money(n(d.total))} în produse cumpărate direct, ${year(d)}` }),
   one_firm_majority: (d) => ({ kind: "share", share: n(d.share), label: majoritySums(d) }),
   single_bidder: (d) => ({ kind: "share", share: n(d.share), label: `${int(d.single)} din ${int(d.known)} contracte cu număr de oferte cunoscut` }),
   domain_year: (d) => ({ kind: "share", share: n(d.share), label: `${factPercent(n(d.share))} ${ofCountryYear(d)}` }),

@@ -140,6 +140,8 @@ export interface AcquisitionContext {
   flags: RecordFlag[];
   /** marts.da_transactions.value_suspect (implausible against the estimate); null when not in the mart. */
   valueSuspect: boolean | null;
+  /** „Pachet fără detalii” (marts.da_transactions.package): goods written as packages, without products or prices. */
+  package: boolean;
   /** core.da_items, raw (units are not standard). Only for acquisitions whose SICAP detail was collected. */
   items: {
     /** core.da_items.id: the key of its compared price (marts.unit_price_lines.item_id). */

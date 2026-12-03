@@ -18,6 +18,13 @@ export type TxType = keyof typeof TX_TYPES;
 export const SINGLE_BIDDER = "un_ofertant";
 export const NO_SIGNAL = "fara";
 
+/**
+ * „Pachet fără detalii” (owner, 3 December 2026): a filter without a funnel of its own. The line under the entity's
+ * top opens the table with it, and the band above the table shows it with its ✕. A description, not a signal.
+ */
+export const PACKAGE = "da";
+export const NO_PACKAGE = "nu";
+
 /** A signal the table can filter rows by: one marked on direct acquisitions, not a yearly or entity-wide pattern. */
 export const rowFlag = (code: string): boolean => FLAG_META[code]?.subject === "da" || code === "da_split";
 
@@ -52,6 +59,8 @@ function columns(isAuth: boolean): TableColumns {
     { key: "valoare", kind: "range", label: "Valoare", chip: "valoare", param: "valoare", unit: "lei" },
     // Only the column's own codes: an unknown one in the address is left out, never a filter that empties the table.
     { key: "semnale", kind: "options", label: "Semnale", chip: "", param: "sem", valuePattern: SIGNAL_CODE, labels: SIGNAL_LABELS },
+    { key: "pachet", kind: "options", label: "Pachet", chip: "", param: "pachet", valuePattern: /^(da|nu)$/,
+      labels: { [PACKAGE]: "pachete fără detalii", [NO_PACKAGE]: "fără pachete" } },
   ];
 }
 

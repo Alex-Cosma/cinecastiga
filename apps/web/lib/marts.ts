@@ -316,6 +316,8 @@ export interface DaTx {
   natId: string | null;
   /** Recorded value implausible (>2M or ≥100× estimate) — UI warns. */
   valueSuspect: boolean;
+  /** A direct purchase of goods written as packages, without products or prices (marts.da_transactions.package). */
+  package?: boolean;
   /** A contract held out of the totals by the value review (owner, 26 November 2026): listed, marked, never summed. */
   valueHeld?: boolean;
   /** Contract rows: published winners. >1 means closingValue is an equal-split share. */

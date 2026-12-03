@@ -333,6 +333,11 @@ export const GLOSSARY = {
     title: "Angajați",
     text: "Din ultimul bilanț depus la Ministerul Finanțelor, nu din anul atribuirii. Firmele fără bilanț (străine, PFA, înființate recent) nu intră în nicio bandă.",
   },
+  // Owner, 3 December 2026: a description of the record, never a signal (packages/db/src/opaque-packages.ts).
+  "pachet-fara-detalii": {
+    title: "Pachet fără detalii",
+    text: "Instituția a trecut în SEAP un singur „pachet”. Nu se vede ce produse conține și la ce preț. Lista se poate cere instituției, prin Legea 544/2001.",
+  },
   "inregistrari-consortiu": {
     title: "În asociere",
     text: "La un contract cu mai mulți câștigători, câte o înregistrare pe câștigător, cu cota lui egală. De aceea înregistrările pot fi mai multe decât contractele.",

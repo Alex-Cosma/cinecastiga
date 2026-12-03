@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { aboveCapSentence, composeEntitySummary, divisionLabel, readableCpvName, shareLabel, shortTitle, type Segment, type SummaryInput } from "./entity-summary";
+import { aboveCapSentence, composeEntitySummary, packagesSentence, divisionLabel, readableCpvName, shareLabel, shortTitle, type Segment, type SummaryInput } from "./entity-summary";
 import { formatRon } from "./format";
 
 const text = (sentence: Segment[]) => sentence.map((s) => (typeof s === "string" ? s : s.text)).join("");
@@ -147,6 +147,22 @@ describe("contracts above the 1 mld. lei cap", () => {
     expect(aboveCapSentence(undefined)).toBeNull();
     // without such contracts the summary is unchanged
     expect(composeEntitySummary(authority)!.sentences.map(text).join(" ")).not.toContain("probabil greșită");
+  });
+  it("says how much of the goods bought directly was written as packages, as a note under the top", () => {
+    const packages = { from: 2025, to: 2026, goodsValue: 8080353, packageN: 211, packageValue: 1940582, href: "/entitati/1?pachet=da&an=2025,2026#achizitii" };
+    const line = packagesSentence("authority", packages)!;
+    expect(text(line)).toBe(`24% din valoarea produselor cumpărate direct în 2025–2026 e în pachete fără detalii · 211 achiziții, ${formatRon("1940582")} · Vezi în tabel ↓`);
+    expect(line.find((s) => typeof s !== "string" && s.tip)).toMatchObject({ text: "pachete fără detalii", tip: "pachet-fara-detalii" });
+    expect(line.at(-1)).toMatchObject({ href: packages.href });
+    // A firm sold them; one purchase is said in the singular.
+    expect(text(packagesSentence("supplier", { ...packages, packageN: 1 })!)).toContain("produselor vândute direct în 2025–2026 e în pachete fără detalii · o achiziție,");
+    expect(packagesSentence("authority", null)).toBeNull();
+    expect(packagesSentence("authority", { ...packages, goodsValue: 0 })).toBeNull();
+    // A note, never one of the sentences; without packages the summary is unchanged.
+    const summary = composeEntitySummary({ ...authority, packages })!;
+    expect(summary.notes.map(text).join(" ")).toContain("pachete fără detalii");
+    expect(summary.sentences.map(text).join(" ")).not.toContain("pachete");
+    expect(composeEntitySummary(authority)!.notes.map(text).join(" ")).not.toContain("pachete");
   });
   it("cuts long titles at a word", () => {
     expect(shortTitle("Scurt")).toBe("Scurt");

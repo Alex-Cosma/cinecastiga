@@ -60,6 +60,9 @@ const LOOK_SEAT = "Țara firmei e cea declarată în SEAP; în consorții valoar
 const LOOK_TOWN = "O valoare greșită la sursă schimbă mult cifra pe locuitor. Verifică în pagina primăriei contractele mari ale anului.";
 const LOOK_PAIR = "Numără înregistrările de contract, cu loturi și contracte subsecvente. Verifică pe pagina instituției.";
 
+/** A year's direct purchases of goods from which the share written as packages is worth saying (a year barely begun is not). */
+const PACKAGES_MIN_PURCHASES = 100_000;
+
 const num = (v: unknown): number => Number(v ?? 0);
 
 /** The proposals of this run, from the marts as they stand. `year`: the last complete calendar year. */
@@ -128,6 +131,17 @@ export async function factProposals(q: DbSql, year: number): Promise<FactProposa
     out.push({ key: `most_da:${y}:${String(r.id)}`, recipe: "most_da", kind: "count", entityIds: [String(r.id)],
       data: { year, authorityId: String(r.id), authority: r.name, n: num(r.n), perDay: Math.round(num(r.n) / 365), total: num(r.total), rank: i + 1 } });
   });
+
+  // Goods bought directly as packages, without products or prices (owner, 3 December 2026; marts.entity_packages):
+  // the last complete year, and the current one so far.
+  for (const [packagesYear, partial] of [[year, false], [year + 1, true]] as const) {
+    const [pk] = await q`
+      select coalesce(sum(goods_n), 0)::int n, coalesce(sum(goods_value), 0)::text total,
+        coalesce(sum(package_n), 0)::int packages, coalesce(sum(package_value), 0)::text package_total
+      from marts.entity_packages where role = 'authority' and year = ${packagesYear}`;
+    if (num(pk?.n) >= PACKAGES_MIN_PURCHASES && num(pk?.packages) > 0 && num(pk?.total) > 0) out.push({ key: `packages:${packagesYear}`, recipe: "packages", kind: "share",
+      data: { year: packagesYear, partial, n: num(pk!.n), packages: num(pk!.packages), total: num(pk!.total), packageTotal: num(pk!.package_total), share: num(pk!.package_total) / num(pk!.total) } });
+  }
 
   const [fresh] = await q`select count(distinct subject_id)::int firms from core.flags where flag_code = 'da_first_month'`;
   if (num(fresh?.firms) >= 50) out.push({ key: "first_month", recipe: "first_month", kind: "pattern", data: { firms: num(fresh!.firms) } });

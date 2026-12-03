@@ -62,6 +62,7 @@ import HintLink from "./HintLink";
 import { isFillerRep, REPS_SHOWN } from "./reps";
 import EntityBrief, { SummaryNotes } from "./EntityBrief";
 import { composeEntitySummary } from "@/lib/entity-summary";
+import { getEntityPackages } from "@/lib/entity-packages";
 import { countWords } from "@/lib/ask/answer-text";
 import { glossaryEntry } from "@/lib/glossary";
 import { roCount } from "@/lib/ro-count";
@@ -183,7 +184,7 @@ export default async function EntityPage({
   const successor = successorOf(id);
   const successorTarget = successor ? getSuccessorTarget(successor.to).catch(() => null) : Promise.resolve(null);
   const otherRole: Role = role === "authority" ? "supplier" : "authority";
-  const [reps, txCounts, aboveCap, signalCounts, registryCui, subjects, topPartners, peerLine, holderTwin, registryNames, activityYears, turnover, txFirst, otherCounts, registered] =
+  const [reps, txCounts, aboveCap, signalCounts, registryCui, subjects, topPartners, peerLine, holderTwin, registryNames, activityYears, turnover, txFirst, otherCounts, registered, packages] =
     await Promise.all([
       registryCuiLookup.then((registry) => (registry ? getCompanyReps(registry) : [])),
       getEntityTxCounts(id, role),
@@ -209,6 +210,8 @@ export default async function EntityPage({
       bothRoles ? getEntityTxCounts(id, otherRole).catch(() => null) : null,
       // A firm's first registration in the trade register (UX audit Z5-17).
       role === "supplier" ? getEntityRegistered(id).catch(() => null) : null,
+      // Goods written in SEAP as packages (owner, 3 December 2026); the page stands without the line.
+      getEntityPackages(id, role).catch(() => null),
     ]);
   const continuedAt = await successorTarget;
   const correction = await correctionAt;
@@ -304,6 +307,9 @@ export default async function EntityPage({
     dateFrom: txCounts.dateFrom, dateTo: txCounts.dateTo, divisions: subjects.divisions,
     nConsortium: subjects.nConsortium, partners: topPartners.rows.slice(0, 3),
     aboveCap,
+    // Goods written as packages in the current year and the one before (owner, 3 December 2026); the link opens the
+    // table of records with them.
+    packages: packages && { ...packages, href: `/entitati/${id}?${new URLSearchParams({ ...(bothRoles ? { rol: rolParam } : {}), pachet: "da", an: `${packages.from},${packages.to}` }).toString().replace("%2C", ",")}#achizitii` },
   });
 
   return (

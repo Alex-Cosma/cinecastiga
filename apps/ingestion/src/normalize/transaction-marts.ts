@@ -1,4 +1,4 @@
-import {buildAskRollups,buildMapCpvRollup,createTransactionMartBuildIndexes,dropTransactionMartBuildIndexes,ensureTransactionMartIndexes,type DbSql} from '@seap/db';
+import {buildAskRollups,buildEntityPackages,buildMapCpvRollup,createTransactionMartBuildIndexes,dropTransactionMartBuildIndexes,ensureTransactionMartIndexes,goodsPurchase,packagePurchases,type DbSql} from '@seap/db';
 import {buildAggMapCounty} from './agg-map-county.js';
 type TransactionSql=Parameters<Parameters<DbSql['begin']>[1]>[0];
 
@@ -21,7 +21,7 @@ export async function buildTransactionMarts(q:TransactionSql){
       insert into marts.da_transactions
         (sicap_da_id, da_code, authority_id, authority_name, supplier_id, supplier_name,
          county, cpv_code, cpv_name, acquisition_type, estimated_value_ron, closing_value,
-         publication_date, finalization_date, da_flags, value_suspect)
+         publication_date, finalization_date, da_flags, value_suspect, package)
       -- A recorded supplier equal to the authority (audit F12) is not a supplier:
       -- no supplier id, so no supplier total, partner or pattern; the source name stays.
       select da.sicap_da_id, da.da_code,
@@ -40,7 +40,9 @@ export async function buildTransactionMarts(q:TransactionSql){
           or (da.estimated_value_ron is not null and da.estimated_value_ron > 0
               and (da.closing_value >= 100 * da.estimated_value_ron
                    or da.closing_value <= da.estimated_value_ron / 100))
-        ))
+        )),
+        -- „Pachet fără detalii” (owner, 3 December 2026): goods whose every line is one package (opaque-packages.ts).
+        pk.da_id is not null and ${goodsPurchase(q,q`da.acquisition_type`,q`da.cpv_code`)}
       from core.direct_acquisitions da
       left join core.entities a on a.id = da.authority_entity_id
       left join core.entities s on s.id = da.supplier_entity_id
@@ -49,6 +51,7 @@ export async function buildTransactionMarts(q:TransactionSql){
         select subject_id, array_agg(flag_code) codes
         from core.flags where subject_type = 'da' group by subject_id
       ) fl on fl.subject_id = da.id
+      left join (${packagePurchases(q)}) pk on pk.da_id = da.id
       where da.state = 'Oferta acceptata'
     `;
     // Pair-level flags stamped onto their constituent rows: the entity page's
@@ -165,15 +168,20 @@ export async function buildTransactionMarts(q:TransactionSql){
     const mapCpvRows=await buildMapCpvRollup(q);
     const mapCpvMs=Date.now()-mapCpvStarted;
 
+    // The packages by institution and firm (owner, 3 December 2026), from the rows just written.
+    const packagesStarted=Date.now();
+    const entityPackages=await buildEntityPackages(q);
+    const entityPackagesMs=Date.now()-packagesStarted;
+
     // Same publication transaction as the daily sources; retained risk is not recalculated.
     await q`refresh materialized view marts.signal_lookup`;
     await q`analyze marts.signal_lookup`;
     const [row]=await q`select count(*)::int n from marts.da_transactions`;
-    return {daTransactions:Number(row!.n),createdIndexes,buildIndexes,buildIndexesMs,rebuildIndexes:secondary.length,rebuildIndexesMs,rollups:rollups.rows,mapCountyMs,mapYearMs:rollups.mapYearMs,yearKeysMs:rollups.yearKeysMs,kindYearMs:rollups.kindYearMs,kindMonthMs:rollups.kindMonthMs,mapCpvRows,mapCpvMs};
+    return {daTransactions:Number(row!.n),createdIndexes,buildIndexes,buildIndexesMs,rebuildIndexes:secondary.length,rebuildIndexesMs,rollups:rollups.rows,mapCountyMs,mapYearMs:rollups.mapYearMs,yearKeysMs:rollups.yearKeysMs,kindYearMs:rollups.kindYearMs,kindMonthMs:rollups.kindMonthMs,mapCpvRows,mapCpvMs,entityPackages,entityPackagesMs};
 }
 export async function runTransactionMarts(sql:DbSql,opts:{log?:(message:string)=>void}={}){
  const report=await sql.begin(q=>buildTransactionMarts(q));
- opts.log?.(`transaction marts: da_transactions=${report.daTransactions} agg_entity_year=${report.rollups.agg_entity_year} agg_pair_year=${report.rollups.agg_pair_year} agg_cpv_year=${report.rollups.agg_cpv_year} agg_entity_month=${report.rollups.agg_entity_month} agg_county_month=${report.rollups.agg_county_month} agg_months=${report.rollups.agg_months} agg_national_mix=${report.rollups.agg_national_mix} agg_map_year=${report.rollups.agg_map_year} agg_da_year_keys=${report.rollups.agg_da_year_keys} agg_entity_kind_year=${report.rollups.agg_entity_kind_year} agg_entity_kind_month=${report.rollups.agg_entity_kind_month} agg_pair_kind_year=${report.rollups.agg_pair_kind_year} agg_mix_employees=${report.rollups.agg_mix_employees} build indexes ${report.buildIndexesMs} ms, rebuilt ${report.rebuildIndexes} indexes ${report.rebuildIndexesMs} ms, agg_map_county ${report.mapCountyMs} ms, agg_map_year ${report.mapYearMs} ms, agg_da_year_keys ${report.yearKeysMs} ms, agg_entity_kind_year ${report.kindYearMs} ms, agg_entity_kind_month + agg_pair_kind_year ${report.kindMonthMs} ms, agg_authority_cpv_year=${report.mapCpvRows} ${report.mapCpvMs} ms`);
+ opts.log?.(`transaction marts: da_transactions=${report.daTransactions} agg_entity_year=${report.rollups.agg_entity_year} agg_pair_year=${report.rollups.agg_pair_year} agg_cpv_year=${report.rollups.agg_cpv_year} agg_entity_month=${report.rollups.agg_entity_month} agg_county_month=${report.rollups.agg_county_month} agg_months=${report.rollups.agg_months} agg_national_mix=${report.rollups.agg_national_mix} agg_map_year=${report.rollups.agg_map_year} agg_da_year_keys=${report.rollups.agg_da_year_keys} agg_entity_kind_year=${report.rollups.agg_entity_kind_year} agg_entity_kind_month=${report.rollups.agg_entity_kind_month} agg_pair_kind_year=${report.rollups.agg_pair_kind_year} agg_mix_employees=${report.rollups.agg_mix_employees} build indexes ${report.buildIndexesMs} ms, rebuilt ${report.rebuildIndexes} indexes ${report.rebuildIndexesMs} ms, agg_map_county ${report.mapCountyMs} ms, agg_map_year ${report.mapYearMs} ms, agg_da_year_keys ${report.yearKeysMs} ms, agg_entity_kind_year ${report.kindYearMs} ms, agg_entity_kind_month + agg_pair_kind_year ${report.kindMonthMs} ms, agg_authority_cpv_year=${report.mapCpvRows} ${report.mapCpvMs} ms, entity_packages=${report.entityPackages} ${report.entityPackagesMs} ms`);
  if(report.createdIndexes.length)opts.log?.(`transaction marts: recreated missing indexes ${report.createdIndexes.join(', ')}`);
  // After the commit (VACUUM cannot run in a transaction), before the site
  // reopens: the reload leaves no page all-visible, so until autovacuum (cost

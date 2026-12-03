@@ -40,6 +40,16 @@ describe("the words of a fact", () => {
     expect(composeFact("year_total", { year: 2025, total: 150e9, previous: 164.32e9, change: 150 / 164.32 - 1 })!.statement)
       .toBe("s-au contractat în 2025, cu 8,7% mai puțin decât în 2024.");
   });
+  it("says the goods written as packages without a verdict, and a year not yet over as such", () => {
+    const data = { year: 2025, partial: false, n: 1677396, packages: 374058, total: 6.946e9, packageTotal: 1.646e9, share: 1.646 / 6.946 };
+    const f = composeFact("packages", data)!;
+    expect(f.figure).toBe("24%");
+    expect(f.statement).toBe("din valoarea produselor cumpărate direct în 2025 e trecută în SEAP ca „pachet”, fără produse și fără prețuri.");
+    expect(f.context).toBe("374.058 din 1.677.396 de achiziții de produse; împreună, 1,65 mld. lei.");
+    expect(composeFact("packages", { ...data, year: 2026, partial: true })!.statement).toContain("în 2026, până acum, e trecută");
+    expect(factChart("packages", data)).toMatchObject({ kind: "share", share: 1.646 / 6.946 });
+    expect(`${f.statement} ${f.context}`).not.toMatch(/pl[aă]t|cheltui|a primit|ascun|suspect/i);
+  });
   it("never says a payment: an institution contracts", () => {
     for (const recipe of ["firms_one_client", "institutions_one_firm", "top_firms_share", "da_per_day", "most_da", "first_month", "december", "year_total", "one_firm_majority", "single_bidder"]) {
       const f = composeFact(recipe, { year: 2025, firms: 100, one: 10, share: 0.1, institutions: 100, majority: 10, top10: 0.2, top100: 0.5, total: 1e9, n: 1000, perDay: 3, average: 5,

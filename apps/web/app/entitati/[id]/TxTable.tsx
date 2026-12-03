@@ -314,6 +314,8 @@ export default function TxTable({
                   {t.cpvName ?? t.cpvCode ?? "—"}
                   {/* What was bought, as SICAP publishes it (UX audit Z5-06): one line, whole on hover. */}
                   {t.src === "da" && t.title && <span className="tx-title" title={t.title}>{t.title}</span>}
+                  {/* Goods written as packages (owner, 3 December 2026): a description of the row, not a signal. */}
+                  {t.package && <Term tip hold="box" id="pachet-fara-detalii" className="package-tag sm">pachet</Term>}
                 </td>
                 {/* Struck through only when the value stays out of the totals (zero, or over 2 million lei); a suspect value that still counts is not. */}
                 <td className={`num c-val${t.valueSuspect ? " val-suspect" : ""}${t.valueSuspect && !(t.closingValue != null && t.closingValue > 0 && t.closingValue <= 2000000) ? " val-out" : ""}`}>

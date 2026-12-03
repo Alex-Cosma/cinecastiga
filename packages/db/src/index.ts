@@ -45,3 +45,4 @@ export * from "./shadow.js";
 export * from "./shadow-swap.js";
 export * from "./unit-prices.js";
 export * from './reviewed-corrections.js';
+export * from './opaque-packages.js';
