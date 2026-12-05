@@ -1,5 +1,6 @@
 'use client';
 import type {CollectionStatus} from '@/lib/admin/collection';
+import {G} from '../../components/ghost/Ghost';
 import type {Change} from './LiveBand';
 import RecoveryOverview from './RecoveryOverview';
 import HistoricalDownloads from './HistoricalDownloads';
@@ -34,10 +35,11 @@ export default function FluxuriView({data, stale, saving, change}: {data: Collec
     <section className="streams" aria-labelledby="streams-title">
       <div className="section-heading"><h2 id="streams-title">Fluxuri</h2><span className="subtle">raportare activă din {date(c.created_at)}</span></div>
       {STREAMS.map(key => {
-        const s = data.streams.find(x => x.stream === key), progress = data.recovery?.progress.find(x => x.stream === key);
+        // The totals per stream and the batch's progress are slow parts (collection.ts): undefined while being read.
+        const s = data.streams?.find(x => x.stream === key), progress = data.recovery?.progress.find(x => x.stream === key);
         const stopped = pausedStreams.includes(key), run = data.runs.find(r => r.source === `elicitatie:${key === 'da' ? 'das' : key}`);
         const failed = Number(progress?.failed ?? 0), deferred = Number(progress?.deferred ?? 0), pending = Number(progress?.pending ?? 0), running = Number(progress?.running ?? 0);
-        const badge = stopped ? ['neutral', 'Pe pauză'] : failed > 0 ? ['neutral', 'Sarcini eșuate'] : running > 0 || run?.status === 'running' ? ['', 'În curs'] : deferred > 0 ? ['neutral', 'Detalii nepreluate'] : Number(progress?.complete) > 0 ? ['neutral', 'Pași arhivați'] : s ? ['neutral', 'Cereri înregistrate'] : ['neutral', 'Neînceput'];
+        const badge = stopped ? ['neutral', 'Pe pauză'] : failed > 0 ? ['neutral', 'Sarcini eșuate'] : running > 0 || run?.status === 'running' ? ['', 'În curs'] : deferred > 0 ? ['neutral', 'Detalii nepreluate'] : Number(progress?.complete) > 0 ? ['neutral', 'Pași arhivați'] : s ? ['neutral', 'Cereri înregistrate'] : data.streams && data.recovery !== undefined ? ['neutral', 'Neînceput'] : ['neutral', 'Se calculează'];
         const complete = progress ? Number(progress.complete) + Number(progress.split) : 0;
         const total = complete + pending + running + failed + deferred;
         const percent = total ? Math.min(pending + running + failed + deferred > 0 ? 99 : 100, Math.floor(complete / total * 100)) : 0;
@@ -51,7 +53,7 @@ export default function FluxuriView({data, stale, saving, change}: {data: Collec
             </button>
           </div>
           <p className="stream-scope">{key === 'ted' ? 'Pachetul zilnic OJ S, verificat cu căutarea TED' : `De la ${key === 'da' ? '1 iulie' : '1 ianuarie'} 2026, după data ${key === 'da' ? 'finalizării' : 'publicării'}`}</p>
-          <p className="progress-label"><strong>{fmt(s?.attempts)} <span>cereri</span></strong><span>{fmt(s?.received)} înregistrări primite</span></p>
+          <p className="progress-label"><strong>{data.streams ? fmt(s?.attempts) : <G.Line w="5ch" inline/>} <span>cereri</span></strong><span>{data.streams ? `${fmt(s?.received)} înregistrări primite` : <G.Line w="18ch" inline/>}</span></p>
           {progress && <div className="stream-meter">
             <progress max={100} value={percent} aria-label={`Pași încheiați, ${STREAM_LABELS[key]}`}/>
             <span>{percent}% din pașii cunoscuți · {fmt(complete)} / {fmt(total)}</span>
@@ -64,7 +66,7 @@ export default function FluxuriView({data, stale, saving, change}: {data: Collec
           </p>}
         </article>;
       })}
-      <p className="footnote">{data.recovery ? `Lot până la ${date(data.recovery.batch.end_day)}; coada crește prin paginare.` : 'Progresul apare după inventarierea lotului.'} Reluarea unui flux nu pornește o recuperare nouă.</p>
+      <p className="footnote">{data.recovery ? `Lot până la ${date(data.recovery.batch.end_day)}; coada crește prin paginare.` : data.recovery === null ? 'Progresul apare după inventarierea lotului.' : ''} Reluarea unui flux nu pornește o recuperare nouă.</p>
     </section>
     <DaDetailCollection data={data} stale={stale}/>
     <HistoricalDownloads data={data} stale={stale}/>

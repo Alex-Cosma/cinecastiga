@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import {useEffect, useState} from 'react';
 import type {CollectionStatus} from '@/lib/admin/collection';
+import {G} from '../../components/ghost/Ghost';
 import LiveBand, {type Change} from './LiveBand';
 import {STREAM_LABELS, type CollectionState, fmt, recoveryLine, when} from './model';
 
@@ -39,6 +40,8 @@ export default function AcumView({data, state, stale, saving, change, now, activ
   const side = useSide(active);
   const c = data.control!, f = data.forecast, run = data.processing?.runs?.[0], schedule = data.processing?.schedule;
   const verified = data.lastVerified, money = data.moneyQuality;
+  // The day's figures are slow parts (collection.ts): a line stands for one that is still being read.
+  const today = data.dataToday, figure = (value: unknown) => value === undefined ? <G.Line w="3ch" inline/> : fmt(value);
   // Only what is broken or stopped by a fault; gaps of the recovery and streams paused on purpose are information.
   const check: Item[] = [];
   if (run?.status === 'failed') check.push({text: 'Procesarea s-a oprit la o eroare; mentenanța se păstrează.', href: '/admin/procesare', link: 'Procesare'});
@@ -59,9 +62,9 @@ export default function AcumView({data, state, stale, saving, change, now, activ
   return <div className="acum">
     <LiveBand data={data} state={state} stale={stale} saving={saving} change={change} now={now}/>
     <dl className="today" aria-label="Azi">
-      <div><dt>Cereri pentru date azi</dt><dd>{fmt(data.dataToday.attempts)}</dd><dd className="sub">{fmt(data.dataToday.succeeded)} reușite · {fmt(data.dataToday.failed)} eșuate</dd></div>
-      <div><dt>Înregistrări primite azi</dt><dd>{fmt(data.dataToday.received)}</dd><dd className="sub">pot include versiuni repetate</dd></div>
-      <div><dt>Noi în arhivă azi</dt><dd>{fmt(data.raw.archived)}</dd><dd className="sub">după deduplicare</dd></div>
+      <div><dt>Cereri pentru date azi</dt><dd>{figure(today?.attempts)}</dd><dd className="sub">{today ? `${fmt(today.succeeded)} reușite · ${fmt(today.failed)} eșuate` : <G.Line w="16ch" inline/>}</dd></div>
+      <div><dt>Înregistrări primite azi</dt><dd>{figure(today?.received)}</dd><dd className="sub">pot include versiuni repetate</dd></div>
+      <div><dt>Noi în arhivă azi</dt><dd>{figure(data.raw?.archived)}</dd><dd className="sub">după deduplicare</dd></div>
     </dl>
     <section className="acum-section" aria-labelledby="check-title">
       <h2 id="check-title">De verificat</h2>

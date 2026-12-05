@@ -11,10 +11,23 @@ describe.skipIf(!db)('real recovery metadata aggregation',()=>{
   const q=db!.sql;
   await q`insert into app.collection_batches(id,end_day) values('inventory','2026-10-08')`;
   await q`insert into app.collection_tasks(batch_id,key,partition,stream,kind,status,params,result)
-   values('inventory','historical','historical','tenders','list','complete','{"from":"2020-01-01","page":0,"inventoryOnly":true}','{"total":100}')`;
+   values('inventory','historical','historical','tenders','list','complete','{"from":"2020-01-01","page":0,"inventoryOnly":true}','{"total":100}'),
+    ('inventory','waiting','waiting','da','da','pending','{"authorityId":1,"page":0}',null)`;
   const data=await collectionStatus(q);
   expect(data.forecast!.sampled.find(s=>s.stream==='tenders')).toEqual({stream:'tenders',sampled:1,units:1});
   expect(data.forecast!.layers).toEqual([]);
+ });
+ it('does not read the samples while no ordinary task waits, and still counts the steps',async()=>{
+  const q=db!.sql;
+  await q`insert into app.collection_batches(id,end_day) values('quiet','2026-10-08')`;
+  await q`insert into app.collection_tasks(batch_id,key,partition,stream,kind,status,priority,params,result)
+   values('quiet','done','done','tenders','list','complete',0,'{"from":"2026-01-01","page":0}','{"total":3}'),
+    ('quiet','failed','failed','awards','detail','failed',0,'{"noticeId":1,"page":0}',null),
+    ('quiet','background','background','awards','detail','pending',50,'{"noticeId":2,"backfill":"true"}',null)`;
+  const data=await collectionStatus(q);
+  expect(data.forecast!.sampled).toEqual([]);
+  expect(data.forecast).toMatchObject({completed:1,pending:0,failed:1,state:'gaps',remainingLow:null,minutesHigh:null});
+  expect(data.forecast!.layers).toEqual([expect.objectContaining({stream:'awards',kind:'detail',total:1,gaps:1})]);
  });
  it('counts closed split authorities once and excludes failed/deferred work',async()=>{const q=db!.sql;await q`insert into app.collection_batches(id,end_day,created_at) values('fixture','2026-09-25',now()-interval '2 days')`;
  for(const [key,stream,kind,status,params,result] of [

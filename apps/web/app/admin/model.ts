@@ -55,7 +55,8 @@ export interface CollectionState {
 /** One reading of the collector for the band, the tabs and the summary; the same words everywhere. */
 export function collectionState(data: CollectionStatus, stale: boolean, now: number): CollectionState {
   const c = data.control!;
-  const dailyReached = c.daily_limit !== null && Number(data.today.attempts) >= Number(c.daily_limit);
+  // Today's count is a slow part (collection.ts): until it arrives the limit is read as not reached.
+  const dailyReached = c.daily_limit !== null && data.today !== undefined && Number(data.today.attempts) >= Number(c.daily_limit);
   const workers = data.workers.filter(w => w.alive);
   const active = data.requests.filter(r => r.outcome === 'running').length;
   const paused = !!c.paused, maintenance = !!c.maintenance, blocked = !!c.blocked_reason;
@@ -85,6 +86,7 @@ export function collectionState(data: CollectionStatus, stale: boolean, now: num
 /** What the tab and the summary say about the recovery: progress, with gaps as information, never as an alarm. */
 export function recoveryLine(data: CollectionStatus): string {
   const f = data.forecast;
+  if (f === undefined) return 'se calculează';
   if (!f) return 'fără lot de recuperare';
   if (f.state === 'complete') return 'lot încheiat';
   const percent = f.percent ?? f.knownPercent;

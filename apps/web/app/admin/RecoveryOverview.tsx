@@ -1,4 +1,5 @@
 import type {CollectionStatus} from '@/lib/admin/collection';
+import {Ghost,G} from '../../components/ghost/Ghost';
 const fmt=(v:number)=>new Intl.NumberFormat('ro-RO').format(v);
 export const duration=(minutes:number)=>{
  const rounded=Math.ceil(minutes/5)*5;
@@ -10,11 +11,13 @@ const day=(value:string)=>new Intl.DateTimeFormat('ro-RO',{day:'numeric',month:'
 export const finish=(at:string,minutes:number)=>new Intl.DateTimeFormat('ro-RO',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Europe/Bucharest'}).format(new Date(new Date(at).getTime()+minutes*60000));
 export default function RecoveryOverview({data,stale}:{data:CollectionStatus;stale:boolean}){
  const f=data.forecast,c=data.control!;
+ // Still being read (collection.ts leaves a slow part out of the answer): the section keeps its place and its title.
+ if(f===undefined||data.recovery===undefined)return <Ghost as="section" name="recovery" wait="client" className="recovery-overview" label="Se calculează recuperarea…"><h2>Recuperarea, în ansamblu</h2><div className="recovery-estimate"><div className="recovery-percent"><strong><G.Line w="3ch" inline/></strong><span><G.Line w="14ch" inline/></span></div><div><h3><G.Line w="18ch" inline/></h3><p><G.Line w="32ch" inline/></p></div></div></Ghost>;
  if(!f||!data.recovery)return <section className="recovery-overview"><h2>Recuperarea, în ansamblu</h2><p>Niciun lot de recuperare înregistrat. Progresul și timpul rămas vor apărea după inventariere.</p></section>;
  const end=day(String(data.recovery.batch.end_day)),following=data.recovery.batch.follow_latest;
  const paused=c.paused||c.blocked_reason||(c.paused_streams as string[]).some(s=>['da','tenders','awards','catalogue'].includes(s));
  const alive=data.workers.some(w=>w.alive&&w.kind==='ingestion');
- const waiting=(c.maintenance&&!c.collection_during_maintenance)||data.quietWindow.active||!!data.timeoutRetry||c.daily_limit!==null&&Number(data.today.attempts)>=c.daily_limit;
+ const waiting=(c.maintenance&&!c.collection_during_maintenance)||data.quietWindow.active||!!data.timeoutRetry||c.daily_limit!==null&&Number(data.today?.attempts??0)>=c.daily_limit;
  const suspended=stale||paused||!alive||waiting;
  const percent=f.percent??f.knownPercent,hasEta=Number.isFinite(f.minutesLow)&&Number.isFinite(f.minutesHigh);
  const low=hasEta?duration(f.minutesLow!):'',high=hasEta?duration(f.minutesHigh!):'';

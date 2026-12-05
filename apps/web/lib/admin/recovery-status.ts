@@ -1,9 +1,12 @@
 import type {DbSql} from '@seap/db';
 import {recoveryForecast,type RecoveryCounts,type RecoverySample} from './recovery-forecast';
 /** The two slow reads of the forecast (about 11 s on production, 14 November 2026: every ordinary task of the batch).
- * The administration keeps them for a few minutes (status-cache.ts); `at` is when they were read. */
+ * The administration keeps them for a few minutes (status-cache.ts); `at` is when they were read.
+ * The samples size the work not yet discovered, which the forecast counts only while something waits (owner,
+ * 5 December 2026): with no ordinary task pending or running they are not read. */
 export async function recoveryInputs(q:DbSql,batchId:string){
- const samples=await q`
+ const [queue]=await q`select exists(select 1 from app.collection_tasks where batch_id=${batchId} and priority<50 and status in ('pending','running')) waiting`;
+ const samples=queue?.waiting!==true?[]:await q`
   with strategy as (select da_strategy from app.collection_batches where id=${batchId}), tasks as materialized (
    select stream,kind,params,status,partition,
     case when jsonb_typeof(result->'total')='number' then (result->>'total')::numeric else null end total

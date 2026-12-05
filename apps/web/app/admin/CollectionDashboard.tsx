@@ -22,7 +22,10 @@ import {collectionState, viewOf, type AdminView} from './model';
  * filters survive a change of tab, and runs every command. Each page reads only its part of the status (owner,
  * 14 November 2026: every tab read everything, ~17 s): the base comes with every part, the parts are merged, and a page
  * whose part has not arrived yet shows its skeleton. The open page is read again every minute and when it is opened.
+ * A slow part never holds an answer (owner, 5 December 2026): the answer names the parts still being read in
+ * `pending`, their places show a line, and the page asks again every two seconds, for a minute at most.
  */
+const ASK_AGAIN_MS = 2000, ASK_AGAIN_TIMES = 30;
 export default function CollectionDashboard({children}: {children: React.ReactNode}) {
   const path = usePathname(), view = viewOf(path);
   const [data, setData] = useState<CollectionStatus | null>(null), [stale, setStale] = useState(false);
@@ -35,10 +38,12 @@ export default function CollectionDashboard({children}: {children: React.ReactNo
   const [now, setNow] = useState(Date.now());
   const dirty = useRef({pace: false, schedule: false}), refreshing = useRef(false), controller = useRef<AbortController | null>(null);
   const offset = useRef(0), mounted = useRef(true), dataRef = useRef<CollectionStatus | null>(null);
+  const soon = useRef<ReturnType<typeof setTimeout> | undefined>(undefined), asked = useRef(0), again = useRef(() => {});
 
   const refresh = useCallback(async (force = false, reset: 'pace' | 'schedule' | 'all' | null = null) => {
     if (refreshing.current) { if (!force) return; controller.current?.abort(); }
     refreshing.current = true;
+    clearTimeout(soon.current);
     const ac = new AbortController(); controller.current = ac;
     const timeout = setTimeout(() => ac.abort(), 30000);
     try {
@@ -54,6 +59,8 @@ export default function CollectionDashboard({children}: {children: React.ReactNo
       offset.current = new Date(next.control!.server_now).getTime() - Date.now();
       setNow(Date.now() + offset.current);
       setData(next); setStale(false);
+      if (!part.pending.length) asked.current = 0;
+      else if (asked.current < ASK_AGAIN_TIMES) { asked.current++; soon.current = setTimeout(() => { if (!document.hidden) again.current(); }, ASK_AGAIN_MS); }
       if (!dirty.current.pace || reset === 'pace' || reset === 'all') { setPace(paceOf(next.control!)); dirty.current.pace = false; }
       if (!dirty.current.schedule || reset === 'schedule' || reset === 'all') { setSchedule(scheduleOf(next.control!)); dirty.current.schedule = false; }
     } catch {
@@ -64,6 +71,7 @@ export default function CollectionDashboard({children}: {children: React.ReactNo
       if (controller.current === ac) refreshing.current = false;
     }
   }, []);
+  again.current = () => void refresh();
 
   useEffect(() => {
     mounted.current = true;
@@ -76,7 +84,7 @@ export default function CollectionDashboard({children}: {children: React.ReactNo
       mounted.current = false;
       // Leave the guard open for the next mount (React's development double mount runs this cleanup at once).
       controller.current?.abort(); controller.current = null; refreshing.current = false;
-      clearInterval(id); clearInterval(clock); window.removeEventListener('focus', focus);
+      clearInterval(id); clearInterval(clock); clearTimeout(soon.current); window.removeEventListener('focus', focus);
     };
   }, [refresh]);
 

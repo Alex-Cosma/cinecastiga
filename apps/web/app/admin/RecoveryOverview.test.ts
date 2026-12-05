@@ -3,6 +3,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import {describe,it,expect} from 'vitest';
 import type {CollectionStatus} from '@/lib/admin/collection';
 import RecoveryOverview from './RecoveryOverview';
+import {recoveryLine} from './model';
 const snapshot=()=>({
  control:{paused:false,blocked_reason:null,paused_streams:[],maintenance:true,collection_during_maintenance:true,daily_limit:null},
  workers:[{alive:true,kind:'ingestion'}],quietWindow:{active:false},timeoutRetry:null,today:{attempts:10},
@@ -31,4 +32,27 @@ describe('recovery estimate while archive collection continues during maintenanc
 it('shows empty executable queue as a gap, without a fictitious ETA',()=>{
  const data=snapshot();Object.assign(data.forecast,{pending:0,failed:7,deferred:51601,percent:null,knownPercent:78,minutesLow:null,minutesHigh:null});
  const html=render(data);expect(html).toContain('Nu mai sunt cereri executabile');expect(html).toContain('Colectarea nu este completă');expect(html).not.toContain('Încheiere estimată:');
+});
+
+describe('a part of the status that is still being read',()=>{
+ it('keeps the section and its title, and says neither "no batch" nor a figure',()=>{
+  for(const missing of ['forecast','recovery'] as const){
+   const data=snapshot();delete (data as Partial<typeof data>)[missing];
+   const html=render(data);
+   expect(html).toContain('Recuperarea, în ansamblu');expect(html).toContain('Se calculează recuperarea…');expect(html).toContain('aria-busy="true"');
+   expect(html).not.toContain('Niciun lot de recuperare');expect(html).not.toContain('%');
+  }
+ });
+ it('still says there is no batch when the server says so',()=>{
+  const html=render(Object.assign(snapshot(),{forecast:null,recovery:null}) as unknown as ReturnType<typeof snapshot>);
+  expect(html).toContain('Niciun lot de recuperare înregistrat');
+ });
+ it('reads the daily limit as not reached while today\'s count is being read',()=>{
+  const data=snapshot();Object.assign(data.control,{daily_limit:10});delete (data as Partial<typeof data>).today;
+  expect(render(data)).not.toContain('Estimare suspendată');
+ });
+ it('says so in the one-line summary',()=>{
+  expect(recoveryLine({} as CollectionStatus)).toBe('se calculează');
+  expect(recoveryLine({forecast:null} as unknown as CollectionStatus)).toBe('fără lot de recuperare');
+ });
 });
