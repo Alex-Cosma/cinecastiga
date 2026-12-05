@@ -1,6 +1,7 @@
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import * as schema from "./schema/index.js";
+import { reserveAskingAgain } from "./reserve.js";
 import { shadowSql } from "./shadow.js";
 
 export const DEFAULT_DATABASE_URL =
@@ -61,6 +62,8 @@ function openDb(url: string | undefined, options: {max?:number; idleTimeout?:num
     url ?? process.env["DATABASE_URL"] ?? DEFAULT_DATABASE_URL;
   const idleTimeout = options?.idleTimeout ?? idleTimeoutFromEnv() ?? dbDefaults().idleTimeout;
   const pool = postgres(connectionString, {max:options?.max??10, ...(idleTimeout ? {idle_timeout:idleTimeout} : {})});
+  // The library can lose a request for a reserved connection (reserve.ts): every pool asks again.
+  pool.reserve = reserveAskingAgain(pool.reserve.bind(pool));
   const sql: typeof pool = options?.shadow ?? shadowBuildFromEnv() ? shadowSql(pool) : pool;
   return { db: drizzle(sql, { schema }), sql };
 }
