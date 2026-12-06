@@ -9,7 +9,7 @@ export const LOT_KINDS = {
   calloff: "contract subsecvent",
   framework: "acord-cadru (plafon)",
   amendment: "act adițional",
-  review: "tip neclar, de verificat",
+  review: "tip contrazis de titlu",
 } as const;
 
 export const LOT_COLUMNS: TableColumns = [

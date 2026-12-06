@@ -3733,7 +3733,7 @@ function buildDisplaySql(spec: AskSpec, w: PredicateCtx): string {
       return `select count(*), sum(closing_value)\nfrom ${dtable}\nwhere ${where};` +
         "\n-- în afara sumelor, aceeași pereche: achizițiile directe peste 2 mil. lei sau fără valoare pozitivă (da_transactions);" +
         "\n-- din core.contracts ⨝ core.awards ⨝ core.contract_winners: acordurile-cadru (plafoane), identitățile nesigure," +
-        "\n-- contractele peste 1 mld. lei ținute afară (contractValueHeld), fără valoare în lei și cele de tip neclar (contractKind, canonicalContract, @seap/db)";
+        "\n-- contractele peste 1 mld. lei ținute afară (contractValueHeld), fără valoare în lei și cele cu tipul contrazis de titlu (contractKind, canonicalContract, @seap/db)";
     case "trend": {
       const { having, order } = trendGroupText(trendGroupOf(spec), w.yearTo ?? "ultimul_an");
       return (

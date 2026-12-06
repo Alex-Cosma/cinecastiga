@@ -41,7 +41,7 @@ export function kindLabel(kind: string | null | undefined): string {
     case "framework": return "Acord-cadru";
     case "calloff": return "Comandă subsecventă";
     case "amendment": return "Act adițional";
-    case "review": return "Tip neclar";
+    case "review": return "Tip contrazis de titlu";
     default: return "Contract";
   }
 }

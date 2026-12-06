@@ -189,7 +189,7 @@ export default async function NoticePage({ params, searchParams }: {
             {n.lots.map((l) => {
               const lot = rowLot(l);
               // The row's kind qualifies its value and stays; its number exists only in Complet (owner, 18 November 2026).
-              const kinds = [l.financialKind === "framework" && "plafon de acord-cadru", l.financialKind === "calloff" && "comandă subsecventă", l.financialKind === "amendment" && "act adițional, neadăugat", l.financialKind === "review" && "tip neclar, de verificat", l.temporarilyExcluded && "exclus temporar din totaluri"].filter(Boolean).join(" · ");
+              const kinds = [l.financialKind === "framework" && "plafon de acord-cadru", l.financialKind === "calloff" && "comandă subsecventă", l.financialKind === "amendment" && "act adițional, neadăugat", l.financialKind === "review" && "tip contrazis de titlu", l.temporarilyExcluded && "exclus temporar din totaluri"].filter(Boolean).join(" · ");
               return <tr key={l.natId}>
                 <th scope="row" className="lot-object">
                   <Link prefetch={false} href={`/contracte/${l.natId}`} title={lot ? cleanName(l.title) : undefined}>{lot

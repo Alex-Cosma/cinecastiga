@@ -69,7 +69,7 @@ export const NOTICE_CONTRACTS_LABEL: Record<string, string> = {
   calloff: "doar contracte subsecvente",
   mixed: "contracte de tipuri diferite",
   amendment: "doar acte adiționale",
-  review: "contracte cu tip neclar, de verificat",
+  review: "contracte cu tipul contrazis de titlu",
   none: "fără contracte publicate",
 };
 

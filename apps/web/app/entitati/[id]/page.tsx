@@ -63,6 +63,8 @@ import { isFillerRep, REPS_SHOWN } from "./reps";
 import EntityBrief, { SummaryNotes } from "./EntityBrief";
 import { composeEntitySummary } from "@/lib/entity-summary";
 import { getEntityPackages } from "@/lib/entity-packages";
+import { getEntityOutside } from "@/lib/entity-outside";
+import OutsideTable from "./OutsideTable";
 import { countWords } from "@/lib/ask/answer-text";
 import { glossaryEntry } from "@/lib/glossary";
 import { roCount } from "@/lib/ro-count";
@@ -184,7 +186,7 @@ export default async function EntityPage({
   const successor = successorOf(id);
   const successorTarget = successor ? getSuccessorTarget(successor.to).catch(() => null) : Promise.resolve(null);
   const otherRole: Role = role === "authority" ? "supplier" : "authority";
-  const [reps, txCounts, aboveCap, signalCounts, registryCui, subjects, topPartners, peerLine, holderTwin, registryNames, activityYears, turnover, txFirst, otherCounts, registered, packages] =
+  const [reps, txCounts, aboveCap, signalCounts, registryCui, subjects, topPartners, peerLine, holderTwin, registryNames, activityYears, turnover, txFirst, otherCounts, registered, packages, outside] =
     await Promise.all([
       registryCuiLookup.then((registry) => (registry ? getCompanyReps(registry) : [])),
       getEntityTxCounts(id, role),
@@ -212,6 +214,8 @@ export default async function EntityPage({
       role === "supplier" ? getEntityRegistered(id).catch(() => null) : null,
       // Goods written in SEAP as packages (owner, 3 December 2026); the page stands without the line.
       getEntityPackages(id, role).catch(() => null),
+      // Frameworks and publications SEAP names in two ways (owner, 6 December 2026); the page stands without the list.
+      getEntityOutside(id, role).catch((e: unknown) => { console.error("entity-outside first page", { id, role }, e); return null; }),
     ]);
   const continuedAt = await successorTarget;
   const correction = await correctionAt;
@@ -669,6 +673,16 @@ export default async function EntityPage({
           count={txCounts.nDa + txCounts.nCt}
         />
       </section>
+
+      {/* What the totals leave out and no list showed (owner, 6 December 2026, after a visitor looked for an award
+          notice in a firm's list): framework agreements, which are ceilings, and publications SEAP names in two ways.
+          A list of its own under the counted one; absent when there is nothing to list. */}
+      {outside && outside.total > 0 && (
+        <section className="section ent-outside" id="in-afara-totalurilor">
+          <h2 className="ent-tip">În afara totalurilor <Term tip id="in-afara-totalurilor" /></h2>
+          <OutsideTable key={`${id}:${rolParam}`} entityId={id} role={rolParam as "furnizor" | "autoritate"} isAuth={isAuth} initial={outside} />
+        </section>
+      )}
 
       {/* An individual practice has no ONRC representative: the one register person with its holder's name, a lead
           (owner decision of 1 November 2026, variant B); never a signal, a risk or a count of the person's firms. Last before

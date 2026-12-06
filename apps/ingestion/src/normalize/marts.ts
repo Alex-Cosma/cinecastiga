@@ -1,5 +1,5 @@
 import { calloffCeilingScale, scaledCalloffValue, withoutNestedLoops, contractReportable, contractDatePlausible, cuiCorroborated, refreshCuiCorroborations } from '@seap/db';
-import { contractRonValue, canonicalContract, assertContractIdentityQuality, assertContractExclusionsQuality, CONTRACT_VALUE_CAP_RON, buildContractValueReview, buildNoticeFrameworks, contractValueAdmitted, contractValueHeld, winnerIsSupplier, ensureTransactionMartIndexes, SEAT_ABROAD_LABEL, SEAT_UNKNOWN_LABEL } from "@seap/db";
+import { buildContractsOutsideTotals, contractRonValue, canonicalContract, assertContractIdentityQuality, assertContractExclusionsQuality, CONTRACT_VALUE_CAP_RON, buildContractValueReview, buildNoticeFrameworks, contractValueAdmitted, contractValueHeld, winnerIsSupplier, ensureTransactionMartIndexes, SEAT_ABROAD_LABEL, SEAT_UNKNOWN_LABEL } from "@seap/db";
 import type { DbSql, SnapshotHashCache } from "@seap/db";
 import { applyFirmRegistry, type FirmRegistryReport } from "./firm-registry.js";
 
@@ -212,6 +212,9 @@ export async function runMarts(
     await insertContracts(false);
     const heldRows = (await insertContracts(true)).count;
     log(`marts contract_transactions_held: ${heldRows} rows of contracts held out of the totals`);
+    // Frameworks and publications under review (owner, 6 December 2026): listed on the entity pages, in no total.
+    const outside = await buildContractsOutsideTotals(q);
+    log(`marts contracts_outside_totals: ${outside.rows} rows (${outside.frameworks} of frameworks, ${outside.review} under review)`);
     // Ask's county/CPV answers read these index-only; recreated here if lost.
     const createdIndexes = await ensureTransactionMartIndexes(q, "contract_transactions");
 

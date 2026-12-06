@@ -49,6 +49,29 @@ function kindOf(q: Query, alias: string, byNotice: boolean) {
       else 'review' end end`;
 }
 
+/**
+ * Why a publication is under review (contractKind = 'review'), for the words a list or a page says beside it (owner,
+ * 6 December 2026: „tip de contract neclar” did not say what was unclear). The same tests as kindOf, in its order:
+ *   'stale'              the type was read from another archived copy than the publication's own
+ *   'contract_framework' SEAP's type says contract, the title begins „Acord cadru”
+ *   'calloff_framework'  SEAP's type says call-off, the title begins „Acord cadru”
+ *   'framework_calloff'  SEAP's type says framework, the title begins „Contract subsecvent”
+ *   'unknown'            a type code the source has not used before
+ * Null for a publication that is not under review.
+ */
+export const CONTRACT_REVIEW_REASONS = ['stale', 'contract_framework', 'calloff_framework', 'framework_calloff', 'unknown'] as const;
+export type ContractReviewReason = typeof CONTRACT_REVIEW_REASONS[number];
+export function contractReviewReason(q: Query, alias = 'c') {
+  return q`case
+    when ${kindOf(q, alias, false)} <> 'review' then null
+    when (${q(alias)}.contract_type_raw_id is not null or ${q(alias)}.source_contract_type is not null)
+      and ${q(alias)}.contract_type_raw_id is distinct from ${q(alias)}.raw_id then 'stale'
+    when ${q(alias)}.source_contract_type = 1 then 'contract_framework'
+    when ${q(alias)}.source_contract_type = 3 then 'calloff_framework'
+    when ${q(alias)}.source_contract_type = 2 then 'framework_calloff'
+    else 'unknown' end`;
+}
+
 /** A notice's total may differ from the sum of its call-offs by this share and still be „the call-offs alone”. */
 export const NOTICE_FRAMEWORK_TOLERANCE = 0.01;
 /** The publications left out must weigh at least this share of the notice's total: under it the total cannot tell. */

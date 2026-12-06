@@ -196,7 +196,7 @@ export const OUTSIDE_WHY: Record<Exclude<FactOutsideCategory, "framework">, stri
   identity: "identitate nesigură (publicare repetată în verificare)",
   above_cap: "valoare probabil greșită, ținut afară",
   no_ron_value: "fără valoare în lei",
-  kind: "tip de contract neclar",
+  kind: "tipul din SEAP e contrazis de titlu",
 };
 
 /** "38 de achiziții directe", "20 de contracte din proceduri", "un acord-cadru". */

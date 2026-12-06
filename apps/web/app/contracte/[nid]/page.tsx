@@ -1,4 +1,5 @@
 import { CALLOFF_OVER_CEILING } from "@seap/db";
+import { outsideWords } from "@/lib/outside-totals-words";
 import type { Metadata } from "next";
 import { cache, type ReactNode } from "react";
 import Link from "next/link";
@@ -134,7 +135,7 @@ const totalsNote = (c: ContractDetail) =>
   c.financialKind === "framework" && c.frameworkRule === "notice_total" ? <>Citit ca acord-cadru: totalul anunțului din SEAP adună doar contractele subsecvente. Separat de totaluri. <Link href="/metodologie#acord-din-anunt" data-only="complet">Cum hotărâm</Link></>
   : c.financialKind === "framework" ? "Separat de totaluri: se numără comenzile subsecvente."
   : c.financialKind === "amendment" ? "Act adițional: nu se adaugă la totaluri."
-  : c.financialKind === "review" ? "Tip de contract neclar: în afara totalurilor până la verificare."
+  : c.financialKind === "review" ? outsideWords(c.reviewReason).page
   : c.excludedIdentity ? <>Exclus temporar din totaluri: identitatea față de alte publicații nu e lămurită. <Link href={`/metodologie/excluderi?grup=${c.excludedIdentity}&din=${c.natId}`} data-only="complet">Motivul</Link></>
   : c.winnerIsAuthority ? <>Câștigătorul înregistrat e chiar instituția: în afara totalurilor și clasamentelor. <Link href="/metodologie#totaluri" data-only="complet">Cum se formează totalurile</Link></>
   : c.valueHeldOut ? <>{VALUE_HELD_PAGE_TEXT} {heldValueSentence(c.valueHeld)} <Link href="/metodologie#totaluri" data-only="complet">Cum se formează totalurile</Link></>

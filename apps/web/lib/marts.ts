@@ -1,7 +1,7 @@
 import { noticeLotsSource } from "./notice-lots";
 import { channelWhere } from "./table-filters/server/query";
 import type { FilterState } from "./table-filters/types";
-import { contractRonValue, contractOriginalValue, contractOriginalCurrency, contractAmountStatus, contractKind, contractReportable, contractTemporarilyExcluded, contractValueHeld, contractValueAdmitted, contractWinnerIsAuthority, contractDatePlausible } from "@seap/db";
+import { contractRonValue, contractOriginalValue, contractOriginalCurrency, contractAmountStatus, contractKind, contractReviewReason, contractReportable, contractTemporarilyExcluded, contractValueHeld, contractValueAdmitted, contractWinnerIsAuthority, contractDatePlausible } from "@seap/db";
 import { canonicalEntityId, corroboratedCui, cuiCorroborated, onrcIdentityBirthDate } from "@seap/db";
 import { tedPagination, tedCountryFilter, TED_COUNTRY_UNRESOLVED } from "./ted";
 import { onrcBirthYear } from "./format";
@@ -1099,6 +1099,8 @@ export interface ContractDetail {
   publications: {natId:string;noticeId:string;noticeNo:string|null;canonical:boolean;publishedOn:string|null;valueRon:string|null;title:string|null;supplierIds:string[];supplierNames:string[];unflaggedChange:string|null}[];
   countedOnce: boolean;
   financialKind: string;
+  /** Why the kind is under review (packages/db contractReviewReason): which two things SEAP says; null otherwise. */
+  reviewReason: string | null;
   nonAdditive: boolean;
   /** Why a publication without a SEAP type is read as a framework: 'notice_total' (its notice's total leaves it out,
    * beside call-offs) or 'title' („Acordul-cadru…”); null when the source's type or the plain title rule says so. */
@@ -1119,7 +1121,7 @@ export async function getContractDetail(natId: string): Promise<ContractDetail |
   const nid = /^\d+$/.test(natId) ? natId : "0";
   const rows = (await sql`
     select c.id, c.ca_notice_contract_id nat_id, c.contract_no, c.title, c.lots_caption,
-           ${contractKind(sql)} financial_kind, not (${contractReportable(sql)}) non_additive,
+           ${contractKind(sql)} financial_kind, ${contractReviewReason(sql)} review_reason, not (${contractReportable(sql)}) non_additive,
            -- Read as a framework by the last processing run, from its notice or its title (27 November 2026).
            (select nf.rule from marts.contract_notice_frameworks nf where nf.contract_id=c.id) framework_rule,
            -- Held out of the totals by the last processing run's value review (19 and 26 November 2026).
@@ -1245,6 +1247,7 @@ export async function getContractDetail(natId: string): Promise<ContractDetail |
     publications:publications.map(p=>({natId:String(p.nat_id),noticeId:String(p.notice_id),noticeNo:p.notice_no as string|null,canonical:p.canonical===true,publishedOn:p.published_on as string|null,valueRon:p.value_ron as string|null,title:p.title as string|null,supplierIds:p.supplier_ids as string[],supplierNames:p.supplier_names as string[],unflaggedChange:(p.unflagged_change as string|null)??null})),
     countedOnce:publications.length>1&&mart.length>0,
     financialKind:String(r["financial_kind"]),
+    reviewReason:(r["review_reason"] as string|null)??null,
     nonAdditive:r["non_additive"]===true,
     frameworkRule:(r["framework_rule"] as string|null)??null,
     valueHeldOut:r["value_held_out"]===true,

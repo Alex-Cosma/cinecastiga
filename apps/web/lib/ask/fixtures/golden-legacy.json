@@ -2285,7 +2285,7 @@
       "twins": []
      }
     },
-    "displaySql": "select count(*), sum(closing_value)\nfrom (marts.da_transactions ∪ marts.contract_transactions)  -- canale disjuncte\nwhere closing_value > 0\n  and (src = 'contracts' or closing_value <= 2000000)  -- plafon doar pe achizițiile directe\n  and authority_id = 9100000001\n  and supplier_id = 9100000101;\n-- în afara sumelor, aceeași pereche: achizițiile directe peste 2 mil. lei sau fără valoare pozitivă (da_transactions);\n-- din core.contracts ⨝ core.awards ⨝ core.contract_winners: acordurile-cadru (plafoane), identitățile nesigure,\n-- contractele peste 1 mld. lei, fără valoare în lei și cele de tip neclar (contractKind, canonicalContract, @seap/db)"
+    "displaySql": "select count(*), sum(closing_value)\nfrom (marts.da_transactions ∪ marts.contract_transactions)  -- canale disjuncte\nwhere closing_value > 0\n  and (src = 'contracts' or closing_value <= 2000000)  -- plafon doar pe achizițiile directe\n  and authority_id = 9100000001\n  and supplier_id = 9100000101;\n-- în afara sumelor, aceeași pereche: achizițiile directe peste 2 mil. lei sau fără valoare pozitivă (da_transactions);\n-- din core.contracts ⨝ core.awards ⨝ core.contract_winners: acordurile-cadru (plafoane), identitățile nesigure,\n-- contractele peste 1 mld. lei, fără valoare în lei și cele cu tipul contrazis de titlu (contractKind, canonicalContract, @seap/db)"
    },
    "sources": {
     "status": 200,
@@ -7140,7 +7140,7 @@
       "twins": []
      }
     },
-    "displaySql": "select count(*), sum(closing_value)\nfrom marts.contract_transactions\nwhere closing_value > 0\n  and authority_id = 9100000001\n  and supplier_id = 9100000101;\n-- în afara sumelor, aceeași pereche: achizițiile directe peste 2 mil. lei sau fără valoare pozitivă (da_transactions);\n-- din core.contracts ⨝ core.awards ⨝ core.contract_winners: acordurile-cadru (plafoane), identitățile nesigure,\n-- contractele peste 1 mld. lei, fără valoare în lei și cele de tip neclar (contractKind, canonicalContract, @seap/db)"
+    "displaySql": "select count(*), sum(closing_value)\nfrom marts.contract_transactions\nwhere closing_value > 0\n  and authority_id = 9100000001\n  and supplier_id = 9100000101;\n-- în afara sumelor, aceeași pereche: achizițiile directe peste 2 mil. lei sau fără valoare pozitivă (da_transactions);\n-- din core.contracts ⨝ core.awards ⨝ core.contract_winners: acordurile-cadru (plafoane), identitățile nesigure,\n-- contractele peste 1 mld. lei, fără valoare în lei și cele cu tipul contrazis de titlu (contractKind, canonicalContract, @seap/db)"
    },
    "sources": {
     "status": 200,
@@ -20993,7 +20993,7 @@
       "twins": []
      }
     },
-    "displaySql": "select count(*), sum(closing_value)\nfrom (marts.da_transactions ∪ marts.contract_transactions)  -- canale disjuncte\nwhere closing_value > 0\n  and (src = 'contracts' or closing_value <= 2000000)  -- plafon doar pe achizițiile directe\n  and authority_id = 9100000005\n  and supplier_id = 9100000103;\n-- în afara sumelor, aceeași pereche: achizițiile directe peste 2 mil. lei sau fără valoare pozitivă (da_transactions);\n-- din core.contracts ⨝ core.awards ⨝ core.contract_winners: acordurile-cadru (plafoane), identitățile nesigure,\n-- contractele peste 1 mld. lei, fără valoare în lei și cele de tip neclar (contractKind, canonicalContract, @seap/db)"
+    "displaySql": "select count(*), sum(closing_value)\nfrom (marts.da_transactions ∪ marts.contract_transactions)  -- canale disjuncte\nwhere closing_value > 0\n  and (src = 'contracts' or closing_value <= 2000000)  -- plafon doar pe achizițiile directe\n  and authority_id = 9100000005\n  and supplier_id = 9100000103;\n-- în afara sumelor, aceeași pereche: achizițiile directe peste 2 mil. lei sau fără valoare pozitivă (da_transactions);\n-- din core.contracts ⨝ core.awards ⨝ core.contract_winners: acordurile-cadru (plafoane), identitățile nesigure,\n-- contractele peste 1 mld. lei, fără valoare în lei și cele cu tipul contrazis de titlu (contractKind, canonicalContract, @seap/db)"
    },
    "sources": {
     "status": 200,
@@ -46313,7 +46313,7 @@
       "twins": []
      }
     },
-    "displaySql": "select count(*), sum(closing_value)\nfrom (marts.da_transactions ∪ marts.contract_transactions)  -- canale disjuncte\nwhere closing_value > 0\n  and (src = 'contracts' or closing_value <= 2000000)  -- plafon doar pe achizițiile directe\n  and authority_id = 9100000001\n  and supplier_id = 9100000101;\n-- în afara sumelor, aceeași pereche: achizițiile directe peste 2 mil. lei sau fără valoare pozitivă (da_transactions);\n-- din core.contracts ⨝ core.awards ⨝ core.contract_winners: acordurile-cadru (plafoane), identitățile nesigure,\n-- contractele peste 1 mld. lei, fără valoare în lei și cele de tip neclar (contractKind, canonicalContract, @seap/db)"
+    "displaySql": "select count(*), sum(closing_value)\nfrom (marts.da_transactions ∪ marts.contract_transactions)  -- canale disjuncte\nwhere closing_value > 0\n  and (src = 'contracts' or closing_value <= 2000000)  -- plafon doar pe achizițiile directe\n  and authority_id = 9100000001\n  and supplier_id = 9100000101;\n-- în afara sumelor, aceeași pereche: achizițiile directe peste 2 mil. lei sau fără valoare pozitivă (da_transactions);\n-- din core.contracts ⨝ core.awards ⨝ core.contract_winners: acordurile-cadru (plafoane), identitățile nesigure,\n-- contractele peste 1 mld. lei, fără valoare în lei și cele cu tipul contrazis de titlu (contractKind, canonicalContract, @seap/db)"
    },
    "sources": {
     "status": 200,
@@ -46565,7 +46565,7 @@
       "twins": []
      }
     },
-    "displaySql": "select count(*), sum(closing_value)\nfrom (marts.da_transactions ∪ marts.contract_transactions)  -- canale disjuncte\nwhere closing_value > 0\n  and (src = 'contracts' or closing_value <= 2000000)  -- plafon doar pe achizițiile directe\n  and authority_id = 9100000001\n  and supplier_id = 9100000101\n  and an >= 2025\n  and an <= 2025;\n-- în afara sumelor, aceeași pereche: achizițiile directe peste 2 mil. lei sau fără valoare pozitivă (da_transactions);\n-- din core.contracts ⨝ core.awards ⨝ core.contract_winners: acordurile-cadru (plafoane), identitățile nesigure,\n-- contractele peste 1 mld. lei, fără valoare în lei și cele de tip neclar (contractKind, canonicalContract, @seap/db)"
+    "displaySql": "select count(*), sum(closing_value)\nfrom (marts.da_transactions ∪ marts.contract_transactions)  -- canale disjuncte\nwhere closing_value > 0\n  and (src = 'contracts' or closing_value <= 2000000)  -- plafon doar pe achizițiile directe\n  and authority_id = 9100000001\n  and supplier_id = 9100000101\n  and an >= 2025\n  and an <= 2025;\n-- în afara sumelor, aceeași pereche: achizițiile directe peste 2 mil. lei sau fără valoare pozitivă (da_transactions);\n-- din core.contracts ⨝ core.awards ⨝ core.contract_winners: acordurile-cadru (plafoane), identitățile nesigure,\n-- contractele peste 1 mld. lei, fără valoare în lei și cele cu tipul contrazis de titlu (contractKind, canonicalContract, @seap/db)"
    },
    "sources": {
     "status": 200,
@@ -46785,7 +46785,7 @@
       "twins": []
      }
     },
-    "displaySql": "select count(*), sum(closing_value)\nfrom marts.contract_transactions\nwhere closing_value > 0\n  and authority_id = 9100000001\n  and supplier_id = 9100000101;\n-- în afara sumelor, aceeași pereche: achizițiile directe peste 2 mil. lei sau fără valoare pozitivă (da_transactions);\n-- din core.contracts ⨝ core.awards ⨝ core.contract_winners: acordurile-cadru (plafoane), identitățile nesigure,\n-- contractele peste 1 mld. lei, fără valoare în lei și cele de tip neclar (contractKind, canonicalContract, @seap/db)"
+    "displaySql": "select count(*), sum(closing_value)\nfrom marts.contract_transactions\nwhere closing_value > 0\n  and authority_id = 9100000001\n  and supplier_id = 9100000101;\n-- în afara sumelor, aceeași pereche: achizițiile directe peste 2 mil. lei sau fără valoare pozitivă (da_transactions);\n-- din core.contracts ⨝ core.awards ⨝ core.contract_winners: acordurile-cadru (plafoane), identitățile nesigure,\n-- contractele peste 1 mld. lei, fără valoare în lei și cele cu tipul contrazis de titlu (contractKind, canonicalContract, @seap/db)"
    },
    "sources": {
     "status": 200,
