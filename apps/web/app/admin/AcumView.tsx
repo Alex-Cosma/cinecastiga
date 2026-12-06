@@ -77,7 +77,8 @@ export default function AcumView({data, state, stale, saving, change, now, activ
         <li><Link href="/admin/trafic"><strong>Trafic SEAP</strong><span>Recuperare {recoveryLine(data)}{gaps.length ? ` · goluri: ${gaps.join(', ')}` : ''}{paused.length ? ` · pe pauză: ${paused.join(', ')}` : ''}</span></Link></li>
         <li><Link href="/admin/procesare"><strong>Procesare</strong><span>{verified ? `Publicare verificată ${when(verified.completed_at)}` : 'Nicio publicare verificată'} · {nextRun}</span></Link></li>
         <li><Link href="/admin/fisiere"><strong>Fișiere</strong><span>{fmt(data.documents.awaiting_download)} de descărcat{side.files !== null ? ` · ${fmt(side.files)} în coadă` : ''}{side.disk !== null ? ` · disc ${side.disk}%` : ''}</span></Link></li>
-        <li><Link href="/admin/oameni"><strong>Oameni</strong><span>{side.messages === null ? 'Mesaje și conturi' : side.messages === 0 ? 'Niciun mesaj deschis' : `${fmt(side.messages)} ${side.messages === 1 ? 'mesaj deschis' : 'mesaje deschise'}`}</span></Link></li>
+        <li><Link href="/admin/feedback"><strong>Feedback</strong><span>{side.messages === null ? 'Mesajele vizitatorilor' : side.messages === 0 ? 'Niciun mesaj deschis' : `${fmt(side.messages)} ${side.messages === 1 ? 'mesaj deschis' : 'mesaje deschise'}`}</span></Link></li>
+        <li><Link href="/admin/oameni"><strong>Oameni</strong><span>Conturi</span></Link></li>
       </ul>
     </section>
   </div>;

@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { forgetTicket, localTickets, markSeen, newTicketKey, rememberTicket, ticketCounts, unseenTickets } from "./tickets";
+import { forgetTicket, hasTickets, localTickets, markSeen, newTicketKey, noteAccountTickets, rememberTicket, ticketCounts, unseenIds, unseenTickets } from "./tickets";
 import { feedbackKeyValid, type FeedbackTicket } from "../../lib/feedback-shared";
 
 const ID = (n: number) => `0b0e7a52-6a1c-4c58-9d0e-3f1c2b7a9e${String(n).padStart(2, "0")}`;
 const ticket = (n: number, patch: Partial<FeedbackTicket> = {}): FeedbackTicket => ({ id: ID(n), category: "data", message: "Valoarea afișată pare diferită de sursă.", sourcePath: null,
-  createdAt: "2026-12-05T04:45:00.000Z", status: "new", reply: null, updatedAt: null, by: "browser", ...patch });
+  createdAt: "2026-12-05T04:45:00.000Z", status: "new", reply: null, updatedAt: null, by: "browser", aboutAt: null, ...patch });
 
 beforeEach(() => {
   const data = new Map<string, string>();
@@ -37,6 +37,8 @@ describe("the tickets a browser keeps", () => {
     rememberTicket({ id: ID(1), key: k }); rememberTicket({ id: ID(2), key: k });
     const untouched = ticket(1), answered = ticket(2, { status: "working", reply: "Verificăm.", updatedAt: "2026-12-06T08:00:00.000Z" });
     expect(unseenTickets([untouched, answered])).toBe(1);
+    // The page marks these very tickets „Răspuns nou” before it counts them as read.
+    expect([...unseenIds([untouched, answered])]).toEqual([ID(2)]);
     markSeen([untouched, answered]);
     expect(unseenTickets([untouched, answered])).toBe(0);
     expect(localTickets().some((t) => t.done)).toBe(false);
@@ -46,6 +48,15 @@ describe("the tickets a browser keeps", () => {
     // Closed and read: nothing more to ask about it in the background.
     expect(localTickets().find((t) => t.id === ID(2))?.done).toBe(true);
     expect(localTickets().find((t) => t.id === ID(1))?.done).toBeUndefined();
+  });
+  it("knows an author has messages by this browser's keys or by the account's tickets", () => {
+    noteAccountTickets(0);
+    expect(hasTickets()).toBe(false);
+    noteAccountTickets(2);
+    expect(hasTickets()).toBe(true);
+    noteAccountTickets(0);
+    rememberTicket({ id: ID(1), key: newTicketKey() });
+    expect(hasTickets()).toBe(true);
   });
   it("counts for the button the open tickets and the closed ones not read yet", () => {
     const open = ticket(1), working = ticket(2, { status: "working", reply: "Verificăm.", updatedAt: "2026-12-06T08:00:00.000Z" });

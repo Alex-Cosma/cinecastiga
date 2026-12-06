@@ -31,10 +31,10 @@ const nextConfig = {
     return [
       { source: "/ghid", destination: "/metodologie", permanent: true },
       // The administration's pages moved under Acum, Trafic SEAP and Oameni (owner, 7 November 2026). Temporary: the
-      // addresses are private and could be reused. The query (e.g. the accounts' funnels) is kept.
+      // addresses are private and could be reused. The query (e.g. the accounts' funnels) is kept. /admin/feedback
+      // is a page again (owner, 6 December 2026: the messages have their own tab).
       { source: "/admin/conexiune", destination: "/admin/trafic/conexiune", permanent: false },
       { source: "/admin/jurnal", destination: "/admin/trafic/jurnal", permanent: false },
-      { source: "/admin/feedback", destination: "/admin/oameni", permanent: false },
       { source: "/admin/conturi", destination: "/admin/oameni", permanent: false },
     ];
   },

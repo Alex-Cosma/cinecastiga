@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, index, integer, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { check, index, integer, text, timestamp, uuid, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { appSchema } from "./app.js";
 import { authUsers } from "./auth.js";
 
@@ -8,7 +8,8 @@ import { authUsers } from "./auth.js";
  * an answer, and only the author reads them. The author is known by `access_key` (kept in the author's browser and in
  * the private link shown after sending) or by `user_id` when signed in; no network identity is kept. `notify_email` is
  * optional, serves the notice that an answer exists and is erased when the ticket is closed. `updated_at` is when the
- * state or the answer last changed.
+ * state or the answer last changed. `about_id`: the author's earlier message this one follows („Scrie din nou despre
+ * asta”), set only when the sender proved the earlier one is theirs.
  */
 export const feedback = appSchema.table("feedback", {
   id: uuid("id").primaryKey(),
@@ -23,6 +24,7 @@ export const feedback = appSchema.table("feedback", {
   userId: text("user_id").references(() => authUsers.id, { onDelete:"set null" }),
   notifyEmail: text("notify_email"),
   notifiedAt: timestamp("notified_at", { withTimezone:true }),
+  aboutId: uuid("about_id").references(():AnyPgColumn => feedback.id, { onDelete:"set null" }),
 }, t => [index("feedback_created_idx").on(t.createdAt, t.id),
   index("feedback_user_idx").on(t.userId).where(sql`${t.userId} is not null`),
   check("feedback_category_check", sql`${t.category} in ('data','bug','idea','other')`),

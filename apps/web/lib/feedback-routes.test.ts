@@ -46,7 +46,11 @@ describe("feedback API access",()=>{
     try {
       const response=await POST(json("/api/feedback","POST",{id:randomUUID(),category:"data",message:"Valoarea afișată pare diferită de sursă.",sourcePath:"/intreaba",key:KEY,email:"cititor@example.ro"},{cookie:COOKIE}));
       expect(response.status).toBe(201);expect(await response.json()).toEqual({ok:true});
-      expect(mocks.submit.mock.calls[0]![0]).toMatchObject({key:KEY,email:"cititor@example.ro"});expect(mocks.submit.mock.calls[0]![2]).toBe("reader-1");
+      expect(mocks.submit.mock.calls[0]![0]).toMatchObject({key:KEY,email:"cititor@example.ro",about:null});expect(mocks.submit.mock.calls[0]![2]).toBe("reader-1");
+      // „Scrie din nou despre asta”: the earlier message and the key that proves it reach the store.
+      const earlier=randomUUID();
+      await POST(json("/api/feedback","POST",{id:randomUUID(),category:"data",message:"Tot nu apare în lista firmei, am verificat azi.",sourcePath:"/mesaje",key:KEY,about:earlier,aboutKey:KEY}));
+      expect(mocks.submit.mock.calls[1]![0]).toMatchObject({about:{id:earlier,key:KEY}});
     } finally { vi.unstubAllEnvs(); }
   });
   it("gives an author only what the keys and the account lead to, from this site only",async()=>{
@@ -71,6 +75,9 @@ describe("feedback API access",()=>{
     mocks.session.mockResolvedValue({user:{id:"admin",role:"admin"}});
     expect((await answer({origin:"https://evil.invalid"})).status).toBe(403);
     expect((await PATCH(json("/api/admin/feedback","PATCH",{id,status:"done"}))).status).toBe(400);
+    // A refusal without a reason is not saved.
+    const refused=await PATCH(json("/api/admin/feedback","PATCH",{id,status:"declined",reply:""}));
+    expect(refused.status).toBe(400);expect(await refused.json()).toEqual({error:"Scrie motivul: autorul îl citește."});
     expect(mocks.answer).not.toHaveBeenCalled();
     mocks.answer.mockResolvedValue(null);expect((await answer()).status).toBe(404);
     vi.stubEnv("BETTER_AUTH_URL","https://cinecastiga.ro");

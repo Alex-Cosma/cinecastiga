@@ -1,4 +1,5 @@
-/* Oameni (owner, 7 November 2026): Mesaje, then Conturi. Every rule is scoped under .admin-people and carries one
+/* Oameni (owner, 7 November 2026): the accounts; the visitors' messages moved to their own tab, Feedback, whose
+   page borrows these section and button rules (owner, 6 December 2026). Every rule is scoped under .admin-people and carries one
    class more than collection.css, whose older element rules for admin tables (.collection-admin table / th / td,
    th:first-child, td:nth-child(2) and (4)) would otherwise size and colour these cells. */
 
@@ -9,7 +10,8 @@
 .collection-admin .admin-people .people-reload { margin-left: auto; font-size: 13px; }
 .collection-admin .admin-people .people-reload:disabled { opacity: .55; }
 .collection-admin .admin-people .section-description { margin-top: 6px; font-size: 13px; color: var(--muted); }
-.collection-admin .admin-people .people-accounts { margin-top: 44px; padding-top: 32px; border-top: 1px solid var(--line); }
+/* The accounts are the page's one section now: no rule and no gap above them. */
+.collection-admin .admin-people .people-accounts { margin-top: 0; }
 
 /* Buttons: the admin's .button, a size smaller inside rows and questions; the risky confirmation in the risk colour. */
 .collection-admin .admin-people .button { font-size: 13px; }
@@ -104,7 +106,6 @@
 }
 @media (max-width: 600px) {
   .collection-admin .admin-people .people-heading h2 { font-size: 21px; }
-  .collection-admin .admin-people .people-accounts { margin-top: 36px; padding-top: 28px; }
   .collection-admin .admin-people .people-create-form { padding: 16px; }
   .collection-admin .admin-people .people-fields { grid-template-columns: minmax(0, 1fr); }
   .collection-admin .admin-people .people-field input { font-size: 16px; }

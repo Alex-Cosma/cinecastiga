@@ -1,32 +1,51 @@
-/* „Mesajele mele” (owner, 6 December 2026): the author's tickets on the reading pages' shell (legal.css), one column. */
+/* „Mesajele mele” (owner, 6 December 2026): the author's tickets, one reading column. The title has the scale of the
+   private space's list pages (36px, 30px on phones); what the list depends on sits behind the "i" beside it, not
+   under it (owner: no boilerplate text). */
+.msg { padding: 14px 0 40px; }
+.msg-top { display: flex; align-items: center; gap: 10px; margin-bottom: 22px; }
+.lg.msg h1 { margin: 0; font-size: 36px; line-height: 1.12; letter-spacing: -.01em; }
 .msg-list { max-width: 44rem; border-top: 1px solid var(--line); }
 .msg-list:empty { border-top: 0; }
-.msg-ticket { padding: 22px 0 20px; border-bottom: 1px solid var(--line); }
-.msg-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; margin-bottom: 10px; font-size: 14px; color: var(--ink); }
-.msg-head strong { font-weight: 600; }
-.msg-head time { margin-left: auto; color: var(--muted); font-size: 13px; white-space: nowrap; }
-.msg-state { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12.5px; font-weight: 600; line-height: 1.5; background: var(--sunk); color: var(--ink2); }
-.msg-state.is-working { background: var(--slate-soft); color: var(--ink); }
+.msg-ticket { padding: 20px 0 18px; border-bottom: 1px solid var(--line); scroll-margin-top: 96px; }
+.msg-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 10px; margin-bottom: 8px; }
+.msg-head h2 { margin: 0; font: 600 15px/1.4 var(--font-body); color: var(--ink); letter-spacing: 0; }
+.msg-head time { margin-left: auto; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* The state in words; colour only reinforces. Open states are filled, closed ones an outline (resolved in the accent). */
+.msg-state { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12.5px; font-weight: 600; line-height: 1.6; background: var(--sunk); color: var(--ink2); }
+.msg-state.is-working { background: var(--accent-soft); color: var(--accent); }
 .msg-state.is-resolved { background: var(--accent); color: var(--on-accent); }
 .msg-state.is-declined { background: transparent; box-shadow: inset 0 0 0 1px var(--line2); }
+.msg-new { font-size: 12.5px; font-weight: 700; color: var(--orange); }
+.msg-about { margin: 0 0 6px; font-size: 13px; color: var(--muted); }
 .msg-text { margin: 0; max-width: 68ch; font-size: 15.5px; line-height: 1.65; color: var(--ink2); white-space: pre-wrap; overflow-wrap: anywhere; }
-.msg-source { margin: 8px 0 0; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
-.msg-source a, .msg-foot a { text-decoration: underline; text-underline-offset: 3px; }
-.msg-reply { margin-top: 16px; padding: 14px 16px 15px; border-left: 3px solid var(--accent); border-radius: 0 8px 8px 0; background: var(--surface); }
-.msg-reply h2 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
+/* The answer: a surface inside a whole thin border, never a side stripe (owner, 2 November 2026). */
+.msg-reply { margin-top: 14px; padding: 13px 16px 14px; border: 1px solid var(--line2); border-radius: 9px; background: var(--surface); }
+.msg-reply h3 { margin: 0 0 5px; font: 600 13px/1.5 var(--font-body); color: var(--muted); letter-spacing: 0; }
+.msg-reply h3 time { font-variant-numeric: tabular-nums; }
 .msg-reply p { margin: 0; max-width: 66ch; font-size: 15.5px; line-height: 1.65; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
-.msg-waiting { margin: 14px 0 0; font-size: 14px; color: var(--muted); }
-.msg-tools { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 20px; margin-top: 14px; font-size: 13px; color: var(--muted); }
-.msg-link { min-height: 32px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-.msg-link:focus-visible, .msg-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-.msg-gone { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 20px; font-size: 14px; color: var(--muted); }
+.msg-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 20px; margin-top: 12px; font-size: 13.5px; }
+.msg-tools:empty { display: none; }
+.msg-link { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: pointer; }
+.msg-link:hover { text-decoration-thickness: 2px; }
+.msg-link:focus-visible, .msg-button:focus-visible, .msg-linkfield:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+/* „✓ Copiat” is shorter than the label it replaces: the button keeps its width, so its neighbour does not move. */
+.msg-copy { min-width: 9.4em; }
+/* Taking a ticket out of the list is the quiet one, at the far end. */
+.msg-remove { margin-left: auto; color: var(--muted); }
+.msg-remove:hover { color: var(--ink); }
+.msg-linkfield { flex: 1 1 100%; min-width: 0; min-height: 40px; padding: 8px 10px; border: 1px solid var(--line2); border-radius: 7px; background: var(--surface); color: var(--ink); font: 14px/1.4 var(--font-body); }
+.msg-gone { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 16px; font-size: 14px; color: var(--muted); }
 .msg-gone p { margin: 0; }
-.msg-empty, .msg-note { max-width: 44rem; margin: 0 0 18px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 8px; font-size: 15px; line-height: 1.55; color: var(--ink2); }
-.msg-note { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; }
+.msg-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; max-width: 44rem; margin: 0 0 18px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 9px; font-size: 15px; line-height: 1.5; color: var(--ink2); }
 .msg-note p { margin: 0; }
-.msg-button { min-height: 36px; padding: 6px 14px; border: 1px solid var(--line2); border-radius: 8px; background: var(--surface); color: var(--ink); font: 500 14px/1.5 inherit; cursor: pointer; }
-.msg-foot { max-width: 44rem; margin: 18px 0 0; font-size: 13.5px; color: var(--muted); }
-@media (max-width: 560px) {
-  .msg-head time { margin-left: 0; flex-basis: 100%; }
-  .msg-link { min-height: 44px; }
+.msg-empty { justify-content: space-between; }
+.msg-button { min-height: 40px; padding: 7px 16px; border: 1px solid var(--line2); border-radius: 8px; background: var(--surface); color: var(--accent); font: 600 14px/1.4 var(--font-body); cursor: pointer; transition: background-color var(--fast) var(--ease), border-color var(--fast) var(--ease), transform var(--fast) var(--ease); }
+.msg-button:hover { background: var(--accent-soft); border-color: var(--accent-line); }
+.msg-button:active { transform: scale(.97); transition-duration: var(--t-press); }
+@media (max-width: 700px) {
+  .lg.msg h1 { font-size: 30px; }
+  .msg-head time { margin-left: 0; flex-basis: 100%; order: 3; }
+  .msg-link, .msg-button { min-height: 44px; }
+  .msg-remove { margin-left: 0; }
 }
+@media (prefers-reduced-motion: reduce) { .msg-button { transition: none; } .msg-button:active { transform: none; } }

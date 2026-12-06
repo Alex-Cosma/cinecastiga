@@ -1,0 +1,82 @@
+/* Feedback (owner, 6 December 2026): the visitors' messages as tickets, in the admin's own tokens (collection.css). A
+   ticket is compact and always open: its head, the message, one answer line that grows, and the buttons that say what
+   happens. Nothing here is a sentence about the page (owner: no boilerplate text). */
+.collection-admin .admin-feedback .fb-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
+/* The view switch has the look of the admin's other one (Trafic SEAP's sub-pages, navigation.css .admin-subnav). */
+.collection-admin .admin-feedback .fb-views { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--line2); border-radius: 8px; background: var(--surface); }
+.collection-admin .admin-feedback .fb-views button { display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 14px; border: 0; border-radius: 6px; background: none; color: var(--secondary); font: 400 14px/1.4 var(--body); cursor: pointer; }
+.collection-admin .admin-feedback .fb-views button:hover { background: var(--sunk); color: var(--ink); }
+.collection-admin .admin-feedback .fb-views button[aria-pressed="true"] { background: var(--soft); color: var(--accent); font-weight: 600; }
+.collection-admin .admin-feedback .fb-views button:disabled { cursor: wait; }
+.collection-admin .admin-feedback .fb-views span { font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.collection-admin .admin-feedback .fb-views button[aria-pressed="true"] span { color: inherit; }
+.collection-admin .admin-feedback .fb-reload { font-size: 13px; }
+.collection-admin .admin-feedback .fb-reload:disabled { opacity: .55; }
+.collection-admin .admin-feedback .fb-list-error { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 14px; }
+.collection-admin .admin-feedback .fb-list-error .text-button { color: inherit; font-size: 13px; }
+
+.collection-admin .admin-feedback .fb-list { margin-top: 14px; border-top: 1px solid var(--line); }
+.collection-admin .admin-feedback .fb-ticket { max-width: 60rem; padding: 16px 0 16px; border-bottom: 1px solid var(--line); }
+.collection-admin .admin-feedback .fb-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-height: 28px; margin-bottom: 6px; }
+.collection-admin .admin-feedback .fb-what { display: contents; }
+.collection-admin .admin-feedback .fb-head h2 { margin: 0; font: 600 14.5px/1.4 var(--body); letter-spacing: 0; color: var(--ink); }
+.collection-admin .admin-feedback .fb-head time { margin-left: auto; color: var(--muted); font-size: 13px; white-space: nowrap; }
+/* The state in words. A new message is the one filled mark of the list; open work is soft; closed states are outlines. */
+.collection-admin .admin-feedback .fb-state { padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; line-height: 1.6; background: var(--soft); color: var(--accent); }
+.collection-admin .admin-feedback .fb-state.is-new { background: var(--accent); color: var(--on-accent); }
+.collection-admin .admin-feedback .fb-state.is-resolved,
+.collection-admin .admin-feedback .fb-state.is-declined { background: transparent; color: var(--secondary); box-shadow: inset 0 0 0 1px var(--line2); }
+/* What is particular about a ticket's author, said only when it is: an account, a wanted notice, an author who cannot read. */
+.collection-admin .admin-feedback .fb-chip { padding: 1px 7px; border-radius: 5px; background: var(--sunk); color: var(--secondary); font-size: 12px; line-height: 1.6; }
+.collection-admin .admin-feedback .fb-chip.is-warn { background: var(--amber-soft); color: var(--amber-ink); font-weight: 600; }
+.collection-admin .admin-feedback .fb-delete { min-height: 28px; padding: 0 2px; color: var(--muted); font-size: 13px; }
+.collection-admin .admin-feedback .fb-delete:hover:not(:disabled) { color: var(--risk); }
+.collection-admin .admin-feedback .fb-about { margin: 0 0 4px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.collection-admin .admin-feedback .fb-text { max-width: 78ch; margin: 0; font-size: 15px; line-height: 1.6; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.collection-admin .admin-feedback .fb-text.is-cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+.collection-admin .admin-feedback .fb-more { min-height: 0; margin-top: 2px; padding: 0; font-size: 13px; }
+.collection-admin .admin-feedback .fb-page { display: inline-block; margin-top: 4px; font-size: 13px; color: var(--accent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; overflow-wrap: anywhere; }
+.collection-admin .admin-feedback .fb-page:hover { text-decoration-thickness: 2px; }
+
+/* The answer: one line that grows with its text, the buttons to its right on a wide screen and under it on a narrow one. */
+.collection-admin .admin-feedback .fb-answer { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px 10px; margin-top: 12px; }
+.collection-admin .admin-feedback .fb-answer textarea { width: 100%; min-width: 0; min-height: 40px; max-height: 40vh; padding: 8px 11px; border: 1px solid var(--line2); border-radius: 7px; background: var(--surface); color: var(--ink); font-family: var(--body); font-size: 14.5px; font-weight: 400; line-height: 1.5; resize: none; overflow-y: auto; caret-color: var(--accent); }
+.collection-admin .admin-feedback .fb-answer textarea::placeholder { color: var(--muted); opacity: 1; }
+.collection-admin .admin-feedback .fb-answer textarea[aria-invalid="true"] { border-color: var(--risk); }
+.collection-admin .admin-feedback .fb-acts { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+.collection-admin .admin-feedback .fb-acts .button { min-height: 40px; padding: 7px 14px; font-size: 13px; cursor: pointer; transition: background-color var(--fast) var(--ease), border-color var(--fast) var(--ease), transform var(--fast) var(--ease); }
+.collection-admin .admin-feedback .fb-acts .button:active:not(:disabled) { transform: scale(.97); transition-duration: var(--t-press); }
+.collection-admin .admin-feedback .fb-acts .button:disabled { opacity: .5; cursor: default; }
+/* The committing step is the filled one (DESIGN.md): closing a ticket as resolved. */
+.collection-admin .admin-feedback .fb-acts .fb-resolve { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.collection-admin .admin-feedback .fb-acts .fb-resolve:hover:not(:disabled) { background: var(--ink); border-color: var(--ink); }
+.collection-admin .admin-feedback .fb-acts .mo-done-check { width: 14px; height: 14px; }
+.collection-admin .admin-feedback .fb-error,
+.collection-admin .admin-feedback .fb-owed { grid-column: 1 / -1; margin: 0; font-size: 13px; text-align: right; }
+.collection-admin .admin-feedback .fb-error { color: var(--risk); font-weight: 600; }
+.collection-admin .admin-feedback .fb-owed { color: var(--amber-ink); }
+.collection-admin .admin-feedback .fb-owed .text-button { min-height: 0; padding: 0; font-size: 13px; }
+.collection-admin .admin-feedback .fb-confirm { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; margin-top: 12px; padding: 12px 14px; border-radius: 8px; background: var(--sunk); }
+.collection-admin .admin-feedback .fb-confirm p { margin: 0; font-size: 14px; }
+.collection-admin .admin-feedback .fb-confirm > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.collection-admin .admin-feedback .fb-confirm .button { min-height: 40px; padding: 7px 14px; font-size: 13px; }
+.collection-admin .admin-feedback .fb-empty { margin: 18px 0 0; color: var(--muted); font-size: 14px; }
+.collection-admin .admin-feedback :is(.fb-views button, .fb-acts .button, .fb-answer textarea, .fb-delete, .fb-more, .fb-page):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media (max-width: 900px) {
+  .collection-admin .admin-feedback .fb-answer { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 700px) {
+  /* 16 px fields: iOS does not zoom into them. */
+  .collection-admin .admin-feedback .fb-answer textarea { min-height: 44px; font-size: 16px; }
+  .collection-admin .admin-feedback :is(.fb-views button, .fb-acts .button, .fb-confirm .button, .fb-reload, .fb-delete) { min-height: 44px; }
+  .collection-admin .admin-feedback .fb-acts .button { flex: 1 1 auto; padding: 7px 10px; }
+  /* The head on a phone, the same on every ticket: what it is on the first row with „Șterge” at its end, the date under. */
+  .collection-admin .admin-feedback .fb-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 0 8px; }
+  .collection-admin .admin-feedback .fb-what { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-height: 44px; }
+  .collection-admin .admin-feedback .fb-head time { grid-column: 1; grid-row: 2; margin: -2px 0 0; }
+  .collection-admin .admin-feedback .fb-delete { grid-column: 2; grid-row: 1; padding: 0 4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .collection-admin .admin-feedback .fb-acts .button { transition: none; }
+  .collection-admin .admin-feedback .fb-acts .button:active:not(:disabled) { transform: none; }
+}

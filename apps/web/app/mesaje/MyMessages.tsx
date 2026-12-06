@@ -3,49 +3,85 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Ghost, G } from "@/components/ghost/Ghost";
+import { DoneCheck, useFlag } from "@/components/motion/Done";
+import { scrollToArrive } from "@/components/motion/outline";
 import { FEEDBACK_CATEGORIES, FEEDBACK_STATUS_AUTHOR, feedbackClosed, ticketLink, ticketRef, type FeedbackTicket } from "@/lib/feedback-shared";
-import { fetchMyTickets, forgetTicket, localTickets, markSeen, rememberTicket, type LocalTicket } from "@/components/feedback/tickets";
+import { fetchMyTickets, forgetTicket, localTickets, markSeen, rememberTicket, unseenIds, writeFeedback, type LocalTicket } from "@/components/feedback/tickets";
 
-const day = (iso: string) => new Date(iso).toLocaleDateString("ro-RO", { day: "numeric", month: "short", year: "numeric", timeZone: "Europe/Bucharest" });
+/** dd.mm.yyyy, as the private space writes its dates (DESIGN.md). */
+const day = (iso: string) => new Date(iso).toLocaleDateString("ro-RO", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "Europe/Bucharest" });
+/** What orders the list: when a ticket last moved (its answer or state), else when it was sent; newest first. */
+const moment = (t: FeedbackTicket) => t.updatedAt ?? t.createdAt;
 
-/** The author's tickets, newest first; see page.tsx. */
+/** „Copiază linkul privat”: „✓ Copiat” on the button for 1.6 s; when copying is refused, the link itself, selected. */
+function CopyLink({ ticket }: { ticket: LocalTicket }) {
+  const [copied, raise] = useFlag();
+  const [shown, setShown] = useState<string | null>(null);
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (shown) field.current?.select(); }, [shown]);
+  const copy = async () => {
+    const link = ticketLink(window.location.origin, ticket);
+    try { await navigator.clipboard.writeText(link); setShown(null); raise(); } catch { setShown(link); }
+  };
+  return <>
+    <button type="button" className="msg-link msg-copy" onClick={() => void copy()}>{copied ? <><DoneCheck />Copiat</> : "Copiază linkul privat"}</button>
+    <span className="d-sr-only" role="status">{copied ? "Linkul privat este în clipboard." : ""}</span>
+    {shown && <input ref={field} className="msg-linkfield" readOnly value={shown} aria-label="Linkul privat al mesajului" onFocus={(event) => event.target.select()} />}
+  </>;
+}
+
+/** The author's tickets; see page.tsx. */
 export default function MyMessages() {
-  const [items, setItems] = useState<FeedbackTicket[] | null>(null), [account, setAccount] = useState(false), [failed, setFailed] = useState(false);
+  const [items, setItems] = useState<FeedbackTicket[] | null>(null), [failed, setFailed] = useState(false);
   const [local, setLocal] = useState<LocalTicket[]>([]);
-  // The private link that brought the reader here: its ticket was added to this browser, or its tail is not whole.
-  const [arrived, setArrived] = useState<"added" | "broken" | null>(null);
-  const [copied, setCopied] = useState<string | null>(null), [asking, setAsking] = useState<string | null>(null);
-  const request = useRef<AbortController | null>(null);
+  // Answers not looked at before this visit: marked on the page, though the button's number goes out at once.
+  const [fresh, setFresh] = useState<Set<string>>(new Set());
+  // What a private link did: nothing to say when it worked (its ticket is outlined), a sentence when it did not.
+  const [linkNote, setLinkNote] = useState<string | null>(null), [arrived, setArrived] = useState<string | null>(null);
+  // Tickets taken out of this browser's list during this visit: the key is held here until the page is left, for „Anulează”.
+  const [removed, setRemoved] = useState<Record<string, LocalTicket>>({});
+  const request = useRef<AbortController | null>(null), list = useRef<HTMLDivElement>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (link: string | null = null) => {
     request.current?.abort();
     const ac = new AbortController(); request.current = ac;
     setFailed(false);
-    const result = await fetchMyTickets(ac.signal);
+    const ref = link ? ticketRef(link) : null;
+    const result = await fetchMyTickets(ac.signal, ref);
     if (ac.signal.aborted) return;
     if (!result) { setFailed(true); return; }
-    // Read means seen: the button's dot goes out.
+    if (link) {
+      // A key is kept only when it leads to a message; the address loses its tail either way, so a shared or
+      // reloaded page does not carry it.
+      if (ref && result.items.some((t) => t.id === ref.id)) { rememberTicket(ref); setArrived(ref.id); }
+      else setLinkNote(ref ? "Linkul nu duce la niciun mesaj: e greșit sau mesajul a fost șters." : "Linkul nu e întreg. Copiază-l din nou, cu totul.");
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+    setFresh(unseenIds(result.items));
+    // Read means seen: the button's number goes out.
     markSeen(result.items);
-    setItems(result.items); setAccount(result.account); setLocal(localTickets());
+    setItems([...result.items].sort((a, b) => moment(b).localeCompare(moment(a)))); setLocal(localTickets());
   }, []);
 
   useEffect(() => {
     // The tail after # never reached the server; it is the ticket's key.
-    if (window.location.hash.length > 1) {
-      const ref = ticketRef(window.location.hash);
-      if (ref) { rememberTicket(ref); setArrived("added"); } else setArrived("broken");
-    }
-    void load();
+    void load(window.location.hash.length > 1 ? window.location.hash : null);
     return () => request.current?.abort();
   }, [load]);
+  // Where a private link lands: its ticket, outlined once (the site's „arrived” mark).
+  useEffect(() => {
+    if (arrived && items) scrollToArrive(list.current?.querySelector(`[data-ticket="${arrived}"]`), { block: "center" });
+  }, [arrived, items]);
 
-  async function copy(ticket: LocalTicket) {
-    try { await navigator.clipboard.writeText(ticketLink(window.location.origin, ticket)); setCopied(ticket.id); }
-    catch { setCopied(null); }
+  function remove(ticket: LocalTicket) {
+    forgetTicket(ticket.id); setLocal(localTickets());
+    setRemoved((now) => ({ ...now, [ticket.id]: ticket }));
   }
-  function forget(id: string) {
-    forgetTicket(id); setAsking(null); setLocal(localTickets());
-    setItems((now) => now?.filter((t) => t.id !== id || t.by === "account") ?? now);
+  function restore(id: string) {
+    const ticket = removed[id];
+    if (!ticket) return;
+    rememberTicket(ticket); setLocal(localTickets());
+    setRemoved((now) => { const rest = { ...now }; delete rest[id]; return rest; });
   }
 
   if (failed) return <div className="msg-note" role="alert"><p>Mesajele nu pot fi citite acum.</p><button type="button" className="msg-button" onClick={() => void load()}>Reîncearcă</button></div>;
@@ -57,36 +93,41 @@ export default function MyMessages() {
   // A key this browser holds whose ticket the server no longer has: the administrator removed it.
   const gone = local.filter((t) => !items.some((item) => item.id === t.id));
   return <>
-    {arrived === "broken" && <p className="msg-note" role="status">Linkul nu e întreg: îi lipsește o parte din coadă. Copiază-l din nou, cu totul.</p>}
-    {items.length === 0 && gone.length === 0 && <p className="msg-empty">Niciun mesaj trimis din acest browser{account ? " sau din contul tău" : ""}. Dacă ai un link privat, deschide-l și mesajul apare aici.</p>}
-    <div className="msg-list">
+    {linkNote && <p className="msg-note" role="status">{linkNote}</p>}
+    <span className="d-sr-only" role="status">{arrived ? "Mesajul din link este acum și în acest browser." : ""}</span>
+    {items.length === 0 && gone.length === 0 && <div className="msg-note msg-empty"><p>Niciun mesaj aici.</p><button type="button" className="msg-button" onClick={() => writeFeedback()}>Scrie un mesaj</button></div>}
+    <div className="msg-list" ref={list}>
       {items.map((t) => {
-        const own = keys.get(t.id), closed = feedbackClosed(t.status);
-        return <article className="msg-ticket" key={t.id}>
+        const own = keys.get(t.id) ?? null, out = removed[t.id];
+        if (out) return <div className="msg-ticket msg-gone" key={t.id} role="status">
+          <p>Scos din lista acestui browser.</p>
+          <button type="button" className="msg-link" autoFocus onClick={() => restore(t.id)}>Anulează</button>
+        </div>;
+        return <article className="msg-ticket" key={t.id} data-ticket={t.id} aria-labelledby={`msg-${t.id}`}>
           <header className="msg-head">
-            <span className={`msg-state is-${t.status}`}>{FEEDBACK_STATUS_AUTHOR[t.status]}</span>
-            <strong>{FEEDBACK_CATEGORIES[t.category]}</strong>
+            <h2 id={`msg-${t.id}`}>{FEEDBACK_CATEGORIES[t.category]}</h2>
+            <span className={`msg-state is-${t.status}`}><span className="d-sr-only">Stare: </span>{FEEDBACK_STATUS_AUTHOR[t.status]}</span>
+            {fresh.has(t.id) && <span className="msg-new">Răspuns nou</span>}
             <time dateTime={t.createdAt}>{day(t.createdAt)}</time>
           </header>
+          {t.aboutAt && <p className="msg-about">Urmare la mesajul din {day(t.aboutAt)}</p>}
           <p className="msg-text">{t.message}</p>
-          {t.sourcePath && <p className="msg-source">Pagina: <Link href={t.sourcePath}>{t.sourcePath}</Link></p>}
-          {t.reply
-            ? <div className="msg-reply"><h2>Răspuns{t.updatedAt ? <> · <time dateTime={t.updatedAt}>{day(t.updatedAt)}</time></> : null}</h2><p>{t.reply}</p></div>
-            : <p className="msg-waiting">{closed ? "Închis fără un răspuns scris." : "Încă fără răspuns."}</p>}
+          {t.reply && <section className="msg-reply" aria-labelledby={`msg-r-${t.id}`}>
+            <h3 id={`msg-r-${t.id}`}>Răspuns{t.updatedAt ? <> · <time dateTime={t.updatedAt}>{day(t.updatedAt)}</time></> : null}</h3>
+            <p>{t.reply}</p>
+          </section>}
           <div className="msg-tools">
-            {own && <button type="button" className="msg-link" onClick={() => void copy(own)}>{copied === t.id ? "Link copiat" : "Copiază linkul privat"}</button>}
-            {t.by === "account" && <span>Legat de contul tău</span>}
-            {own && t.by !== "account" && (asking === t.id
-              ? <span className="msg-ask" role="group" aria-label="Confirmă scoaterea">Fără link nu îl mai poți deschide. <button type="button" className="msg-link" onClick={() => forget(t.id)}>Scoate</button> <button type="button" className="msg-link" onClick={() => setAsking(null)}>Păstrează</button></span>
-              : <button type="button" className="msg-link" onClick={() => setAsking(t.id)}>Scoate din acest browser</button>)}
+            {(t.reply !== null || feedbackClosed(t.status)) && <button type="button" className="msg-link" onClick={() => writeFeedback({ id: t.id, key: own?.key ?? null, at: t.createdAt })}>Scrie din nou despre asta</button>}
+            {t.sourcePath && <Link className="msg-link" href={t.sourcePath} title={t.sourcePath}>Pagina <span aria-hidden="true">→</span></Link>}
+            {own && <CopyLink ticket={own} />}
+            {own && t.by !== "account" && <button type="button" className="msg-link msg-remove" onClick={() => remove(own)}>Scoate din listă</button>}
           </div>
         </article>;
       })}
-      {gone.map((t) => <article className="msg-ticket msg-gone" key={t.id}>
-        <p>Un mesaj trimis din acest browser nu mai există: a fost șters.</p>
-        <button type="button" className="msg-link" onClick={() => forget(t.id)}>Scoate din listă</button>
-      </article>)}
+      {gone.filter((t) => !removed[t.id]).map((t) => <div className="msg-ticket msg-gone" key={t.id}>
+        <p>Un mesaj din lista acestui browser nu mai există.</p>
+        <button type="button" className="msg-link" onClick={() => { forgetTicket(t.id); setLocal(localTickets()); }}>Scoate din listă</button>
+      </div>)}
     </div>
-    {(items.length > 0 || gone.length > 0) && <p className="msg-foot">Lista ține de acest browser{account ? " și de contul tău" : ""}. Pe alt dispozitiv, deschide linkul privat al mesajului.</p>}
   </>;
 }

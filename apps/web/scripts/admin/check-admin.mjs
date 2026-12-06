@@ -31,6 +31,7 @@ const PAGES = [
   {name: 'jurnal', url: '/admin/trafic/jurnal', h1: 'Trafic SEAP', tab: '/admin/trafic', sub: '/admin/trafic/jurnal'},
   {name: 'procesare', url: '/admin/procesare', h1: 'Procesare', tab: '/admin/procesare'},
   {name: 'fisiere', url: '/admin/fisiere', h1: 'Fișiere', tab: '/admin/fisiere'},
+  {name: 'feedback', url: '/admin/feedback', h1: 'Feedback', tab: '/admin/feedback'},
   {name: 'oameni', url: '/admin/oameni', h1: 'Oameni', tab: '/admin/oameni'},
 ];
 const VARIANTS = [
@@ -38,7 +39,7 @@ const VARIANTS = [
   {tag: '1280-dark', width: 1280, height: 900, scheme: 'dark'},
   {tag: '390', width: 390, height: 844, scheme: 'light', phone: true},
 ];
-const REDIRECTS = [['/admin/conexiune', '/admin/trafic/conexiune'], ['/admin/jurnal', '/admin/trafic/jurnal'], ['/admin/feedback', '/admin/oameni'], ['/admin/conturi?rol=admin', '/admin/oameni?rol=admin']];
+const REDIRECTS = [['/admin/conexiune', '/admin/trafic/conexiune'], ['/admin/jurnal', '/admin/trafic/jurnal'], ['/admin/conturi?rol=admin', '/admin/oameni?rol=admin']];
 // The collector's states the local data rarely has, written into the status JSON in the browser only.
 const STATES = {
   blocked: (d, now) => { d.control.blocked_reason = 'SEAP a răspuns 403 la cererea de listă (verificare de test).'; d.control.blocked_until = new Date(now + 58 * 60000).toISOString(); d.control.paused = false; },

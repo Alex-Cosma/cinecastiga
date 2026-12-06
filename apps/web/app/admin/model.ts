@@ -4,15 +4,19 @@ import type {CollectionStatus} from '@/lib/admin/collection';
  * The administration's map and the collection's state, shared by its pages (owner, 7 November 2026: "Acum" first,
  * then four sections; Trafic SEAP keeps its three views as sub-pages so each stays one task long).
  */
-export type AdminView = 'acum' | 'trafic' | 'conexiune' | 'jurnal' | 'procesare' | 'fisiere' | 'oameni' | 'stiati-ca';
+export type AdminView = 'acum' | 'trafic' | 'conexiune' | 'jurnal' | 'procesare' | 'fisiere' | 'feedback' | 'oameni' | 'stiati-ca';
 export const ADMIN_TABS = [
   {href: '/admin', label: 'Acum', icon: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z'},
   {href: '/admin/trafic', label: 'Trafic SEAP', icon: 'M4 7h13m0 0-3-3m3 3-3 3M20 17H7m0 0 3-3m-3 3 3 3'},
   {href: '/admin/procesare', label: 'Procesare', icon: 'm9 5 10 7-10 7V5ZM4 5v14'},
   {href: '/admin/fisiere', label: 'Fișiere', icon: 'M14 3H5v18h14V8l-5-5Zm0 0v5h5M8 13h8M8 17h6'},
   {href: '/admin/stiati-ca', label: 'Știați că', icon: 'M9 18h6m-5 3h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V16h5v-.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3Z'},
+  // The visitors' messages have a tab of their own (owner, 6 December 2026); Oameni keeps the accounts.
+  {href: '/admin/feedback', label: 'Feedback', icon: 'M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8.5A1.5 1.5 0 0 1 19 17h-7.2L7.5 20.2V17H5a1.5 1.5 0 0 1-1.5-1.5V7A1.5 1.5 0 0 1 5 5.5Z'},
   {href: '/admin/oameni', label: 'Oameni', icon: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m20 0v-2a4 4 0 0 0-3-3.87M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm7 .13a4 4 0 0 1 0 7.75'},
 ] as const;
+/** Told on `window` by the Feedback inbox with the number of messages still open, so the tab's count follows it. */
+export const FEEDBACK_OPEN_EVENT = 'admin-feedback-open';
 export const TRAFFIC_VIEWS = [
   {href: '/admin/trafic', label: 'Fluxuri'},
   {href: '/admin/trafic/conexiune', label: 'Conexiune'},
@@ -20,11 +24,11 @@ export const TRAFFIC_VIEWS = [
 ] as const;
 const VIEWS: Record<string, AdminView> = {
   '/admin': 'acum', '/admin/trafic': 'trafic', '/admin/trafic/conexiune': 'conexiune', '/admin/trafic/jurnal': 'jurnal',
-  '/admin/procesare': 'procesare', '/admin/fisiere': 'fisiere', '/admin/oameni': 'oameni', '/admin/stiati-ca': 'stiati-ca',
+  '/admin/procesare': 'procesare', '/admin/fisiere': 'fisiere', '/admin/feedback': 'feedback', '/admin/oameni': 'oameni', '/admin/stiati-ca': 'stiati-ca',
 };
 export const viewOf = (path: string): AdminView => VIEWS[path.replace(/\/$/, '') || '/admin'] ?? 'acum';
 export const TITLES: Record<AdminView, string> = {
-  acum: 'Acum', trafic: 'Trafic SEAP', conexiune: 'Trafic SEAP', jurnal: 'Trafic SEAP', procesare: 'Procesare', fisiere: 'Fișiere', oameni: 'Oameni', 'stiati-ca': 'Știați că',
+  acum: 'Acum', trafic: 'Trafic SEAP', conexiune: 'Trafic SEAP', jurnal: 'Trafic SEAP', procesare: 'Procesare', fisiere: 'Fișiere', feedback: 'Feedback', oameni: 'Oameni', 'stiati-ca': 'Știați că',
 };
 export const tabOf = (view: AdminView) => view === 'conexiune' || view === 'jurnal' ? '/admin/trafic' : view === 'acum' ? '/admin' : `/admin/${view}`;
 

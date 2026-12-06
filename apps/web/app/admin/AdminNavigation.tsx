@@ -1,9 +1,9 @@
 'use client';
 import Link from 'next/link';
 import {usePathname} from 'next/navigation';
-import {useEffect, useRef} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import type {CollectionStatus} from '@/lib/admin/collection';
-import {ADMIN_TABS, TITLES, TRAFFIC_VIEWS, seconds, tabOf, viewOf} from './model';
+import {ADMIN_TABS, FEEDBACK_OPEN_EVENT, TITLES, TRAFFIC_VIEWS, seconds, tabOf, viewOf} from './model';
 
 export interface Drafts {pace: boolean; schedule: boolean; proxy: boolean}
 
@@ -38,6 +38,22 @@ export default function AdminNavigation({data, stale, drafts}: {data: Collection
     return () => { observer.disconnect(); document.documentElement.style.scrollPaddingTop = ''; };
   }, []);
   const waiting = Number(data?.documents.awaiting_download ?? 0);
+
+  // Messages still open, on the Feedback tab as the files to download are on Fișiere: read once, again when the
+  // window is back, and told by the inbox itself whenever it reads its list.
+  const [open, setOpen] = useState(0);
+  useEffect(() => {
+    const ac = new AbortController();
+    const read = () => void fetch('/api/admin/feedback?page=1&stare=deschise', {cache: 'no-store', signal: ac.signal})
+      .then(r => r.ok ? r.json() : null).then(f => { if (f && !ac.signal.aborted) setOpen(Number(f.open ?? 0)); }).catch(() => {});
+    const told = (event: Event) => setOpen(Number((event as CustomEvent<number>).detail ?? 0));
+    read();
+    window.addEventListener('focus', read);
+    window.addEventListener(FEEDBACK_OPEN_EVENT, told);
+    return () => { ac.abort(); window.removeEventListener('focus', read); window.removeEventListener(FEEDBACK_OPEN_EVENT, told); };
+  }, []);
+  // The counts arrive after the first paint and widen the strip: on a phone the current tab must stay whole in view.
+  useEffect(() => { nav.current?.querySelector('[aria-current]')?.scrollIntoView({block: 'nearest', inline: 'nearest'}); }, [open, waiting]);
   const traffic = view === 'trafic' || view === 'conexiune' || view === 'jurnal';
   return <>
     <nav ref={nav} className="admin-tabs" aria-label="Administrare">
@@ -45,11 +61,12 @@ export default function AdminNavigation({data, stale, drafts}: {data: Collection
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d={t.icon}/></svg>
         <span>{t.label}</span>
         {t.href === '/admin/fisiere' && waiting > 0 && <span className="admin-tab-count"><span className="sr-only">, </span>{waiting}<span className="sr-only"> de descărcat</span></span>}
+        {t.href === '/admin/feedback' && open > 0 && <span className="admin-tab-count"><span className="sr-only">, </span>{open}<span className="sr-only"> {open === 1 ? 'mesaj deschis' : 'mesaje deschise'}</span></span>}
       </Link>)}
     </nav>
     <div className="admin-head">
       <h1 ref={heading} tabIndex={-1}>{TITLES[view]}{traffic && <span className="sr-only"> · {TRAFFIC_VIEWS.find(v => v.href === path)?.label}</span>}</h1>
-      {view !== 'fisiere' && view !== 'oameni' && view !== 'stiati-ca' && <span className={`connection${stale ? ' stale' : ''}`}><i aria-hidden="true"/>{stale ? 'Status neactualizat' : c ? `Actualizat la ${seconds(c.server_now)}` : 'Se citește statusul…'}</span>}
+      {view !== 'fisiere' && view !== 'feedback' && view !== 'oameni' && view !== 'stiati-ca' && <span className={`connection${stale ? ' stale' : ''}`}><i aria-hidden="true"/>{stale ? 'Status neactualizat' : c ? `Actualizat la ${seconds(c.server_now)}` : 'Se citește statusul…'}</span>}
     </div>
     {traffic && <nav className="admin-subnav" aria-label="Trafic SEAP">
       {TRAFFIC_VIEWS.map(v => <Link key={v.href} href={v.href} scroll={false} aria-current={path === v.href ? 'page' : undefined}>{v.label}</Link>)}

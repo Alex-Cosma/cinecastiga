@@ -9,8 +9,27 @@ import { MAX_TICKET_REFS, feedbackClosed, feedbackIdValid, feedbackKeyValid, typ
 export interface LocalTicket extends TicketRef { done?: boolean }
 
 const TICKETS = "cc_feedback_tickets", SEEN = "cc_feedback_seen";
-/** Told to the page when the list or what was seen changes, so the button's dot follows. */
+/** Told to the page when the list or what was seen changes, so the button's number follows. */
 export const TICKETS_CHANGED = "cc-feedback-change";
+/**
+ * Asks the feedback window to open for a new message; `about` names the author's earlier ticket it follows („Scrie
+ * din nou despre asta”), with the key that proves it is theirs when this browser holds one.
+ */
+export const FEEDBACK_WRITE = "cc-feedback-write";
+export interface WriteAbout { id: string; key: string | null; at: string }
+export function writeFeedback(about: WriteAbout | null = null) {
+  window.dispatchEvent(new CustomEvent<WriteAbout | null>(FEEDBACK_WRITE, { detail: about }));
+}
+
+/** How many tickets the account holds, as the last answer of the server said: an author known only by the account has
+ *  messages too, though this browser keeps no key (the footer's link reads it). */
+let accountTickets = 0;
+export function noteAccountTickets(count: number) {
+  if (count === accountTickets) return;
+  accountTickets = count;
+  try { window.dispatchEvent(new Event(TICKETS_CHANGED)); } catch { /* no window */ }
+}
+export const hasTickets = () => accountTickets > 0 || localTickets().length > 0;
 
 function read<T>(name: string, fallback: T): T {
   try { const raw = localStorage.getItem(name); return raw ? JSON.parse(raw) as T : fallback; } catch { return fallback; }
@@ -34,8 +53,9 @@ export function forgetTicket(id: string) {
 }
 
 const seen = () => { const raw = read<unknown>(SEEN, {}); return raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, string> : {}; };
-/** An answer or a state the author has not looked at yet. A ticket nobody touched has nothing to see. */
-export const unseenTickets = (tickets: FeedbackTicket[]) => { const s = seen(); return tickets.filter((t) => t.updatedAt !== null && s[t.id] !== t.updatedAt).length; };
+/** The tickets with an answer or a state the author has not looked at yet. A ticket nobody touched has nothing to see. */
+export const unseenIds = (tickets: FeedbackTicket[]): Set<string> => { const s = seen(); return new Set(tickets.filter((t) => t.updatedAt !== null && s[t.id] !== t.updatedAt).map((t) => t.id)); };
+export const unseenTickets = (tickets: FeedbackTicket[]) => unseenIds(tickets).size;
 
 /**
  * What the feedback button counts (owner, 6 December 2026): `live`, the author's tickets that still matter — the open
@@ -64,13 +84,19 @@ export function newTicketKey(): string {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_");
 }
 
-/** The author's tickets as the server has them; `null` when they could not be read. */
-export async function fetchMyTickets(signal?: AbortSignal): Promise<{ items: FeedbackTicket[]; account: boolean } | null> {
+/**
+ * The author's tickets as the server has them; `null` when they could not be read. `also`: a key not kept yet (a
+ * private link just opened), asked about with the others so it is kept only if it leads to a message.
+ */
+export async function fetchMyTickets(signal?: AbortSignal, also: TicketRef | null = null): Promise<{ items: FeedbackTicket[]; account: boolean } | null> {
   try {
+    const refs = [...(also ? [also] : []), ...localTickets().filter((t) => t.id !== also?.id).map(({ id, key }) => ({ id, key }))].slice(0, MAX_TICKET_REFS);
     const response = await fetch("/api/feedback/mine", { method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store", ...(signal ? { signal } : {}),
-      body: JSON.stringify({ tickets: localTickets().map(({ id, key }) => ({ id, key })) }) });
+      body: JSON.stringify({ tickets: refs }) });
     if (!response.ok) return null;
     const data = await response.json() as { items?: FeedbackTicket[]; account?: boolean };
-    return Array.isArray(data.items) ? { items: data.items, account: data.account === true } : null;
+    if (!Array.isArray(data.items)) return null;
+    noteAccountTickets(data.items.filter((t) => t.by === "account").length);
+    return { items: data.items, account: data.account === true };
   } catch { return null; }
 }

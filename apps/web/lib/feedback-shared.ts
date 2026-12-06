@@ -8,19 +8,25 @@ export type FeedbackStatus = keyof typeof FEEDBACK_STATUSES;
 export const FEEDBACK_STATUS_AUTHOR: Record<FeedbackStatus, string> = { new:"Primit", working:"În lucru", resolved:"Rezolvat", declined:"Nu schimbăm" };
 export const feedbackClosed = (status:FeedbackStatus) => status === "resolved" || status === "declined";
 
-export type FeedbackInput = { id:string; category:FeedbackCategory; message:string; sourcePath:string | null; key:string | null; email:string | null };
+/** `about`: the author's earlier ticket this message follows, with the key that proves it is theirs (none for an account's ticket). */
+export type FeedbackInput = { id:string; category:FeedbackCategory; message:string; sourcePath:string | null; key:string | null; email:string | null; about:{ id:string; key:string | null } | null };
 /** A ticket in the administrator's list. The author's address is never sent to the page: only whether one waits. */
 export type FeedbackEntry = { id:string; category:FeedbackCategory; message:string; sourcePath:string | null; createdAt:string;
   status:FeedbackStatus; reply:string | null; updatedAt:string | null;
   /** Can the author read an answer at all? Messages sent before the tickets kept no key. */
   reachable:boolean; account:string | null; wantsEmail:boolean;
   /** A notice is owed: the author asked for one and the answer as it stands was not told yet. */
-  mailPending:boolean };
+  mailPending:boolean;
+  /** The author's earlier message this one follows: when it was sent and its first words. */
+  about:{ at:string; preview:string } | null };
 export type FeedbackFilter = "open" | "all";
-export type FeedbackPage = { items:FeedbackEntry[]; total:number; open:number; page:number; pages:number; filter:FeedbackFilter };
+/** `total`: the messages of the view shown; `open` and `all`: the two views' counts, whichever is shown. */
+export type FeedbackPage = { items:FeedbackEntry[]; total:number; open:number; all:number; page:number; pages:number; filter:FeedbackFilter };
 /** A ticket as its author reads it. `by`: known by this browser's key, or by the account. */
 export type FeedbackTicket = { id:string; category:FeedbackCategory; message:string; sourcePath:string | null; createdAt:string;
-  status:FeedbackStatus; reply:string | null; updatedAt:string | null; by:"browser" | "account" };
+  status:FeedbackStatus; reply:string | null; updatedAt:string | null; by:"browser" | "account";
+  /** When the earlier message this one follows was sent. */
+  aboutAt:string | null };
 export type TicketRef = { id:string; key:string };
 export type FeedbackAnswer = { id:string; status:FeedbackStatus; reply:string | null };
 /** What happened to the notice after an answer: nobody asked for one, it left, it could not leave, the server has no mail. */
@@ -56,12 +62,13 @@ export function feedbackSourcePath(raw:unknown):string | null {
   return /^\/(?:$|(?:intreaba|cauta|domenii|harta|metodologie|supra-prag|semnale|despre|date-personale)\/?$|(?:achizitii|contracte|anunturi|semnale)\/\d+\/?$|entitati\/\d+(?:\/(?:radiografie(?:\/surse)?|comparatii|legaturi))?\/?$)/.test(path) ? path : null;
 }
 
+export const DECLINE_NEEDS_REASON = "Scrie motivul: autorul îl citește.";
 const FORM_ERROR = { error:"Verifică formularul și încearcă din nou." };
 const object = (raw:unknown, keys:string[]):Record<string,unknown> | null =>
   raw && typeof raw === "object" && !Array.isArray(raw) && Object.keys(raw).every(key => keys.includes(key)) ? raw as Record<string,unknown> : null;
 
 export function feedbackInput(raw:unknown):FeedbackInput | { error:string } {
-  const value = object(raw,["id","category","message","sourcePath","website","key","email"]);
+  const value = object(raw,["id","category","message","sourcePath","website","key","email","about","aboutKey"]);
   if (!value || value.website) return FORM_ERROR;
   if (typeof value.id !== "string" || !feedbackIdValid(value.id)) return { error:"Redeschide formularul și încearcă din nou." };
   if (typeof value.category !== "string" || !Object.hasOwn(FEEDBACK_CATEGORIES,value.category)) return { error:"Alege tipul problemei." };
@@ -70,7 +77,10 @@ export function feedbackInput(raw:unknown):FeedbackInput | { error:string } {
   if (value.key !== undefined && value.key !== null && (typeof value.key !== "string" || !feedbackKeyValid(value.key))) return { error:"Redeschide formularul și încearcă din nou." };
   const email = feedbackEmail(value.email);
   if (email !== null && typeof email === "object") return email;
-  return { id:value.id.toLowerCase(), category:value.category as FeedbackCategory, message:value.message.trim(), sourcePath:feedbackSourcePath(value.sourcePath), key:typeof value.key === "string" ? value.key : null, email };
+  // A tie to an earlier message is kept only in its whole form; a broken one is dropped, never an error for the sender.
+  const aboutKey = typeof value.aboutKey === "string" && feedbackKeyValid(value.aboutKey) ? value.aboutKey : null;
+  const about = typeof value.about === "string" && feedbackIdValid(value.about) && value.about.toLowerCase() !== value.id.toLowerCase() ? { id:value.about.toLowerCase(),key:aboutKey } : null;
+  return { id:value.id.toLowerCase(), category:value.category as FeedbackCategory, message:value.message.trim(), sourcePath:feedbackSourcePath(value.sourcePath), key:typeof value.key === "string" ? value.key : null, email, about };
 }
 
 /** The keys a browser holds, asked for together (`POST /api/feedback/mine`). */
@@ -94,5 +104,7 @@ export function feedbackAnswerInput(raw:unknown):FeedbackAnswer | { error:string
   if (value.reply !== undefined && value.reply !== null && typeof value.reply !== "string") return { error:"Răspuns invalid." };
   const reply = typeof value.reply === "string" ? value.reply.trim() : "";
   if (reply.length > 3000 || reply.includes("\0")) return { error:"Răspunsul are cel mult 3.000 de caractere." };
+  // A refusal says why (owner, 6 December 2026): the author must not be left with „Nu schimbăm” and nothing else.
+  if (value.status === "declined" && !reply) return { error:DECLINE_NEEDS_REASON };
   return { id:value.id.toLowerCase(), status:value.status as FeedbackStatus, reply:reply || null };
 }

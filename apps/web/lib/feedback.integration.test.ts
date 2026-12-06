@@ -7,7 +7,7 @@ const url=process.env.TEST_DATABASE_URL;
 if(url && !/^seap_test_feedback_[a-z0-9_]+$/.test(new URL(url).pathname.slice(1))) throw new Error("Feedback tests require an isolated seap_test_feedback_* database");
 const connection=url ? createDb(url) : null;
 afterAll(async()=>{await connection?.sql.end()});
-const input=():FeedbackInput=>({id:randomUUID(),category:"data",message:"Diferență de valoare între tabel și sursă.",sourcePath:"/contracte/123",key:null,email:null});
+const input=():FeedbackInput=>({id:randomUUID(),category:"data",message:"Diferență de valoare între tabel și sursă.",sourcePath:"/contracte/123",key:null,email:null,about:null});
 describe.runIf(!!connection)("anonymous feedback persistence",()=>{
   beforeEach(async()=>{await connection!.sql`truncate app.feedback,app.feedback_limits`});
   it("stores only report fields, deduplicates retries and rejects changed retry content",async()=>{
@@ -17,7 +17,8 @@ describe.runIf(!!connection)("anonymous feedback persistence",()=>{
     const [row]=await connection!.sql`select * from app.feedback`;
     // Nothing about the sender unless the sender gave it: no key, no account, no address; a new, untouched ticket.
     expect(row).toMatchObject({access_key:null,user_id:null,notify_email:null,status:"new",reply:null,updated_at:null,notified_at:null});
-    expect(Object.keys(row!).sort()).toEqual(["access_key","category","created_at","id","message","notified_at","notify_email","reply","source_path","status","updated_at","user_id"]);
+    expect(row!.about_id).toBeNull();
+    expect(Object.keys(row!).sort()).toEqual(["about_id","access_key","category","created_at","id","message","notified_at","notify_email","reply","source_path","status","updated_at","user_id"]);
     await expect(store.submit({...report,message:"Different message with the same identifier."},"one")).rejects.toBeInstanceOf(FeedbackConflictError);
   });
   it("enforces client limits atomically across concurrent requests",async()=>{
@@ -99,7 +100,40 @@ describe.runIf(!!connection)("anonymous feedback persistence",()=>{
     expect(await store.answer({id:silent.id,status:"declined",reply:null})).toMatchObject({entry:{status:"declined",wantsEmail:false},due:null});
     // „Deschise” holds what still waits; the count of open ones is the same in both views.
     await store.submit(input(),"c");
-    expect(await store.list(1,"open")).toMatchObject({total:1,open:1,filter:"open"});
-    expect(await store.list(1,"all")).toMatchObject({total:3,open:1,filter:"all"});
+    expect(await store.list(1,"open")).toMatchObject({total:1,open:1,all:3,filter:"open"});
+    expect(await store.list(1,"all")).toMatchObject({total:3,open:1,all:3,filter:"all"});
+  });
+  it("ties a message to the earlier one it follows only when the sender proves that one is theirs",async()=>{
+    const q=connection!.sql,store=feedbackStore(q),user=`feedback-test-${randomUUID()}`;
+    await q`insert into auth.users(id,name,email) values (${user},'Cititor de proba',${`${user}@example.invalid`})`;
+    try {
+      const first={...input(),key:KEY(7),message:"Valoarea din tabel pare dublată față de sursă, la contractul de lucrări din 2024, corpul B al spitalului, cel cu instalațiile."};
+      const owned={...input(),key:KEY(8)};
+      await store.submit(first,"a");await store.submit(owned,"b",user);
+      const about=async(id:string)=>(await q`select about_id from app.feedback where id=${id}::uuid`)[0]!.about_id as string | null;
+      // The key of the earlier message proves it.
+      const byKey={...input(),key:KEY(9),about:{id:first.id,key:KEY(7)}};
+      await store.submit(byKey,"c");expect(await about(byKey.id)).toBe(first.id);
+      // The same account proves it, with no key at hand.
+      const byAccount={...input(),key:KEY(10),about:{id:owned.id,key:null}};
+      await store.submit(byAccount,"d",user);expect(await about(byAccount.id)).toBe(owned.id);
+      // Someone else's message, a wrong key, an account's ticket without that account: the message is kept, the tie is not.
+      const wrongKey={...input(),key:KEY(11),about:{id:first.id,key:KEY(8)}},noProof={...input(),key:KEY(12),about:{id:owned.id,key:null}},unknown={...input(),key:KEY(13),about:{id:randomUUID(),key:KEY(7)}};
+      await store.submit(wrongKey,"e");await store.submit(noProof,"f");await store.submit(unknown,"g");
+      expect(await about(wrongKey.id)).toBeNull();expect(await about(noProof.id)).toBeNull();expect(await about(unknown.id)).toBeNull();
+      // The administrator reads when the earlier one was sent and its first words, cut at a word; the author reads when.
+      const listed=(await store.list(1)).items.find(x=>x.id===byKey.id)!;
+      const words=listed.about!.preview;
+      expect(words.endsWith("…")).toBe(true);expect(words.length).toBeLessThanOrEqual(91);
+      // Cut at a word: what was kept is the message's own beginning, and a space followed it.
+      expect(first.message.startsWith(words.slice(0,-1))).toBe(true);expect(first.message[words.length-1]).toBe(" ");
+      expect(listed.about!.at).toBe((await store.list(1)).items.find(x=>x.id===first.id)!.createdAt);
+      expect((await store.mine([{id:byKey.id,key:KEY(9)}]))[0]!.aboutAt).toBe(listed.about!.at);
+      expect((await store.mine([{id:first.id,key:KEY(7)}]))[0]!.aboutAt).toBeNull();
+      // Deleting the earlier message keeps the later one, without the tie.
+      await store.remove(first.id);
+      expect(await about(byKey.id)).toBeNull();
+      expect((await store.list(1)).items.find(x=>x.id===byKey.id)!.about).toBeNull();
+    } finally { await q`delete from auth.users where id=${user}`; }
   });
 });

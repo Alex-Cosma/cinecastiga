@@ -34,6 +34,17 @@ describe("anonymous feedback input", () => {
     expect(feedbackInput({ ...input(),email:"" })).toMatchObject({ email:null });
     expect(feedbackEmail(undefined)).toBeNull();
   });
+  it("keeps which earlier message a new one follows, with the key that proves it, and drops a broken tie", () => {
+    const earlier=randomUUID(), base=input();
+    expect(feedbackInput(base)).toMatchObject({ about:null });
+    expect(feedbackInput({ ...base,about:earlier,aboutKey:KEY })).toMatchObject({ about:{ id:earlier,key:KEY } });
+    // An account's ticket has no key in the browser: the account proves it on the server.
+    expect(feedbackInput({ ...base,about:earlier })).toMatchObject({ about:{ id:earlier,key:null } });
+    expect(feedbackInput({ ...base,about:"bad",aboutKey:KEY })).toMatchObject({ about:null });
+    expect(feedbackInput({ ...base,about:earlier,aboutKey:"short" })).toMatchObject({ about:{ id:earlier,key:null } });
+    // A message cannot follow itself.
+    expect(feedbackInput({ ...base,about:base.id })).toMatchObject({ about:null });
+  });
   it("reads the private link's tail and nothing else", () => {
     const id=randomUUID();
     expect(ticketRef(`#${id}.${KEY}`)).toEqual({ id,key:KEY });
@@ -50,7 +61,11 @@ describe("anonymous feedback input", () => {
     const id=randomUUID();
     expect(feedbackAnswerInput({ id,status:"resolved",reply:"  Am corectat valoarea.  " })).toEqual({ id,status:"resolved",reply:"Am corectat valoarea." });
     expect(feedbackAnswerInput({ id,status:"working",reply:"   " })).toEqual({ id,status:"working",reply:null });
-    expect(feedbackAnswerInput({ id,status:"declined" })).toEqual({ id,status:"declined",reply:null });
+    expect(feedbackAnswerInput({ id,status:"resolved" })).toEqual({ id,status:"resolved",reply:null });
+    // A refusal says why: the author must not be left with „Nu schimbăm” and nothing else.
+    expect(feedbackAnswerInput({ id,status:"declined" })).toEqual({ error:"Scrie motivul: autorul îl citește." });
+    expect(feedbackAnswerInput({ id,status:"declined",reply:"  " })).toHaveProperty("error");
+    expect(feedbackAnswerInput({ id,status:"declined",reply:"Așa e în sursă." })).toEqual({ id,status:"declined",reply:"Așa e în sursă." });
     for (const bad of [{ id:"bad",status:"new" },{ id,status:"done" },{ id,status:"new",reply:7 },{ id,status:"new",reply:"x".repeat(3001) },{ id,status:"new",email:"a@b.ro" }]) expect(feedbackAnswerInput(bad)).toHaveProperty("error");
   });
 });
