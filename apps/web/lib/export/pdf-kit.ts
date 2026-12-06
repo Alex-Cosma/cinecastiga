@@ -32,11 +32,17 @@ const FILES: readonly [string, string][] = [
   ["bitter-100-900-normal-latin.woff2", "CC Display"], ["bitter-100-900-normal-latin-ext.woff2", "CC Display Ext"],
 ];
 let registered = false;
-/** Registers the site's fonts once per process; without them a document would be drawn in a font without diacritics. */
-export function registerExportFonts(dir: string = path.join(process.cwd(), "public", "fonts")): void {
+/**
+ * Registers the site's fonts once per process; without them a document would be drawn in a font without diacritics.
+ * The files are read from `public/fonts`, which the production image copies on its own (infra/prod/Dockerfile.web).
+ * The build must not follow these paths: it cannot tell which files they name and would copy the whole project,
+ * tests included, into the server's output (the first deploy of the export failed in CI for this, 6 December 2026).
+ */
+export function registerExportFonts(dir: string = path.join(/* turbopackIgnore: true */ process.cwd(), "public", "fonts")): void {
   if (registered) return;
   for (const [file, name] of FILES) {
-    if (!GlobalFonts.has(name) && !GlobalFonts.registerFromPath(path.join(dir, file), name)) throw new Error(`export font missing: ${file}`);
+    const at = path.join(/* turbopackIgnore: true */ dir, file);
+    if (!GlobalFonts.has(name) && !GlobalFonts.registerFromPath(at, name)) throw new Error(`export font missing: ${file}`);
   }
   registered = true;
 }
