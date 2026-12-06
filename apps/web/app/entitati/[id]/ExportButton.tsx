@@ -44,7 +44,7 @@ export default function ExportButton({ entityId, role, isAuth, years }: {
 
   return (
     <>
-      <button type="button" className="clipbtn-t export-open" onClick={() => dialog.current?.showModal()}>
+      <button type="button" className="clipbtn-t export-open" aria-haspopup="dialog" onClick={() => dialog.current?.showModal()}>
         <svg className="clipbtn-ico" viewBox="0 0 20 20" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
           <path d="M10 3v9m0 0-3.5-3.5M10 12l3.5-3.5M4 14.5V16a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-1.5" />
         </svg>

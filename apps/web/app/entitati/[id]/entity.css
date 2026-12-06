@@ -330,6 +330,9 @@
 .ehead-acts .clipbtn-t{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line2);background:var(--surface);color:var(--accent)}
 .ehead-acts .clipbtn-t.pri{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
 .ehead-acts .clipbtn-t.pri:hover{background:var(--ink);border-color:var(--ink);color:var(--on-accent)}
+/* The head's acts answer a press as the site's other buttons do (M-12; owner, 6 December 2026: a button must show it was pressed). */
+.ehead-acts :is(.follow-action,.clipbtn-t):active:not([disabled],[aria-disabled="true"]){transform:scale(.97);transition:transform var(--t-press) var(--ease),background-color var(--fast) var(--ease),border-color var(--fast) var(--ease)}
+@media (prefers-reduced-motion:reduce){.ehead-acts :is(.follow-action,.clipbtn-t):active{transform:none}}
 .clipbtn-ico{flex:none}
 .ehead-reg{display:inline-flex;flex-wrap:wrap;gap:4px 12px;padding-left:14px;border-left:1px solid var(--line2)}
 .ehead-reg a{color:var(--ink2);font-size:13px;text-decoration:underline;text-decoration-color:var(--line2);text-underline-offset:3px}
