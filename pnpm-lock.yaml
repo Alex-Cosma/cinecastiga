@@ -73,6 +73,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@napi-rs/canvas':
+        specifier: 1.0.9
+        version: 1.0.9
       '@seap/db':
         specifier: workspace:*
         version: link:../../packages/db
@@ -2463,7 +2466,6 @@ snapshots:
       '@napi-rs/canvas-linux-x64-musl': 1.0.9
       '@napi-rs/canvas-win32-arm64-msvc': 1.0.9
       '@napi-rs/canvas-win32-x64-msvc': 1.0.9
-    optional: true
 
   '@next/env@16.4.6': {}
 

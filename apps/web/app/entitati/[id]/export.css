@@ -1,0 +1,47 @@
+/* „Exportă în PDF” (owner, 6 December 2026): the button beside the page's other two acts, and its window of choices.
+   One column; the quick export first, then what the document holds, the period and the rows side by side on wide
+   screens. Every control is at least 40px tall. */
+.export-dialog{width:min(520px,calc(100vw - 24px));max-width:none;max-height:calc(100dvh - 32px);padding:0;border:1px solid var(--line2);border-radius:14px;background:var(--surface);color:var(--ink);box-shadow:var(--shadow2);overflow:auto}
+.export-dialog::backdrop{background:rgb(10 25 17 / 55%)}
+.export-body{display:flex;flex-direction:column;gap:14px;padding:22px 24px 20px}
+.export-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.export-head h2{margin:0;font:650 20px/1.2 var(--display);letter-spacing:-.01em}
+.export-x{width:36px;height:36px;margin-right:-10px;border:0;border-radius:8px;background:transparent;color:var(--ink2);font-size:22px;line-height:1;cursor:pointer}
+.export-x:hover{background:var(--sunk)}
+.export-quick{display:flex;flex-direction:column;gap:2px;padding:12px 14px;border:1px solid var(--accent);border-radius:10px;background:var(--accent);color:var(--on-accent);text-decoration:none}
+.export-quick:hover{background:var(--ink);border-color:var(--ink)}
+.export-quick strong{font:600 15px/1.3 var(--body)}
+.export-quick span{font-size:12.5px;opacity:.85}
+.export-or{margin:0;font-size:12.5px;color:var(--muted)}
+.export-dialog fieldset{margin:0;padding:0;border:0;min-width:0}
+.export-dialog fieldset>.export-check+.export-check{margin-top:2px}
+.export-dialog legend{padding:0;margin:0 0 6px;font:600 12.5px/18px var(--body);color:var(--ink2)}
+/* The box is as tall as the label's first line and centred on it: 20px of line, 18px of box. */
+.export-check{display:grid;grid-template-columns:18px minmax(0,1fr);column-gap:10px;align-items:start;min-height:40px;padding:3px 0;cursor:pointer}
+.export-check input{width:18px;height:18px;margin:1px 0 0;accent-color:var(--accent)}
+.export-check span{display:flex;flex-direction:column;min-width:0}
+.export-check b{font:600 14px/20px var(--body)}
+.export-check small{font:12.5px/17px var(--body);color:var(--muted)}
+.export-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 20px;align-items:start}
+.export-period{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.export-period select{width:100%;min-width:0;height:40px;padding:0 10px;border:1px solid var(--line2);border-radius:8px;background:var(--surface);color:var(--ink);font:13.5px var(--body)}
+.export-seg{display:flex;flex-wrap:wrap;gap:6px}
+.export-seg label{position:relative;cursor:pointer}
+.export-seg input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.export-seg span{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;height:40px;min-width:44px;padding:0 13px;border:1px solid var(--line2);border-radius:8px;font-size:13.5px;color:var(--ink2);background:var(--surface)}
+.export-seg input:checked+span{border-color:var(--accent);background:var(--accent-soft,var(--sunk));color:var(--accent);font-weight:600}
+.export-seg input:focus-visible+span,.export-check input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.export-say{margin:0;font-size:12.5px;line-height:1.5;color:var(--muted)}
+.export-actions{display:flex;justify-content:flex-end;gap:10px}
+.export-actions button,.export-go{display:inline-flex;align-items:center;justify-content:center;min-height:42px;padding:0 18px;border-radius:8px;font:600 14px var(--body);cursor:pointer;text-decoration:none}
+.export-actions button{border:1px solid var(--line2);background:var(--surface);color:var(--ink2)}
+.export-go{border:1px solid var(--accent);background:var(--accent);color:var(--on-accent)}
+.export-go:hover{background:var(--ink);border-color:var(--ink)}
+.export-go[aria-disabled="true"]{opacity:.45;cursor:not-allowed}
+@media (max-width:520px){
+  .export-body{padding:18px 16px 16px}
+  .export-row{grid-template-columns:1fr}
+  .export-period{gap:10px}
+  .export-actions{flex-direction:column-reverse}
+  .export-actions button,.export-go{width:100%}
+}

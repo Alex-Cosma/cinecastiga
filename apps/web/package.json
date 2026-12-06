@@ -20,6 +20,7 @@
     "methodology-code": "node scripts/methodology-code.mjs"
   },
   "dependencies": {
+    "@napi-rs/canvas": "1.0.9",
     "@seap/db": "workspace:*",
     "@seap/domain": "workspace:*",
     "better-auth": "^1.6.25",

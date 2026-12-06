@@ -13,7 +13,8 @@ const nextConfig = {
   distDir: process.env.NEXT_DIST_DIR ?? ".next",
   // postgres.js + the workspace db package are server-only; keep them out of the
   // client/edge bundle so `postgres` runs as a plain Node dependency.
-  serverExternalPackages: ["postgres", "@seap/db"],
+  // @napi-rs/canvas draws the entity export's PDF (lib/export): a native module, loaded by Node as it is.
+  serverExternalPackages: ["postgres", "@seap/db", "@napi-rs/canvas"],
   // Self-contained server bundle for the production image (infra/prod). The
   // tracing root is the monorepo root so workspace packages are included.
   output: "standalone",

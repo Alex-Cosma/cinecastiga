@@ -65,6 +65,7 @@ import { composeEntitySummary } from "@/lib/entity-summary";
 import { getEntityPackages } from "@/lib/entity-packages";
 import { getEntityOutside } from "@/lib/entity-outside";
 import OutsideTable from "./OutsideTable";
+import ExportButton from "./ExportButton";
 import { countWords } from "@/lib/ask/answer-text";
 import { glossaryEntry } from "@/lib/glossary";
 import { roCount } from "@/lib/ro-count";
@@ -414,6 +415,9 @@ export default async function EntityPage({
         {/* Only the two things a reader does with the entity; the analyses are pages, linked once beside the tabs
             (owner, 4 November 2026). */}
         <div className="ehead-acts">
+          {/* The page as a PDF, for whoever sends or posts it (owner, 6 December 2026); open to anyone, in both modes. */}
+          <ExportButton entityId={id} role={rolParam as "furnizor" | "autoritate"} isAuth={isAuth}
+            years={txCounts.dateFrom && txCounts.dateTo ? { from: Number(txCounts.dateFrom.slice(0, 4)), to: Number(txCounts.dateTo.slice(0, 4)) } : null} />
           <FollowButton
             spec={{ block: "stat", measure: "value", filters: isAuth ? { authorityId: Number(id), authorityName: cleanName(row.name) } : { supplierId: Number(id), supplierName: cleanName(row.name) } }}
             title={`${cleanName(row.name)} — valoarea achizițiilor`} back={{ href: `/entitati/${id}`, label: cleanName(row.name) }} label="Urmărește" hint="Urmărește modificările" arrow={false}
