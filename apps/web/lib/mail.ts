@@ -55,3 +55,18 @@ export async function sendAuthCode(to: string, code: string): Promise<void> {
     text: `Codul tău de autentificare este: ${code}\n\nCodul expiră în câteva minute. Dacă nu ai încercat să te autentifici, ignoră acest mesaj.`,
   });
 }
+
+/**
+ * A plain message to one address (the notice that a feedback ticket was answered, lib/feedback-notice.ts). Says
+ * whether it left: `false` when this server has no SMTP. A development or loopback server then prints the message to
+ * its console, as it does with sign-in codes; a production server prints nothing.
+ */
+export async function sendPlainMail(to: string, subject: string, text: string): Promise<boolean> {
+  const t = transporter();
+  if (!t) {
+    if (codesToConsole()) console.log(`[mail] SMTP neconfigurat — către ${to}: ${subject}\n${text}`);
+    return false;
+  }
+  await t.sendMail({ from: process.env.SMTP_FROM ?? process.env.SMTP_USER, to, subject, text });
+  return true;
+}

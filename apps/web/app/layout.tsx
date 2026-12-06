@@ -28,6 +28,7 @@ import { Suspense } from "react";
 import { G } from "@/components/ghost/Ghost";
 import { NavPending } from "@/components/ghost/client";
 import ReportProblem from "@/components/feedback/ReportProblem";
+import FooterMessagesLink from "@/components/feedback/FooterMessagesLink";
 import FooterAuthLink from "./FooterAuthLink";
 import HeaderUserNav from "./HeaderUserNav";
 import SiteNav from "./SiteNav";
@@ -111,6 +112,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                 {/* Who runs the site and what it holds about people (legal audit; owner, 19 November 2026): in both modes. */}
                 <li><Link href="/despre">Despre și contact</Link></li>
                 <li><Link href="/date-personale">Date personale</Link></li>
+                <FooterMessagesLink />
                 <li data-only="complet">
                   <Link href="/metodologie#citare">Cum citez</Link>
                 </li>
@@ -121,7 +123,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             </div>
           </div>
         </footer>
-        <ReportProblem />
+        <ReportProblem sessionHint={sessionHint} />
         <ThemedSelect />
         <Suspense><TourGate sessionHint={sessionHint} /></Suspense>
         <Suspense><Reveal /></Suspense>

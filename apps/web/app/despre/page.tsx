@@ -46,7 +46,7 @@ export default function DesprePage() {
             <p>Scrie-ne linkul paginii, ce e greșit și, dacă ai, documentul care arată varianta corectă. Verificăm cu sursa oficială și răspundem în cel mult 10 zile lucrătoare.</p>
             <p>Corectăm orice e inexact la noi, oricine ar cere. Dacă greșeala e în sursa oficială, îți spunem unde se corectează.</p>
             <p>Dacă un semnal te privește și ai explicația lui, trimite-o. O citim și verificăm dacă regula s-a aplicat corect.</p>
-            <p>Pentru o problemă văzută pe o pagină poți folosi și butonul „Feedback”, aflat pe fiecare pagină. Mesajele de acolo sunt anonime, deci la ele nu putem răspunde.</p>
+            <p>Pentru o problemă văzută pe o pagină poți folosi și butonul „Feedback”, aflat pe fiecare pagină. Răspunsul îl vezi în <Link href="/mesaje">Mesajele mele</Link>, din același browser sau cu linkul primit la trimitere.</p>
           </section>
         </div>
         <aside className="lg-side" aria-labelledby="lg-contact">

@@ -147,6 +147,8 @@ export default function AccountPanel({ name, email, admin, codeByEmail, sessionI
             <dd>{admin ? <>Administrator · <Link href="/admin">Administrare</Link></> : "Utilizator"}</dd>
           </div>
           {codeByEmail && <div><dt>Autentificare</dt><dd>Cod pe e-mail la fiecare autentificare</dd></div>}
+          {/* Tickets sent while signed in stand in the account (owner, 6 December 2026). */}
+          <div><dt>Mesaje</dt><dd><Link href="/mesaje">Mesajele trimise prin „Feedback”</Link></dd></div>
         </dl>
         <button type="button" className="cont-button" disabled={leaving} onClick={() => void signOut()}>
           {leaving ? "Se deconectează…" : "Deconectează-te"}

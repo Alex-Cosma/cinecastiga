@@ -65,3 +65,20 @@
 .feedback-dialog :disabled{opacity:.55;cursor:wait}
 .feedback-dialog :focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 @media(max-width:600px){.feedback-dialog{padding:22px}.feedback-dialog h2{font-size:25px}}
+/* Tickets (owner, 6 December 2026). The button carries the number of the author's tickets that still matter (open, or
+   answered and not read yet), in orange while something is unread; in the window, a row leads to „Mesajele mele” and,
+   after sending, the private link is shown. */
+.feedback-count{font-weight:600;font-variant-numeric:tabular-nums}
+.feedback-count.is-new{color:var(--orange);font-weight:700}
+.feedback-dialog .feedback-mine-row{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:2px 16px;margin:0 0 18px;padding:11px 14px;border-radius:9px;background:var(--sunk);color:var(--ink);font:500 14px/1.5 var(--font-body);text-decoration:none}
+.feedback-dialog .feedback-mine-row > span:last-child{color:var(--accent);text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
+.feedback-dialog .feedback-mine-row.is-new{box-shadow:inset 3px 0 0 var(--orange)}
+.feedback-dialog .feedback-mine{margin-right:auto;align-self:center;font:500 14px/1.5 var(--font-body);text-decoration:underline;text-underline-offset:3px}
+.feedback-dialog .feedback-link{margin:0 0 4px;padding:16px;border-radius:9px;background:var(--sunk)}
+.feedback-dialog .feedback-link label{margin:0}
+.feedback-link-row{display:flex;gap:8px;margin-top:8px}
+.feedback-link-row input{flex:1;font-size:14px;text-overflow:ellipsis}
+.feedback-link-row button{flex:none}
+.feedback-dialog .feedback-link-note{margin:10px 0 0;font-size:13px;color:var(--ink2)}
+.feedback-dialog p a{text-decoration:underline;text-underline-offset:3px}
+@media(max-width:420px){.feedback-link-row{flex-direction:column}}

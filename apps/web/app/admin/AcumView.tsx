@@ -17,11 +17,11 @@ function useSide(enabled: boolean): Side {
     const load = async () => {
       const [queue, feedback] = await Promise.allSettled([
         fetch('/api/admin/collection?documentQueue=1&filter=download&page=1', {cache: 'no-store', signal: ac.signal}).then(r => r.ok ? r.json() : null),
-        fetch('/api/admin/feedback?page=1', {cache: 'no-store', signal: ac.signal}).then(r => r.ok ? r.json() : null),
+        fetch('/api/admin/feedback?page=1&stare=deschise', {cache: 'no-store', signal: ac.signal}).then(r => r.ok ? r.json() : null),
       ]);
       if (ac.signal.aborted) return;
       const q = queue.status === 'fulfilled' ? queue.value : null, f = feedback.status === 'fulfilled' ? feedback.value : null;
-      setSide({disk: q?.storage?.disk?.percent ?? null, files: q?.counts?.all ?? null, messages: f?.total ?? null});
+      setSide({disk: q?.storage?.disk?.percent ?? null, files: q?.counts?.all ?? null, messages: f?.open ?? f?.total ?? null});
     };
     void load();
     const focus = () => void load();
@@ -77,7 +77,7 @@ export default function AcumView({data, state, stale, saving, change, now, activ
         <li><Link href="/admin/trafic"><strong>Trafic SEAP</strong><span>Recuperare {recoveryLine(data)}{gaps.length ? ` · goluri: ${gaps.join(', ')}` : ''}{paused.length ? ` · pe pauză: ${paused.join(', ')}` : ''}</span></Link></li>
         <li><Link href="/admin/procesare"><strong>Procesare</strong><span>{verified ? `Publicare verificată ${when(verified.completed_at)}` : 'Nicio publicare verificată'} · {nextRun}</span></Link></li>
         <li><Link href="/admin/fisiere"><strong>Fișiere</strong><span>{fmt(data.documents.awaiting_download)} de descărcat{side.files !== null ? ` · ${fmt(side.files)} în coadă` : ''}{side.disk !== null ? ` · disc ${side.disk}%` : ''}</span></Link></li>
-        <li><Link href="/admin/oameni"><strong>Oameni</strong><span>{side.messages === null ? 'Mesaje și conturi' : `${fmt(side.messages)} ${side.messages === 1 ? 'mesaj' : 'mesaje'} de la vizitatori`}</span></Link></li>
+        <li><Link href="/admin/oameni"><strong>Oameni</strong><span>{side.messages === null ? 'Mesaje și conturi' : side.messages === 0 ? 'Niciun mesaj deschis' : `${fmt(side.messages)} ${side.messages === 1 ? 'mesaj deschis' : 'mesaje deschise'}`}</span></Link></li>
       </ul>
     </section>
   </div>;

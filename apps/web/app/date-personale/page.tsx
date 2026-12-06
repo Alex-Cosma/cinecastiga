@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 };
 
 /** The day this text last changed; change it with the text. */
-const UPDATED = "19 noiembrie 2026";
+const UPDATED = "6 decembrie 2026";
 
 /*
  * The information notice (GDPR art. 13–14; legal audit, 18 November 2026; owner, 19 November 2026). Every statement
@@ -19,8 +19,11 @@ const UPDATED = "19 noiembrie 2026";
  *  - the register is replaced whole by each import (apps/ingestion/src/reference/onrc-import.ts);
  *  - documents with a CNP or an identity card are held back (migration 0112);
  *  - accounts keep name, e-mail, password hash, sessions with IP address and browser (packages/db schema auth);
- *  - „Feedback” keeps the text, its category and a public path, nothing about the sender (lib/feedback.ts);
- *  - cookies: the session of a signed-in reader and cc_tour (lib/tour.ts); theme and view mode stay in the browser.
+ *  - „Feedback” keeps the text, its category, a public path and a key made in the sender's browser; the account of a
+ *    signed-in sender; an e-mail address only when the sender leaves one, erased once the closed ticket's notice has
+ *    left (lib/feedback.ts, owner, 6 December 2026); no network identity;
+ *  - cookies: the session of a signed-in reader and cc_tour (lib/tour.ts); theme, view mode and the keys of the
+ *    messages sent (components/feedback/tickets.ts) stay in the browser.
  * Change the text when one of these changes. The operator is not named until the association exists (owner).
  */
 export default function DatePersonalePage() {
@@ -76,7 +79,8 @@ export default function DatePersonalePage() {
                 <dt>Cei care ne scriu</dt>
                 <dd>
                   <p><b>Pe e-mail:</b> adresa și mesajul.</p>
-                  <p><b>Prin butonul „Feedback”:</b> textul, tipul problemei și pagina. Fără nume, e-mail sau adresă IP.</p>
+                  <p><b>Prin butonul „Feedback”:</b> textul, tipul problemei și pagina. Fără nume sau adresă IP. Dacă ești autentificat, mesajul se leagă de contul tău.</p>
+                  <p><b>Adresa de e-mail lăsată acolo, dacă alegi să o lași:</b> o folosim doar ca să te anunțăm că am răspuns și o ștergem când închidem mesajul.</p>
                 </dd>
               </div>
             </dl>
@@ -102,13 +106,13 @@ export default function DatePersonalePage() {
 
           <section>
             <h2>Cine mai are acces</h2>
-            <p>Furnizorii fără de care site-ul nu poate funcționa: găzduirea (în Uniunea Europeană), rețeaua prin care trece traficul și serviciul care trimite e-mailurile către cei cu cont. Ultimele două sunt operate de companii din Statele Unite.</p>
+            <p>Furnizorii fără de care site-ul nu poate funcționa: găzduirea (în Uniunea Europeană), rețeaua prin care trece traficul și serviciul care trimite e-mailurile către cei cu cont și către cei care lasă o adresă în „Feedback”. Ultimele două sunt operate de companii din Statele Unite.</p>
             <p>Nu vindem date și nu le dăm altcuiva.</p>
           </section>
 
           <section>
             <h2>Cookie-uri și urmărire</h2>
-            <p>Nu folosim reclame, statistici de trafic sau urmărire. Există două cookie-uri: cel de sesiune, doar pentru cine intră în cont, și unul care ține minte că ai văzut turul de bun venit (un an). Tema și modul de afișare rămân în browserul tău.</p>
+            <p>Nu folosim reclame, statistici de trafic sau urmărire. Există două cookie-uri: cel de sesiune, doar pentru cine intră în cont, și unul care ține minte că ai văzut turul de bun venit (un an). Tema, modul de afișare și cheile mesajelor trimise prin „Feedback” rămân în browserul tău.</p>
             <p>Rețeaua prin care trece traficul prelucrează adresa IP ca să livreze paginile și să oprească abuzurile.</p>
           </section>
 
