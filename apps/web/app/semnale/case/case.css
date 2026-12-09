@@ -56,8 +56,9 @@
 .sgc-menu a[aria-current="page"]{font-weight:600}
 .sgc-menu a[aria-current="page"] span::before{content:"";display:inline-block;width:6px;height:6px;margin:0 7px 2px 0;border-radius:50%;background:var(--accent)}
 
+/* The lede's last line never holds one word alone (owner, 7 December 2026). */
 .sgc-title{font-size:clamp(25px,3vw,34px);line-height:1.15;letter-spacing:-.0125em;margin:22px 0 0;max-width:30em}
-.sgc-lede{margin:10px 0 0;font-size:16px;line-height:1.55;color:var(--ink2);max-width:none}
+.sgc-lede{margin:10px 0 0;font-size:16px;line-height:1.55;color:var(--ink2);max-width:none;text-wrap:pretty}
 /* "Sub prag": a pattern found under its rule's threshold; the rule opens on hover or tap, from the lede's left edge. */
 .sgc-lede{position:relative}
 .sgc-under{margin-right:10px;vertical-align:1px}

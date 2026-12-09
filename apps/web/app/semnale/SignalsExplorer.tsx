@@ -7,7 +7,7 @@ import type { SignalInstance, SignalPage, SignalRiskGroup } from "@/lib/signals"
 import type { RiskGroupSort } from "@/lib/marts";
 import { historicFact } from "@/lib/ask/historic";
 import { inactiveIncludedWords, inactiveLeftOutWords, signalListHeads, underIncludedWords, underLeftOutWords } from "@/lib/signal-list-words";
-import { parseSignalState, signalColumns, signalFiltered, signalUrl, type SignalState } from "@/lib/signals-shared";
+import { parseSignalState, signalColumns, signalFiltered, signalRowRole, signalUrl, type SignalState } from "@/lib/signals-shared";
 import ColumnFilter from "@/components/table-filters/ColumnFilter";
 import FilterBand from "@/components/table-filters/FilterBand";
 import { useFacetNames } from "@/components/table-filters/useFacetNames";
@@ -19,6 +19,7 @@ import { awardValueLabel, riskListLine, signalPeriodLabel } from "@/lib/risk-pre
 import { RISK_BAND_CLASS, RISK_BAND_WORD, RISK_CRITERIA, riskBand, riskPoints, riskScoreText, type RiskCriterion } from "@/lib/risk-score";
 import { cleanName, countyLabel, formatInt, formatRon } from "@/lib/format";
 import { titleName } from "../../lib/tidy-name";
+import { keepTail } from "../../lib/keep-tail";
 import { countWords } from "@/lib/ask/answer-text";
 import EntityName from "@/components/EntityName";
 import Term from "@/components/Term";
@@ -178,6 +179,8 @@ export default function SignalsExplorer({ state, signals, risk, counts, distribu
   const [intro, introCaveat] = code === "award_no_competition" && meta.short.includes("; ")
     ? [`${meta.short.slice(0, meta.short.indexOf("; "))}.`, `${meta.short.charAt(meta.short.indexOf("; ") + 2).toUpperCase()}${meta.short.slice(meta.short.indexOf("; ") + 3)}`]
     : [meta.short, null];
+  // The description ends with its last two words and the mark on one line: a last word alone reads as broken (owner, 7 December 2026).
+  const [introHead, introTail] = keepTail(intro);
   const valuesNote = [introCaveat, allPeriod ? "Valorile acoperă toată perioada disponibilă la calcul." : null, "Valorile pot acoperi aceleași achiziții și nu se adună."].filter(Boolean).join(" ");
   /**
    * The ranking is ordered from its head, as the site's other tables (UX audit Z6-20): a column's first press orders by
@@ -223,11 +226,12 @@ export default function SignalsExplorer({ state, signals, risk, counts, distribu
     const observation = line.text ?? "Detaliile observației nu sunt disponibile în această versiune.";
     const note = meter ? meter.note : observation;
     const warning = line.mark && <InfoMark title={line.mark.title} text={line.mark.text} />;
-    const href = fi.entityId ? `${caseUrl(fi.flagCode, state.role, fi.entityId)}#caz-${fi.id}` : `/semnale/${fi.id}`;
+    const rowRole = signalRowRole(fi.subjectType, state.role);
+    const href = fi.entityId ? `${caseUrl(fi.flagCode, rowRole, fi.entityId)}#caz-${fi.id}` : `/semnale/${fi.id}`;
     const partnerIsSupplier = state.role === "authority";
     return <article className="sg-result sg-case-row" key={fi.id} style={{ "--i": i } as CSSProperties}>
       <div className="sg-entity">
-        <div className="sg-entity-name"><EntityName id={fi.entityId} role={state.role}>{cleanName(fi.entityName)}</EntityName></div>
+        <div className="sg-entity-name"><EntityName id={fi.entityId} role={rowRole}>{cleanName(fi.entityName)}</EntityName></div>
         <p className="sg-meta">{[countyLabel(fi.entityCounty), allPeriod ? null : signalPeriodLabel(fi.period, fi.evidence?.period_source === "first_contract" ? null : fi.evidence).replace(/^Perioada calculului: /, "")].filter(Boolean).join(" · ")}</p>
       </div>
       <div className="sg-partner-col">
@@ -272,7 +276,7 @@ export default function SignalsExplorer({ state, signals, risk, counts, distribu
     {notice && <p className="sg-notice" role="status">{notice}</p>}
     {/* The pattern's name is said once, by the field above, written as the section's title; its h2 stays for the outline (UX audit Z6-15). */}
     <div className="sg-context"><div><h2 className={active.view === "signals" ? "sr-only" : undefined}>{active.view === "signals" ? flagLabel(code) : <>{active.role === "authority" ? "Instituțiile după" : "Firmele după"} <span className="sg-keep">risc <InfoMark title="Scorul de risc" text={`Riscul adună ${criteria.length} tipare din achizițiile directe, de la 0 la 100. Nu este o probabilitate de corupție.`} /></span></>}</h2>
-      {active.view === "signals" && <p>{intro.slice(0, intro.lastIndexOf(" ") + 1)}<span className="sg-keep">{intro.slice(intro.lastIndexOf(" ") + 1)} <InfoMark title="De știut" label="De știut despre valori" text={valuesNote} /></span></p>}</div><Link href={`/metodologie#${active.view === "cri" ? "indice" : code}`} data-only="complet">Criterii și limite →</Link></div>
+      {active.view === "signals" && <p>{introHead}<span className="sg-keep">{introTail} <InfoMark title="De știut" label="De știut despre valori" text={valuesNote} /></span></p>}</div><Link href={`/metodologie#${active.view === "cri" ? "indice" : code}`} data-only="complet">Criterii și limite →</Link></div>
     {/* While a change is on its way the status is the floating one (same view) or the ghost's (another view). */}
     <p className="sr-only" role="status" aria-live="polite">{pending ? "" : error ? "Rezultatele nu s-au încărcat." : `${formatInt(total)} ${active.view === "cri" ? "entități" : "cazuri"}. Pagina ${state.page + 1}.`}</p>
     <section ref={resultsRef} className={`sg-results${update ? " sg-upd" : ""}${pending && !reshaping ? " g-stale" : ""}`} tabIndex={-1} aria-label="Rezultate" aria-busy={pending || undefined} data-chart>

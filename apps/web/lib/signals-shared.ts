@@ -128,3 +128,10 @@ export function signalUrl(state: SignalState, patch: Partial<SignalState> = {}):
   if (page > 0) q.set("p", String(page));
   return `/semnale?${q.toString()}`;
 }
+
+/**
+ * The role a list row's entity has. A procedure's row names the institution whichever role is chosen (at „Firme” the
+ * firms are its winners, listed beside it), so its case and its page open as the institution's: opened as a firm's,
+ * the case page found nothing and said „0 proceduri” (owner, 9 December 2026).
+ */
+export const signalRowRole = (subjectType: string, role: Role): Role => subjectType === "award" ? "authority" : role;

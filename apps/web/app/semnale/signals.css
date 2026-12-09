@@ -26,7 +26,7 @@
 .sg-explorer .sg-mobile-filter,.sg-mobile-scope{display:none}
 .sg-notice{font-size:12px;color:var(--muted);margin:10px 0 0}
 .sg-context{display:flex;justify-content:space-between;align-items:start;gap:26px;padding:22px 0 18px}
-.sg-context h2{font-size:23px;margin:0 0 8px}.sg-context p{font-size:14px;line-height:1.55;color:var(--ink2);margin:0;max-width:80ch}
+.sg-context h2{font-size:23px;margin:0 0 8px}.sg-context p{font-size:14px;line-height:1.55;color:var(--ink2);margin:0;max-width:80ch;text-wrap:pretty}
 .sg-context>a{font-size:13px;white-space:nowrap}
 .sg-toolbar{position:relative;display:flex;justify-content:space-between;align-items:center;gap:16px;min-height:60px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:10px 0}
 .sg-result-total{font-size:13px;margin:0}.sg-result-total strong{font-size:15px}.sg-result-sort{margin-left:12px;color:var(--muted)}
@@ -148,7 +148,7 @@
 .sg-case-row .info-mark{position:relative;z-index:1}
 /* The words a mark stands beside go to the next line with it, never apart from it. */
 .sg-mark-words{display:inline-block}
-/* A word and the "i" after it stay on one line; the mark's box sets its own wrapping. */
+/* A text's end and the "i" after it stay on one line; the mark's box sets its own wrapping. */
 .sg-keep{white-space:nowrap}
 
 /* The ranking's order from its head (UX audit Z6-20), in the rows' own grid; on a phone, where the rows are cards, one

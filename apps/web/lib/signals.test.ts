@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DbSql } from "@seap/db";
-import { parseSignalState, signalUrl, signalPopulation, readSignalPage, readRiskScoreDistribution, readSignalRiskGroup, readEntitySignalCounts, readSignalTypeCounts, signalTypeCountLabel } from "./signals";
+import { parseSignalState, signalRowRole, signalUrl, signalPopulation, readSignalPage, readRiskScoreDistribution, readSignalRiskGroup, readEntitySignalCounts, readSignalTypeCounts, signalTypeCountLabel } from "./signals";
 
 /** Captures parameterized queries, without reading or mutating a database. */
 function database(total = 125, bins: { bin: number; n: string }[] = []) {
@@ -291,5 +291,25 @@ describe("signals of one entity (audit F24)", () => {
     const none = database();
     expect(await readEntitySignalCounts(none.sql, "1; drop", "supplier")).toEqual({});
     expect(none.statements).toHaveLength(0);
+  });
+});
+
+describe("signalRowRole", () => {
+  it("opens a procedure's row as the institution's, whichever role is chosen", () => {
+    expect(signalRowRole("award", "supplier")).toBe("authority");
+    expect(signalRowRole("award", "authority")).toBe("authority");
+  });
+
+  it("keeps the chosen role for every other row", () => {
+    for (const subject of ["pair", "da", "authority", "supplier"]) {
+      expect(signalRowRole(subject, "supplier")).toBe("supplier");
+      expect(signalRowRole(subject, "authority")).toBe("authority");
+    }
+  });
+
+  it("gives a procedure listed under firms the address of the institution's case", () => {
+    const address = (role: "authority" | "supplier") => signalUrl(parseSignalState({ tip: "award_single_bid", rol: role, ent: "123" }));
+    expect(address(signalRowRole("award", "supplier"))).toBe(address("authority"));
+    expect(address(signalRowRole("award", "supplier"))).not.toBe(address("supplier"));
   });
 });
