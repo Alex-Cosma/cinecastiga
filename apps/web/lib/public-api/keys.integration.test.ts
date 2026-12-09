@@ -13,7 +13,8 @@ const input = { name: "Watchdog de test", contact: "dev@exemplu.test", perMinute
 const now = new Date("2026-12-09T10:00:00Z");
 
 describe.runIf(!!connection)("the API keys' store on PostgreSQL", () => {
-  const sql = connection!.sql, store = apiKeyStore(sql);
+  // Without a test database the suite is skipped, but its body still runs to list the tests: nothing here may need the connection.
+  const sql = connection ? connection.sql : (null as never), store = connection ? apiKeyStore(connection.sql) : (null as never);
   beforeAll(async () => {
     await sql.unsafe(`drop schema if exists app cascade; drop schema if exists auth cascade; create schema app; create schema auth;
       create table auth.users (id text primary key);`);
