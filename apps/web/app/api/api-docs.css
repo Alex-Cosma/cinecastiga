@@ -1,0 +1,11 @@
+/* The API's documentation (owner, 9 December 2026): a reading page on the legal pages' form (legal.css). Here is only
+   what code adds: names and values in the mono face, and examples in a block that wraps instead of scrolling sideways. */
+.api-docs code { font-family: var(--mono); font-size: .9em; color: var(--ink); overflow-wrap: anywhere; }
+.api-docs pre {
+  margin: 0 0 12px; padding: 14px 16px; max-width: 68ch; border: 1px solid var(--line); border-radius: var(--r2);
+  background: var(--sunk); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2;
+}
+.api-docs pre code { font-size: 13.5px; line-height: 1.6; }
+.api-docs .lg-row dt code { font-size: .88em; font-weight: 600; }
+.api-docs .lg-row dt { overflow-wrap: anywhere; }
+.api-docs .lg-text li { text-wrap: pretty; }

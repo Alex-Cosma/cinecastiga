@@ -54,6 +54,10 @@ describe('public maintenance gate',()=>{
   expect(html).toContain('<a href="/admin">Acces administrator</a>');
   const api=await request('/api/search');
   expect(api.status).toBe(503);expect(await api.json()).toHaveProperty('error');
+  // The public API answers in its own error shape, with the wait.
+  const publicApi=await request('/api/v1/signals');
+  expect(publicApi.status).toBe(503);expect(publicApi.headers.get('retry-after')).toBe('300');
+  expect((await publicApi.json()).error).toMatchObject({code:'busy'});
  });
  it('reads the gate once for every request of a short window, then again (launch audit, 12 November 2026)',async()=>{
   const now=vi.spyOn(Date,'now').mockReturnValue(1_000_000);

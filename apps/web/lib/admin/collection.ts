@@ -14,7 +14,7 @@ export class CollectionConflict extends Error {}
  * everything). The base comes with every page: the collector's state, the last requests, the workers, the schedule,
  * today's counts. A page adds only the sections it shows; `collectionStatus(q)` without a page reads them all.
  */
-export const ADMIN_STATUS_VIEWS=['acum','trafic','conexiune','jurnal','procesare','fisiere','feedback','oameni','stiati-ca'] as const;
+export const ADMIN_STATUS_VIEWS=['acum','trafic','conexiune','jurnal','procesare','fisiere','feedback','api','oameni','stiati-ca'] as const;
 export type AdminStatusView=typeof ADMIN_STATUS_VIEWS[number];
 type Section='proxies'|'failures'|'audit'|'streams'|'runs'|'raw'|'isolated'|'money'|'publication'|'recovery'|'historical';
 const VIEW_SECTIONS:Record<AdminStatusView,readonly Section[]>={
@@ -26,6 +26,7 @@ const VIEW_SECTIONS:Record<AdminStatusView,readonly Section[]>={
  fisiere:[],
  // Feedback, Oameni and Știați că read their own data; they ask only for the control row the tabs and notices need.
  feedback:[],
+ api:[],
  oameni:[],
  'stiati-ca':[],
 };

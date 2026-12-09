@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 };
 
 /** The day this text last changed; change it with the text. */
-const UPDATED = "6 decembrie 2026";
+const UPDATED = "9 decembrie 2026";
 
 /*
  * The information notice (GDPR art. 13–14; legal audit, 18 November 2026; owner, 19 November 2026). Every statement
@@ -22,6 +22,8 @@ const UPDATED = "6 decembrie 2026";
  *  - „Feedback” keeps the text, its category, a public path and a key made in the sender's browser; the account of a
  *    signed-in sender; an e-mail address only when the sender leaves one, erased once the closed ticket's notice has
  *    left (lib/feedback.ts, owner, 6 December 2026); no network identity;
+ *  - a key of the public API keeps whose it is and, if given, a contact, and hourly counters of its requests with no
+ *    network identity (lib/public-api/keys.ts, owner, 9 December 2026);
  *  - cookies: the session of a signed-in reader and cc_tour (lib/tour.ts); theme, view mode and the keys of the
  *    messages sent (components/feedback/tickets.ts) stay in the browser.
  * Change the text when one of these changes. The operator is not named until the association exists (owner).
@@ -81,6 +83,14 @@ export default function DatePersonalePage() {
                   <p><b>Pe e-mail:</b> adresa și mesajul.</p>
                   <p><b>Prin butonul „Feedback”:</b> textul, tipul problemei și pagina. Fără nume sau adresă IP. Dacă ești autentificat, mesajul se leagă de contul tău.</p>
                   <p><b>Adresa de e-mail lăsată acolo, dacă alegi să o lași:</b> o folosim doar ca să te anunțăm că am răspuns și o ștergem când închidem mesajul.</p>
+                </dd>
+              </div>
+              <div className="lg-row">
+                <dt>Cei care primesc o cheie API</dt>
+                <dd>
+                  <p><b>Ce ținem:</b> al cui e proiectul, un contact, dacă ni-l dă, și câte cereri face cheia, pe oră. Fără adresă IP.</p>
+                  <p><b>Sursa:</b> persoana însăși. Cheile se dau la cerere.</p>
+                  <p><b>Ce se vede pe site:</b> nimic public.</p>
                 </dd>
               </div>
             </dl>

@@ -139,8 +139,11 @@ export default function CollectionDashboard({children}: {children: React.ReactNo
 
   if (!data || !pace || !schedule || !c) return <div className="collection-admin">
     <AdminNavigation data={data} stale={stale} drafts={drafts}/>
-    <div id="admin-content">
-      {view === 'feedback' || view === 'oameni' || view === 'stiati-ca' ? children : stale
+    {/* The keys keep a tab's own page (children) mounted when the status arrives and this tree gives way to the one
+        below: without them the page was mounted anew a moment after opening, so a form being filled closed and its
+        state was lost (9 December 2026, found on the API tab; Feedback, Oameni and Știați că were mounted twice too). */}
+    <div id="admin-content" key="content">
+      {view === 'feedback' || view === 'api' || view === 'oameni' || view === 'stiati-ca' ? <div className="admin-view" key="own">{children}</div> : stale
         ? <div className="admin-error" role="alert"><p>Statusul colectării nu poate fi citit acum.</p><button className="button" onClick={() => { setStale(false); void refresh(true); }}>Reîncearcă</button></div>
         : <Ghost name="admin" label="Se citește statusul…" wait="client" className="admin-ghost">
           {view === 'acum' ? <div className="live-band" data-state="offline"><div className="live-copy"><G.Line w="55%"/><G.Line w="80%"/></div></div> : <G.Lines w={['38%', '92%', '86%']}/>}
@@ -152,7 +155,7 @@ export default function CollectionDashboard({children}: {children: React.ReactNo
 
   const state = collectionState(data, stale, now);
   // Fișiere and Oameni read their own lists: the base is enough.
-  const ready = (page: AdminView) => page === 'fisiere' || page === 'feedback' || page === 'oameni' || page === 'stiati-ca' || loaded.has(page);
+  const ready = (page: AdminView) => page === 'fisiere' || page === 'feedback' || page === 'api' || page === 'oameni' || page === 'stiati-ca' || loaded.has(page);
   const waiting = <Ghost name="admin" label="Se citește statusul…" wait="client" className="admin-ghost">
     <G.Lines w={['38%', '92%', '86%']}/>
     <G.Block h="160px" r="10px"/>
@@ -162,7 +165,7 @@ export default function CollectionDashboard({children}: {children: React.ReactNo
   return <div className="collection-admin">
     <AdminNavigation data={data} stale={stale} drafts={drafts}/>
     {status}
-    <div id="admin-content" className={stale ? 'g-stale' : undefined}>
+    <div id="admin-content" key="content" className={stale ? 'g-stale' : undefined}>
       {stale && <p className="admin-notice warn" role="status">Conexiunea de raportare e întreruptă: valorile sunt ultima stare cunoscută, comenzile așteaptă. Reîncercăm automat.</p>}
       <div className="admin-view" hidden={view !== 'acum'}>
         {page('acum', () => <AcumView data={data} state={state} stale={stale} saving={saving} change={change} now={now} active={view === 'acum'}/>)}
@@ -196,7 +199,7 @@ export default function CollectionDashboard({children}: {children: React.ReactNo
         <WithheldDocuments enabled={view === 'fisiere'}/>
         <DocumentQueue enabled={view === 'fisiere'} retryAt={state.retry?.retry_at ? String(state.retry.retry_at) : null} quiet={state.quiet} paused={state.paused} maintenance={state.maintenance} blocked={state.blocked}/>
       </div>
-      <div className="admin-view" hidden={view !== 'feedback' && view !== 'oameni' && view !== 'stiati-ca'}>{children}</div>
+      <div className="admin-view" key="own" hidden={view !== 'feedback' && view !== 'api' && view !== 'oameni' && view !== 'stiati-ca'}>{children}</div>
     </div>
   </div>;
 }
