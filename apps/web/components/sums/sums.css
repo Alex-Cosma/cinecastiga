@@ -1,0 +1,69 @@
+/* Sums as SEAP states them or adjusted for inflation (lib/sum-mode.ts). The mark on <html> shows one of the two. */
+html[data-sume="ajustat"] [data-sum="nominal"],
+html:not([data-sume="ajustat"]) [data-sum="ajustat"] { display: none !important; }
+
+/* The mark's colour: the header's words, the tab on the screen's edge, and „neajustat” inside a tip. No block carries a
+   unit of its own (owner, 10 December 2026): nothing in the page may move when the adjustment turns on or off. */
+:root { --sum-mark: #b0431f; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --sum-mark: #ec9672; } }
+:root[data-theme="dark"] { --sum-mark: #ec9672; }
+.sum-unit { color: var(--sum-mark); font-weight: 600; white-space: nowrap; }
+
+/* The sign that the sums on screen are adjusted (components/sums/SumTab.tsx): a tab on the right edge under „Feedback”
+   (components/feedback/feedback.css: the same dock, the same widths), a pill at the bottom on phones. Fixed, so the
+   page does not move when the adjustment turns on or off. */
+.sum-tab { position: fixed; z-index: 30; right: 0; top: calc(50% + 80px); display: inline-flex; align-items: center; gap: 8px; writing-mode: vertical-rl; padding: 16px 10px 16px 9px; border: 1px solid color-mix(in srgb, var(--sum-mark) 38%, var(--line)); border-right: 0; border-radius: 8px 0 0 8px; background: var(--surface); color: var(--sum-mark); font: 600 14px/1 var(--body); cursor: pointer; box-shadow: var(--shadow2); white-space: nowrap; }
+.sum-tab svg { width: 16px; height: 16px; flex: none; transform: rotate(90deg); }
+.sum-tab:hover { background: var(--accent-soft); }
+.sum-tab:focus-visible { outline-offset: -6px; }
+@media (min-width: 721px) and (max-width: 1359px) {
+  .sum-tab { padding: 14px 4px 14px 3px; font-size: 13px; top: calc(50% + 78px); }
+  .sum-tab svg { width: 15px; height: 15px; }
+}
+@media (max-width: 720px) {
+  .sum-tab { top: auto; right: auto; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translateX(-50%); writing-mode: horizontal-tb; padding: 9px 14px; border-right: 1px solid color-mix(in srgb, var(--sum-mark) 38%, var(--line)); border-radius: 99px; font-size: 12.5px; }
+  .sum-tab svg { width: 14px; height: 14px; transform: none; }
+}
+@media print { .sum-tab { display: none; } }
+
+/* The header's „Afișare” (app/DisplayPanel.tsx): one button that says what is on, and a small panel with the choices. */
+.display-wrap { position: relative; display: inline-flex; align-items: center; }
+.display-trigger { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 7px; background: transparent; color: var(--ink); font: 600 12px/1 var(--body); letter-spacing: .2px; cursor: pointer; white-space: nowrap; }
+.display-trigger:hover, .display-trigger[aria-expanded="true"] { background: var(--accent-soft); }
+.display-trigger svg { flex: none; }
+.display-trigger .display-chev { transition: transform var(--fast, 160ms) var(--ease, ease); }
+.display-trigger[aria-expanded="true"] .display-chev { transform: rotate(180deg); }
+.display-trigger .display-sum { color: var(--sum-mark); }
+html[data-sume="ajustat"] .display-trigger { border-color: color-mix(in srgb, var(--sum-mark) 38%, var(--line)); }
+/* Both words are in the page; the mark on <html> shows one (as the old switch did), so they are right before React wakes up. */
+html[data-mode="complet"] .display-trigger [data-word="esential"],
+html:not([data-mode="complet"]) .display-trigger [data-word="complet"] { display: none; }
+
+/* After the welcome tour: the button lit for a moment, and one line under it. */
+.display-trigger.is-spot { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); animation: display-spot 1.6s var(--ease, ease) 3; }
+.display-spot { position: absolute; z-index: 60; top: calc(100% + 12px); right: 0; padding: 9px 13px; border: 1px solid var(--line2); border-radius: 9px; background: var(--surface); color: var(--ink); box-shadow: var(--shadow2); font: 500 13px/1.3 var(--body); white-space: nowrap; animation: mode-pop-in var(--med, 240ms) var(--ease, ease) both; }
+@keyframes display-spot { 50% { box-shadow: 0 0 0 9px color-mix(in srgb, var(--accent-soft) 55%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .display-trigger.is-spot, .display-spot { animation: none; } }
+
+.display-panel { position: absolute; z-index: 60; top: calc(100% + 10px); right: 0; width: min(340px, calc(100vw - 24px)); box-sizing: border-box; padding: 18px; display: flex; flex-direction: column; gap: 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); box-shadow: var(--shadow2); font: 14px/1.5 var(--body); text-align: left; white-space: normal; animation: mode-pop-in var(--med, 240ms) var(--ease, ease) both; }
+.display-group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.display-group > b { font: 700 11px/1.3 var(--body); letter-spacing: .9px; text-transform: uppercase; color: var(--muted); }
+.display-group > small { font-size: 12px; line-height: 1.45; color: var(--muted); }
+.display-seg { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; padding: 3px; border-radius: 9px; background: var(--sunk); }
+.display-seg button { min-height: 40px; border: 0; border-radius: 7px; background: transparent; color: var(--ink2); font: 600 13px/1.2 var(--body); cursor: pointer; }
+.display-seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, .2); }
+/* On the dark surfaces the raised segment would be dark on dark: the chosen one takes the accent's soft ground and a line. */
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .display-seg button[aria-pressed="true"] { background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent-line); } }
+:root[data-theme="dark"] .display-seg button[aria-pressed="true"] { background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent-line); }
+.display-seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 700px) {
+  .display-trigger { padding: 8px 9px; gap: 6px; letter-spacing: 0; }
+  /* A phone's header has room for one word: the icon alone, or the icon and „inflație” while the adjustment is on. */
+  .display-trigger .display-mode, .display-trigger .display-dot, .display-trigger .display-chev { display: none; }
+  .display-seg button { min-height: 44px; font-size: 14px; }
+  /* The panel is a sheet under the header, as wide as the screen allows. */
+  .display-panel { position: fixed; top: var(--display-top, 64px); left: 12px; right: 12px; width: auto; }
+  /* The condensed header hides the button, not its panel: the pill at the bottom still opens it (SumTab.tsx). */
+  .site-header[data-condensed] .display-trigger { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .display-panel { animation: none; } .display-trigger .display-chev { transition: none; } }

@@ -1,3 +1,5 @@
+// An adjusted run reads the marts through their twins and conditions on the source's value (adjusted.ts).
+import { adjusting, mart, martAs } from "./adjusted";
 import type { DbSql } from "@seap/db";
 import type { MinimumRecords, QueryPopulation } from "./population";
 import type { TableSort } from "./compile";
@@ -316,10 +318,11 @@ function idColumn(sql: DbSql, source: RollupSource, role: Role, alias: string): 
 }
 
 function fromSource(sql: DbSql, source: RollupSource, alias: string): Fragment {
-  const name = source.table === "entity" ? sql`marts.agg_entity_year` : source.table === "entityMonth" ? sql`marts.agg_entity_month`
-    : source.table === "entityKind" ? sql`marts.agg_entity_kind_year` : source.table === "entityKindMonth" ? sql`marts.agg_entity_kind_month`
-    : source.table === "countyMonth" ? sql`marts.agg_county_month` : source.table === "pair" ? sql`marts.agg_pair_year`
-    : source.table === "pairKind" ? sql`marts.agg_pair_kind_year` : sql`marts.agg_cpv_year`;
+  // In an adjusted run each rollup is its twin, the sums at the base year's prices (adjusted.ts).
+  const name = mart(sql, source.table === "entity" ? "agg_entity_year" : source.table === "entityMonth" ? "agg_entity_month"
+    : source.table === "entityKind" ? "agg_entity_kind_year" : source.table === "entityKindMonth" ? "agg_entity_kind_month"
+    : source.table === "countyMonth" ? "agg_county_month" : source.table === "pair" ? "agg_pair_year"
+    : source.table === "pairKind" ? "agg_pair_kind_year" : "agg_cpv_year");
   return sql`${name} ${sql(alias)}`;
 }
 
@@ -824,7 +827,7 @@ export async function rankedWithout(sql: DbSql, o: {
   if (o.topN + o.ids.length > TOP_ENTITIES_KEPT) return null;
   const ids = sql.array([...o.ids]);
   const kept = (await sql`
-    select eid::text id, v_plaf::text v, n_plaf::text n from marts.agg_top_entities where role = ${o.dim} and eid = any(${ids}::bigint[])
+    select eid::text id, v_plaf::text v, n_plaf::text n from ${martAs(sql, "agg_top_entities")} where role = ${o.dim} and eid = any(${ids}::bigint[])
   `) as unknown as { id: string; v: string; n: string }[];
   const outside = o.ids.filter((id) => !kept.some((row) => row.id === id));
   const own = [...kept, ...(outside.length ? await o.live.own(outside) : [])].filter((row) => Number(row.n) > 0);
@@ -840,12 +843,12 @@ export async function rankedWithout(sql: DbSql, o: {
   return (await sql`
     with own(v, n) as (${ownRows}),
     sel as (
-      select (select coalesce(sum(v_plaf), 0) from marts.agg_national) - (select coalesce(sum(v), 0) from own) tv,
-             (select coalesce(sum(n_plaf), 0) from marts.agg_national) - (select coalesce(sum(n), 0) from own) tn,
+      select (select coalesce(sum(v_plaf), 0) from ${martAs(sql, "agg_national")}) - (select coalesce(sum(v), 0) from own) tv,
+             (select coalesce(sum(n_plaf), 0) from ${martAs(sql, "agg_national")}) - (select coalesce(sum(n), 0) from own) tn,
              (select count(*) from marts.entity_profile ep where ep.role = ${o.dim} and ep.total_ron_split > 0) - ${left} te
     )
     select t.eid id, coalesce(ep.name_display, '(fără nume)') nm, ${ownCountySql(sql, o.dim, o.seat)} co, t.v_plaf v, t.n_plaf n, sel.tv, sel.tn, sel.te
-    from (select eid, v_plaf, n_plaf from marts.agg_top_entities where role = ${o.dim} and not (eid = any(${ids}::bigint[])) order by ${ord} limit ${o.topN}) t
+    from (select eid, v_plaf, n_plaf from ${martAs(sql, "agg_top_entities")} where role = ${o.dim} and not (eid = any(${ids}::bigint[])) order by ${ord} limit ${o.topN}) t
     left join marts.entity_profile ep on ep.entity_id = t.eid and ep.role = ${o.dim}
     cross join sel
     order by ${o.measure === "count" ? sql`t.n_plaf desc, t.eid` : sql`t.v_plaf desc, t.eid`}
@@ -904,7 +907,7 @@ export function rollupTrendGrouped(sql: DbSql, plan: { source: RollupSource; fil
     last: last ? sql`max(${last}) filter (where p.src = ${src})` : null,
   }));
   return { grouped: sql`
-    select ${key} id, ${va} va, ${vb} vb, ${channels}
+    select ${key} id, ${va} va, ${vb} vb${adjusting() ? sql`, coalesce(sum(p.v_src) filter (where p.y = ${a}), 0) va_src` : sql``}, ${channels}
     from ${fromSource(sql, source, "p")}
     where ${where} and ${key} is not null and p.y in (${a}, ${b})
     group by ${key}
@@ -927,12 +930,12 @@ export async function rollupBreakdown(sql: DbSql, plan: { source: RollupSource; 
   const where = rollupWhere(sql, plan.source, plan.filters, "p");
   const rows = (by === "src" ? await sql`
     select substr(p.cpv_code, 1, ${stemLen}) stem, p.src, coalesce(sum(p.v), 0) v, sum(p.n) n
-    from marts.agg_cpv_year p
+    from ${mart(sql, "agg_cpv_year")} p
     where ${where} and p.cpv_code is not null
     group by 1, 2
   ` : await sql`
     select substr(p.cpv_code, 1, ${stemLen}) stem, coalesce(sum(p.v), 0) v, sum(p.n) n
-    from marts.agg_cpv_year p
+    from ${mart(sql, "agg_cpv_year")} p
     where ${where} and p.cpv_code is not null
     group by 1 order by v desc, stem
   `) as unknown as { stem: string; src?: "da" | "contracts"; v: string; n: string }[];

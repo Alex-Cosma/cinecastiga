@@ -1,3 +1,5 @@
+// An adjusted run reads the marts through their twins and conditions on the source's value (adjusted.ts).
+import { adjusting, mart } from "./adjusted";
 import type { DbSql } from "@seap/db";
 import { riskActive } from "./entity-card";
 import { fold } from "./predicates";
@@ -26,11 +28,11 @@ async function listSource(s: DbSql, input: ScatterInput): Promise<{ source: Filt
   const { spec, role } = input;
   const flag = activeScatterFlag(spec), flags = scatterFlagsOf(role);
   const group = frag(s`${input.where} and ef.cri is not null`);
-  const [size] = (await s`select count(*)::int n from marts.entity_flags ef where ${group}`) as unknown as { n: number }[];
+  const [size] = (await s`select count(*)::int n from ${mart(s, "entity_flags")} ef where ${group}`) as unknown as { n: number }[];
   const listMin = Number(size?.n ?? 0) < SCATTER_CLOUD_MIN_PROFILES ? SCATTER_CLOUD_MIN_DAS : SCATTER_LIST_MIN_DAS;
   const where = frag(s`${group} and ef.n_das >= ${listMin} and ${hasFlag(s, flag)}${leavesHistoric(spec) ? s` and ${riskActive(s, "ef")}` : s``}`);
   const channel: Channel = {
-    name: "profiles", from: frag(s`marts.entity_flags ef`), where,
+    name: "profiles", from: frag(s`${mart(s, "entity_flags")} ef`), where,
     bindings: {
       // A profile is one row: its options come by value, and a search reads the names.
       nume: { kind: "list", value: frag(s`ef.entity_id::text`), label: frag(s`ef.name_display`), weight: frag(s`coalesce(ef.total_ron, 0)`) },
@@ -40,7 +42,8 @@ async function listSource(s: DbSql, input: ScatterInput): Promise<{ source: Filt
         kind: "list", value: frag(s`unnest(array(select x from jsonb_array_elements_text(coalesce(ef.flags, '[]'::jsonb)) x where x = any(${s.array([...flags])}::text[])))`),
         match: (values) => frag(s`ef.flags ?| ${s.array(values.filter((v) => (flags as readonly string[]).includes(v)))}::text[]`),
       },
-      valoare: { kind: "range", value: frag(s`ef.total_ron`) },
+      // A sum typed by the reader selects on the value as SEAP states it, in both readings (adjusted.ts).
+      valoare: { kind: "range", value: frag(adjusting() ? s`ef.total_ron_src` : s`ef.total_ron`) },
       risc: { kind: "range", value: frag(s`coalesce(ef.score, 0)`) },
       achizitii: { kind: "range", value: frag(s`ef.n_das`) },
     },
@@ -62,14 +65,14 @@ export interface ScatterListPage {
 export async function scatterListPage(s: DbSql, input: ScatterInput, state: FilterState, page: number): Promise<ScatterListPage> {
   const { channel } = await listSource(s, input);
   const where = channelWhere(s, channel, state);
-  const [all] = (await s`select count(*)::int n from marts.entity_flags ef where ${channel.where}`) as unknown as { n: number }[];
+  const [all] = (await s`select count(*)::int n from ${mart(s, "entity_flags")} ef where ${channel.where}`) as unknown as { n: number }[];
   if (where === null) return { rows: [], total: 0, all: Number(all?.n ?? 0), page: 1 };
-  const [count] = (await s`select count(*)::int n from marts.entity_flags ef where ${where}`) as unknown as { n: number }[];
+  const [count] = (await s`select count(*)::int n from ${mart(s, "entity_flags")} ef where ${where}`) as unknown as { n: number }[];
   const total = Number(count?.n ?? 0), pages = Math.max(1, Math.ceil(total / SCATTER_LIST_PAGE_SIZE)), at = Math.min(Math.max(1, Math.floor(page) || 1), pages);
   const listed = (await s`
     select ef.entity_id::text id, ef.name_display name, ${input.county} county, ef.total_ron, ef.n_das,
            coalesce(ef.score, 0)::int score, coalesce(ef.score_raw, 0) score_raw, ef.n_flags, ef.flags, ${historicDay(s)} historic
-    from marts.entity_flags ef
+    from ${mart(s, "entity_flags")} ef
     where ${where}
     order by ${scatterOrder(s, scatterRank(input.spec))} limit ${SCATTER_LIST_PAGE_SIZE} offset ${(at - 1) * SCATTER_LIST_PAGE_SIZE}
   `) as unknown as ScoredRow[];

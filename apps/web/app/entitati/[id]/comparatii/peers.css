@@ -191,3 +191,7 @@ span.pxs-src{display:inline-flex;align-items:center}
 }
 /* polish M7: a hyphenated name („Cluj-Napoca”) stays whole in the title */
 .pxs-nobreak{white-space:nowrap}
+
+/* The page does not move when the inflation adjustment is turned (owner, 10 December 2026): on a phone the value has a
+   column of one width, as on wider screens, so a longer figure never narrows the name beside it. */
+@media (max-width:640px){.pxs-row{grid-template-columns:26px minmax(0,1fr) 102px auto}}

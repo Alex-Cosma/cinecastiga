@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { CSSProperties } from "react";
 import Term from "@/components/Term";
+import { StillStack, StillSum } from "@/components/still/Still";
 import type { EntitySummary, Segment, SummaryBar } from "@/lib/entity-summary";
 
 /*
@@ -42,16 +43,28 @@ function Bars({ bars }: { bars: SummaryBar[] }) {
   );
 }
 
-export default function EntityBrief({ summary }: { summary: EntitySummary }) {
+/** `real`: the same list at the base year's prices (lib/sum-mode.ts), ranked by the adjusted value; both are in the page. */
+export default function EntityBrief({ summary, real = null }: { summary: EntitySummary; real?: EntitySummary | null }) {
   if (summary.subjects.length === 0) return null;
+  if (real && real.subjects.length === summary.subjects.length && real.subjects.length > 1) {
+    return (
+      <section className="ent-brief" aria-labelledby="ce-a-atribuit">
+        <h2 id="ce-a-atribuit" className="ent-tip">{summary.subjectsTitle} <Term tip id="cpv" /></h2>
+        {/* Laid out in the same place: the card keeps its height when the adjusted ranking has other names. */}
+        <StillStack nominal={<Bars bars={summary.subjects} />} real={<Bars bars={real.subjects} />} />
+      </section>
+    );
+  }
   // One domain is one line, not a card around a bar of 100% (UX audit Z5-14, 16 November 2026).
   if (summary.subjects.length === 1) {
     const b = summary.subjects[0]!;
+    // The one domain at the base year's prices, when its sum reads differently (lib/sum-mode.ts).
+    const rb = real?.subjects.length === 1 && real.subjects[0]!.key === b.key && real.subjects[0]!.valueLabel !== b.valueLabel ? real.subjects[0]! : null;
     return (
       <p className="ent-brief-line ent-tip">
         {summary.subjectsTitle}: {b.href ? <Link href={b.href}><b>{b.label}</b></Link> : <b>{b.label}</b>}
         {b.consortium && <> <Term tip hold="box" title="În consorțiu" text={b.consortium} className="cons-tag">în consorțiu</Term></>}
-        {" · "}{b.valueLabel} · {b.shareLabel} <Term tip id="cpv" />
+        {" · "}{rb ? <StillSum nominal={b.valueLabel} real={rb.valueLabel} /> : b.valueLabel}{" · "}{rb ? <StillSum nominal={b.shareLabel} real={rb.shareLabel} /> : b.shareLabel} <Term tip id="cpv" />
       </p>
     );
   }
@@ -64,7 +77,13 @@ export default function EntityBrief({ summary }: { summary: EntitySummary }) {
 }
 
 /** The top strip's notes: the contracts above the cap that its figures leave out, the contracts in a consortium. */
-export function SummaryNotes({ notes }: { notes: Segment[][] }) {
+export function SummaryNotes({ notes, real = null }: { notes: Segment[][]; real?: Segment[][] | null }) {
   if (notes.length === 0) return null;
-  return <div className="ent-top-notes ent-tip-col">{notes.map((s, i) => <p key={i} className="ent-tip">{s.map(renderSegment)}</p>)}</div>;
+  // A note whose sum reads differently at the base year's prices is in the page twice (lib/sum-mode.ts); the others once.
+  const same = (a: Segment[], b: Segment[] | undefined) => JSON.stringify(a) === JSON.stringify(b);
+  const twin = real && real.length === notes.length ? real : null;
+  return <div className="ent-top-notes ent-tip-col">{notes.map((s, i) => !twin || same(s, twin[i])
+    ? <p key={i} className="ent-tip">{s.map(renderSegment)}</p>
+    // Both sentences in the same place: the note keeps its lines whichever reading is shown.
+    : <StillStack key={i} nominal={<p className="ent-tip">{s.map(renderSegment)}</p>} real={<p className="ent-tip">{twin[i]!.map(renderSegment)}</p>} />)}</div>;
 }

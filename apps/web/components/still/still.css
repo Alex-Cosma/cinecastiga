@@ -1,0 +1,13 @@
+/* The page does not move when the inflation adjustment is turned on or off (owner, 10 December 2026; lib/sum-mode.ts).
+   Both readings of a sum, or of a block whose rows differ between readings (a list ranked again), are laid out in the
+   same place; the one that is not shown keeps its room and is only made invisible, so a longer figure never wraps a
+   sentence, widens a column or grows a list. These rules outrank components/sums/sums.css, which takes the other
+   reading out of the layout. */
+.sum-still { display: inline-grid; vertical-align: baseline; }
+.sum-still > [data-sum] { grid-area: 1 / 1; white-space: nowrap; }
+.sum-stack { display: grid; min-width: 0; }
+.sum-stack > [data-sum] { grid-area: 1 / 1; min-width: 0; }
+html[data-sume="ajustat"] .sum-still > [data-sum="nominal"],
+html:not([data-sume="ajustat"]) .sum-still > [data-sum="ajustat"],
+html[data-sume="ajustat"] .sum-stack > [data-sum="nominal"],
+html:not([data-sume="ajustat"]) .sum-stack > [data-sum="ajustat"] { display: block !important; visibility: hidden; pointer-events: none; }

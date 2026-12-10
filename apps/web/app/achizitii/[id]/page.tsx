@@ -14,11 +14,13 @@ import ClipButton from "@/components/ClipButton";
 import EntityName from "@/components/EntityName";
 import Term from "@/components/Term";
 import Lei from "@/components/Lei";
-import { leiRounded } from "@/lib/lei";
+import { leiExact, leiRounded } from "@/lib/lei";
 import InfoMark from "@/components/InfoMark";
 import RecordTitle from "@/components/record/RecordTitle";
 import ItemsMore from "@/components/record/ItemsMore";
 import SeapDetails from "@/components/record/SeapDetails";
+import RecordReal from "@/components/record/RecordReal";
+import { StillSum } from "@/components/still/Still";
 import { formatQuantity, itemsSum, lineTotal, productsTitle } from "@/lib/record-items";
 import "@/components/record/record-pages.css";
 import { Facts, MissingLine, PartyList, RecordHead, RecordPage, RecordSection, SignalList, Sources, pairHref, pairLines, type Party } from "@/components/record/Record";
@@ -98,8 +100,10 @@ export default async function Acquisition({ params }: { params: Promise<{ id: st
   const h = x.pairHistory, s = x.slicing;
   // The same order as on a contract (Z7-12): the history with the institution, then its share of the firm, its size.
   const supplierLines = [
+    // Several records are a sum, which follows the inflation adjustment (lib/sum-mode.ts); one record keeps its value.
     h && d.authorityId && d.supplierId && (h.nDa > 0 || h.nCt > 0) && <a href={pairHref({ id: d.authorityId, name: cleanName(d.authority) }, { id: d.supplierId, name: cleanName(d.supplier) })}>
-      {(h.nDa > 0 ? h.nDa : h.nCt) === 1 ? "Încă" : "Alte"} {[h.nDa > 0 && (h.nDa === 1 ? "o achiziție directă" : countWords(h.nDa, "achiziție directă", "achiziții directe")), h.nCt > 0 && (h.nCt === 1 ? "un contract" : countWords(h.nCt, "contract", "contracte"))].filter(Boolean).join(" și ")} cu instituția · {formatRon(h.totalRon)}</a>,
+      {(h.nDa > 0 ? h.nDa : h.nCt) === 1 ? "Încă" : "Alte"} {[h.nDa > 0 && (h.nDa === 1 ? "o achiziție directă" : countWords(h.nDa, "achiziție directă", "achiziții directe")), h.nCt > 0 && (h.nCt === 1 ? "un contract" : countWords(h.nCt, "contract", "contracte"))].filter(Boolean).join(" și ")} cu instituția · {h.nDa + h.nCt === 1 ? formatRon(h.totalRon)
+        : <StillSum nominal={formatRon(h.totalRon)} real={formatRon(h.totalRonReal ?? h.totalRon)} />}</a>,
     ...pairLines(x.pair),
     s && <span className="warn">În aceeași fereastră de 60 de zile{s.cpvName ? `, ${s.cpvName.toLowerCase()}` : ", aceeași categorie"}: {countWords(s.n, "achiziție", "achiziții")} · <Lei value={s.sumRon} />{s.ceilingRon ? ` față de plafonul de ${leiRounded(s.ceilingRon)}` : ""}{s.from && s.to ? ` (${formatCalendarDate(s.from)} – ${formatCalendarDate(s.to)})` : ""}</span>,
   ];
@@ -113,7 +117,13 @@ export default async function Acquisition({ params }: { params: Promise<{ id: st
       heading={<RecordTitle>{title}</RecordTitle>}
       status={!purchase ? <>{state.label} · nu e o achiziție, nu intră în totaluri <Term tip id="oferta-refuzata" /></> : null}
       parties={<>{authority} {purchase ? "a cumpărat direct de la" : "· ofertă de la"} {supplier}</>}
-      value={{ amount: d.value == null ? <span className="record-amount-words is-quiet">Valoare neprecizată</span> : amount(d.value),
+      // One record keeps its SEAP value; a purchase within the plausibility limit says the same amount at the base year's
+      // prices in its own explanation while the inflation adjustment is on (lib/sum-mode.ts), by its finalisation year as
+      // in the totals. Never a line under it: the head must not grow (owner, 10 December 2026).
+      value={{ amount: d.value == null ? <span className="record-amount-words is-quiet">Valoare neprecizată</span>
+        : purchase && closing != null && closing <= 2_000_000
+          ? <RecordReal value={d.value} date={d.finalizedAt} seap={amount(d.value)} shown={leiRounded(d.value) ?? ""} exact={leiExact(d.value)} />
+          : amount(d.value),
         // "nu e plată" once on the page, beside the figure (UX audit Z7-08, Z7-09).
         label: purchase ? <>Valoare de închidere{d.value != null && <> <span className="record-not-paid">· nu e plată</span></>} <Term tip id="valoare-inregistrata" /></> : "Valoarea ofertei", notes }}
       meta={[<span className="record-kind" key="k">Achiziție directă</span>,

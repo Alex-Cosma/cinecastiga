@@ -15,7 +15,8 @@ import { DoneCheck } from "../../../components/motion/Done";
  * turns the line solid and opens it, the "?", a tap or the keyboard open it at once, and it stays while the mouse is
  * on it, so the query can be copied. The query itself is not printed: who wants it pastes it.
  */
-export default function HowComputed({ notes, sql }: { notes: readonly string[]; sql?: string | null | undefined }) {
+/** `flag`: one word beside the trigger, on its own line (the answer cannot be adjusted for inflation: „neajustat”). */
+export default function HowComputed({ notes, sql, flag }: { notes: readonly string[]; sql?: string | null | undefined; flag?: string }) {
   const [copied, setCopied] = useState<"done" | "failed" | null>(null);
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
@@ -40,5 +41,6 @@ export default function HowComputed({ notes, sql }: { notes: readonly string[]; 
     </>}>
       Cum am calculat
     </Term>
+    {flag && <span className="sum-unit"> · {flag}</span>}
   </p>;
 }

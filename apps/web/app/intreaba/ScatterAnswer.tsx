@@ -45,6 +45,7 @@ import {
   signalsPageLink, stepWords, stripStatusWords, withFacts, type AnyListRow, type Dot, type MeasureText,
 } from "./scatter-answer";
 import "./scatter.css";
+import { useAdjustedReading } from "./answer/reading";
 
 /*
  * "Ce instituții / firme ies din tipar?" (scatter-3, rf-2026.18; plan §4.12,
@@ -260,6 +261,8 @@ const FAST = { "--cm-dur": "var(--fast)" } as CSSProperties;
 
 export default function ScatterAnswer({ data, spec, onStrip }: ScatterAnswerProps) {
   const evidence = useAnswerEvidence();
+  // The search's places and sums are of the list as it is drawn (lib/sum-mode.ts).
+  const adjusted = useAdjustedReading();
   const [wrap, width] = useWidth();
   const [picked, setPicked] = useState<Picked | null>(null);
   const [hover, setHover] = useState<{ x: number; y: number; dot: Dot } | null>(null);
@@ -471,7 +474,7 @@ export default function ScatterAnswer({ data, spec, onStrip }: ScatterAnswerProp
     if (q.length < LOCATE_MIN_CHARS) { setFound(null); return; }
     setSearching(true);
     try {
-      const r = await fetch("/api/ask/facets", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ spec, part: "locate", q }) });
+      const r = await fetch("/api/ask/facets", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ spec, part: "locate", q, ...(adjusted ? { real: true } : {}) }) });
       const body = (await r.json().catch(() => null)) as ({ ok: boolean } & LocateResult) | null;
       if (seq !== searchSeq.current) return;
       setFound(body?.ok ? { results: body.matches, name: "", place: "" } : { results: [], name: "", place: "" });

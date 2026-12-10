@@ -1,3 +1,5 @@
+// An adjusted run reads the marts through their twins and conditions on the source's value (adjusted.ts).
+import { mart, martAs, sourceValueColumn } from "./adjusted";
 import { contractValueHeld, contractRonValue, type DbSql } from "@seap/db";
 import { ground } from "./ground";
 import { andAll, employeesCond, firmSeatCond, groupPredicates, procedureCond, purchaseKindCond, rowPredicates, seatCountyCond, type PredicateCtx } from "./predicates";
@@ -93,12 +95,12 @@ async function answerFact<T extends MixResult | BarsResult | MapFacts | PodiumRe
 function mixSource(sql: DbSql, dataset: Prepared["dataset"]): Fragment {
   const da = sql`
     select authority_id, supplier_id, county, cpv_code, closing_value, finalization_date, 'da'::text src,
-           null::text procedure_type, null::numeric contract_value_full, null::boolean is_single_bidder
-    from marts.da_transactions`;
+           null::text procedure_type, null::numeric contract_value_full, null::boolean is_single_bidder${sourceValueColumn(sql)}
+    from ${martAs(sql, "da_transactions")}`;
   const contracts = sql`
     select authority_id, supplier_id, county, cpv_code, closing_value, finalization_date, 'contracts'::text src,
-           procedure_type, contract_value_full, is_single_bidder
-    from marts.contract_transactions`;
+           procedure_type, contract_value_full, is_single_bidder${sourceValueColumn(sql)}
+    from ${martAs(sql, "contract_transactions")}`;
   return dataset === "da" ? sql`(${da})` : dataset === "contracts" ? sql`(${contracts})` : sql`(${da} union all ${contracts})`;
 }
 
@@ -113,7 +115,7 @@ export async function mixFacts(sql: DbSql, spec: AskSpec, opts: { signal?: Abort
   return await answerFact<MixResult>(sql, spec, "mix", opts.signal, async (tx, p, run, mixReady, checkpoint, started) => {
     // Firms of a size (the kit's bands) on agg_mix_employees, the same pass as agg_national_mix (S6 over-bar).
     const banded = mixReady && bands ? mixEmployeesWhere(tx, p.ctx, "p") : null;
-    const table = banded && "where" in banded ? tx`marts.agg_mix_employees` : tx`marts.agg_national_mix`;
+    const table = banded && "where" in banded ? mart(tx, "agg_mix_employees") : mart(tx, "agg_national_mix");
     const rolled = banded && "where" in banded ? banded : mixReady ? mixWhere(tx, p.ctx, "p") : null;
     let rows: MixGrouped[];
     // The tabs' groupings over the same rows, once (grouping sets on the aliases: a parameter repeated in an

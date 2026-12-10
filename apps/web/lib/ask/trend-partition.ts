@@ -1,3 +1,5 @@
+// An adjusted run reads the marts through their twins and conditions on the source's value (adjusted.ts).
+import { adjusting, martAs, sourceValueColumn } from "./adjusted";
 import type { DbSql } from "@seap/db";
 import { trendGroupSql, type TrendGroup } from "./predicates";
 import { changeYear, type TrendList, type TrendRowFacts } from "./trend-shared";
@@ -82,7 +84,7 @@ export async function trendPartition(sql: DbSql, grouped: Fragment,
   const va: Fragment = sql`k.va`, vb: Fragment = sql`k.vb`;
   const kid: Fragment = sql`k.id`;
   const at = (group: Partial<TrendGroup> & Pick<TrendGroup, "change">) =>
-    trendGroupSql(sql, va, vb, { order: "lei", minBase: null, firstOnly: false, ...group }, o.first ? { id: kid, role: o.first.role, yearB: o.first.yearB } : undefined);
+    trendGroupSql(sql, va, vb, { order: "lei", minBase: null, firstOnly: false, ...group }, o.first ? { id: kid, role: o.first.role, yearB: o.first.yearB } : undefined, adjusting() ? sql`k.va_src` : va);
   const percent = o.group.order === "percent";
   // Each list in the order of its group (the growths in the spec's order), as trendGroupSql gives it.
   const lists: [TrendList, { having: Fragment | null; order: Fragment }][] = [
@@ -169,7 +171,7 @@ export interface TrendMembersFigures { rows: TrendPartitionRow[]; totals: Pick<T
 export async function trendMembersFigures(sql: DbSql, grouped: Fragment,
   o: { group: TrendGroup; topN: number; first: { role: "authority" | "supplier"; yearB: number } | null }): Promise<TrendMembersFigures> {
   const va: Fragment = sql`k.va`, vb: Fragment = sql`k.vb`;
-  const { having, order } = trendGroupSql(sql, va, vb, o.group, o.first ? { id: sql`k.id`, role: o.first.role, yearB: o.first.yearB } : undefined);
+  const { having, order } = trendGroupSql(sql, va, vb, o.group, o.first ? { id: sql`k.id`, role: o.first.role, yearB: o.first.yearB } : undefined, adjusting() ? sql`k.va_src` : va);
   const ranked: Fragment = o.group.order === "percent" ? sql`case when k.va > 0 then ${order} end` : order;
   const rows = (await sql`
     with k as materialized (${grouped})
@@ -292,9 +294,9 @@ export function factsSource(sql: DbSql, dataset: "all" | "da" | "contracts", wit
   const daF3: Fragment = f3 ? sql`, null::text as procedure_type, null::numeric as contract_value_full` : sql``;
   const contractsF3: Fragment = f3 ? sql`, procedure_type, contract_value_full` : sql``;
   const da: Fragment = sql`select authority_id, supplier_id, ${names}county, cpv_code, closing_value, finalization_date,
-    null::boolean as is_single_bidder, 'da'::text as src, null::integer as n_winners${daF3} from marts.da_transactions`;
+    null::boolean as is_single_bidder, 'da'::text as src, null::integer as n_winners${daF3}${sourceValueColumn(sql)} from ${martAs(sql, "da_transactions")}`;
   const contracts: Fragment = sql`select authority_id, supplier_id, ${names}county, cpv_code, closing_value, finalization_date,
-    is_single_bidder, 'contracts'::text as src, n_winners${contractsF3} from marts.contract_transactions`;
+    is_single_bidder, 'contracts'::text as src, n_winners${contractsF3}${sourceValueColumn(sql)} from ${martAs(sql, "contract_transactions")}`;
   return dataset === "da" ? sql`(${da})` : dataset === "contracts" ? sql`(${contracts})` : sql`(${da} union all ${contracts})`;
 }
 

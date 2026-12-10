@@ -49,6 +49,20 @@ describe.skipIf(!url)("procurement relationships (isolated PostgreSQL)", () => {
     expect(result.items[0]?.spec).toMatchObject({ block: "stat", measure: "value", dataset: "all", filters: { authorityId: Number(a), supplierId: Number(s) } });
     expect(result.checkpoint.id).toBe(checkpoint);
   });
+  it("brings each record to the base year's prices by its own year when the sums are asked adjusted", async () => {
+    // The 24 direct acquisitions of 1 leu are of 2024 (× 1,0732, to the ban: 1,07); 2025 and the undated record stay to the ban.
+    const result = await getConnections(input("&sume=ajustat"), sql);
+    expect(result.summary).toEqual({ totalExact: "127.6931", daRows: 26, contractRows: 3, distinctContracts: 1,
+      firstDate: "2024-06-01", lastDate: "2025-02-03", undatedRows: 1, partnerCount: 24 });
+    expect(result.excluded).toEqual({ rowCount: 2, totalExact: "14", selfRows: 1 });
+    expect(result.items[0]).toMatchObject({ entity: { id: s }, totalExact: "103.0764", daRows: 3, contractRows: 1 });
+    // The summary's total comes in both readings whichever is asked, so the page lays its headline sum out once.
+    expect(result.totals).toEqual({ seapExact: "126.0131", realExact: "127.6931" });
+    expect((await getConnections(input(), sql)).totals).toEqual({ seapExact: "126.0131", realExact: "127.6931" });
+    // The pair's saved question never carries the reading: sources and captures keep SEAP's values.
+    expect(JSON.stringify(result.items[0]?.spec)).not.toContain("ajustat");
+    expect(() => parseConnectionInput(new URLSearchParams(`entityId=${a}&role=authority&sume=altceva`))).toThrow();
+  });
   it("follows a supplier into its other authorities and omits the return edge consistently", async () => {
     const identity = (await readConnectionEntity(sql, s, "supplier")).identity;
     const result = await getConnections({ ...input(), entityId: s, role: "supplier", identity, checkpointId: checkpoint }, sql);

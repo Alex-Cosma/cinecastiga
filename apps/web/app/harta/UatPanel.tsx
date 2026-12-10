@@ -8,7 +8,10 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import EntityName from "@/components/EntityName";
 import { countWords, wholeShare } from "@/lib/ask/answer-text";
 import { entityHref } from "@/lib/entity-href";
-import type { MapUatResponse } from "@/lib/map-capita-shared";
+import { nearRows, type MapUatResponse } from "@/lib/map-capita-shared";
+import { priceYearPending } from "@/lib/price-index";
+import { useSumMode } from "@/components/sums/sum-engine";
+import BothReadings from "@/components/discover/BothReadings";
 import { useTip } from "../intreaba/use-tip";
 import { useEntrance } from "./motion";
 
@@ -79,7 +82,10 @@ function tipLeft(index: number, count: number, width: number, tipWidth: number):
  * one tab stop; the arrows, Home and End move between them. The chart is drawn by the SVG; the years' hit areas are
  * HTML columns behind it, a whole column tall, so a short bar is as easy to reach as a tall one.
  */
-function Years({ years, href, allDomains, words }: { years: MapUatResponse["years"]; href: ((year: string) => string) | null; allDomains: boolean; words: string }) {
+function Years({ years, href, allDomains, words, adjusted = false }: { years: MapUatResponse["years"]; href: ((year: string) => string) | null; allDomains: boolean; words: string;
+  /** The sums are adjusted for inflation: a year whose index is not published yet says it stays as it is. */
+  adjusted?: boolean }) {
+  const kept = (year: string) => (adjusted && priceYearPending(year) ? " · neajustat" : "");
   const avgOf = (y: MapUatResponse["years"][number]) => y.hallsPerCapita ?? null;
   const max = Math.max(1, ...years.flatMap((y) => [y.perCapita ?? 0, avgOf(y) ?? 0]));
   const peak = years.reduce((a, y) => ((y.perCapita ?? 0) > (a?.perCapita ?? 0) ? y : a), years[0]);
@@ -147,7 +153,7 @@ function Years({ years, href, allDomains, words }: { years: MapUatResponse["year
     </svg>
     <div className="mx-p-yr-cols" style={{ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` }}>
       {years.map((y, i) => {
-        const label = `${y.year}: ${perInhabitant(y)}${avgOf(y) === null ? "" : `, ${words} ${int(avgOf(y)!)}`}, ${short(y.value)} lei contractați.`;
+        const label = `${y.year}${kept(y.year)}: ${perInhabitant(y)}${avgOf(y) === null ? "" : `, ${words} ${int(avgOf(y)!)}`}, ${short(y.value)} lei contractați.`;
         const common = {
           ref: (el: HTMLElement | null) => { cols.current[i] = el; },
           tabIndex: i === focusable ? 0 : -1,
@@ -170,7 +176,7 @@ function Years({ years, href, allDomains, words }: { years: MapUatResponse["year
       })}
     </div>
     {shown && active !== null && <div ref={tip} className="mx-p-yr-tip tipcard" style={{ left }} aria-hidden="true">
-      <b className="tipcard-t">{shown.year}</b>
+      <b className="tipcard-t">{shown.year}{kept(shown.year)}</b>
       <span className="mx-p-yr-main">{perInhabitant(shown)}</span>
       {avgOf(shown) !== null && <span>{capitalize(words)}: {int(avgOf(shown)!)} lei pe locuitor</span>}
       <span>{short(shown.value)} lei contractați · {withDe(shown.records, "înregistrare", "înregistrări")}</span>
@@ -185,7 +191,9 @@ function Years({ years, href, allDomains, words }: { years: MapUatResponse["year
  * a dashed rule. Drawn in the panel's own pixels (measured), so its words stay 12 px and its dots big enough to point at
  * on a phone (UX audit Z4-12); under it on phones, the UATs nearest in the county's ranking as rows to touch.
  */
-function Neighbours({ data, onPick, tip }: { data: MapUatResponse; onPick: (key: string) => void; tip: Tip }) {
+function Neighbours({ data, onPick, tip, rows = 0 }: { data: MapUatResponse; onPick: (key: string) => void; tip: Tip;
+  /** The rows the list keeps room for: the most that either reading of the sums lists, so turning the adjustment does not change its height. */
+  rows?: number }) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   useEffect(() => {
@@ -235,13 +243,15 @@ function Neighbours({ data, onPick, tip }: { data: MapUatResponse; onPick: (key:
         <text className="mx-p-tick" x={W - 10} y={H + 16} textAnchor="end">{int(max)} lei pe locuitor</text>
       </svg>}
     </div>
-    {near.length > 1 && <ol className="mx-p-nrows" aria-label={`Cele mai apropiate în clasamentul județului ${data.county.name}`}>
+    {Math.max(near.length, rows) > 1 && <ol className="mx-p-nrows" aria-label={`Cele mai apropiate în clasamentul județului ${data.county.name}`}>
       {near.map((n, i) => {
         const place = from + i + 1, mine = n.key === data.uat.key;
         return <li key={n.key}>{mine
           ? <span className="mx-p-nrow is-me" aria-current="true"><span>{place}</span><b>{n.name}</b><em>{int(n.perCapita!)} lei</em></span>
           : <button type="button" className="mx-p-nrow" onClick={() => onPick(n.key)}><span>{place}</span><b>{n.name}</b><em>{int(n.perCapita!)} lei</em></button>}</li>;
       })}
+      {/* The other reading of the sums has more rows (another place in the ranking): their room is kept, empty. */}
+      {Array.from({ length: Math.max(0, rows - near.length) }, (_, i) => <li key={`room-${i}`} aria-hidden="true"><span className="mx-p-nrow" style={{ visibility: "hidden" }}><span>0</span><b>–</b><em>0 lei</em></span></li>)}
     </ol>}
   </>;
 }
@@ -321,7 +331,7 @@ export default function UatPanel({ siruta, query, hint, onClose, onPick, leaving
   const key = `siruta=${siruta}&${query}`;
   useEffect(() => {
     const controller = new AbortController();
-    void fetch(`/api/map/uat?${key}`, { signal: controller.signal }).then(async (r) => {
+    void fetch(`/api/map/uat?${key}&both=1`, { signal: controller.signal }).then(async (r) => {
       const body = await r.json();
       setState({ key, data: r.ok ? body as MapUatResponse : null, error: r.ok ? "" : body.error ?? "Datele UAT\u2011ului nu au putut fi încărcate." });
     }).catch(() => { if (!controller.signal.aborted) setState({ key, data: null, error: "Datele UAT\u2011ului nu au putut fi încărcate. Reîncearcă." }); });
@@ -329,7 +339,13 @@ export default function UatPanel({ siruta, query, hint, onClose, onPick, leaving
   }, [key]);
   const data = state.key === key ? state.data : null;
   const loading = state.key !== key;
-  const d = data ?? (state.data && state.data.uat.key === siruta ? state.data : null);
+  // The panel as SEAP states the sums and its twin at the base year's prices (`both=1`); the reader's choice picks one
+  // (lib/sum-mode.ts), at once and without a request. What could change the panel's height between the two (the
+  // sentence, the rows near the UAT's place) is laid out for both, so turning the adjustment moves nothing.
+  const adjusted = useSumMode() === "ajustat";
+  const stated = data ?? (state.data && state.data.uat.key === siruta ? state.data : null), real = stated?.real ?? stated;
+  const d = adjusted ? real : stated;
+  const nearRoom = stated && real ? Math.max(nearRows(stated), nearRows(real)) : 0;
   const hallId = d && d.uat.gap !== "no_admin" ? d.townHalls[0]?.id ?? null : null;
   const tableQuery = d && hallId ? `id=${encodeURIComponent(hallId)}&rol=autoritate${d.selection.years === "all" ? "" : `&an=${d.selection.years.join(",")}`}${d.selection.dataset === "da" ? "&tip=directe" : d.selection.dataset === "contracts" ? "&tip=contracte" : ""}` : null;
   useEffect(() => {
@@ -372,13 +388,19 @@ export default function UatPanel({ siruta, query, hint, onClose, onPick, leaving
       : d.uat.gap === "no_admin" ? <>
         {head}
         <p className="mx-p-lead">Primăria lui {d.uat.name} nu e identificată sigur în date, deci nu avem cifra lui: valoarea e necunoscută, nu zero.</p>
-        <div className="mx-p-sec mx-p-wide" data-only="complet"><h3>Printre vecini</h3><Neighbours data={d} onPick={onPick} tip={t.bind} /></div>
+        <div className="mx-p-sec mx-p-wide" data-only="complet"><h3>Printre vecini</h3><Neighbours data={d} onPick={onPick} tip={t.bind} rows={nearRoom} /></div>
       </> : <>
         {head}
         {(() => {
-          const value = d.uat.value ?? 0, pc = d.uat.perCapita ?? 0, total = d.cpv.reduce((a, c) => a + c.value, 0);
+          const value = d.uat.value ?? 0, total = d.cpv.reduce((a, c) => a + c.value, 0);
           const words = averageWords(d.county.key);
-          const vs = versus(pc, d.county.hallsPerCapita ?? null, words);
+          /** The verdict of one reading of the sums: what the UAT contracted, per inhabitant, against the town halls' average, and its place. */
+          const leadOf = (x: MapUatResponse) => {
+            const pc = x.uat.perCapita ?? 0, vs = versus(pc, x.county.hallsPerCapita ?? null, words);
+            return <>{x.uat.name} a contractat{x.selection.withInstitutions ? ", cu instituțiile primăriei," : ""} {short(x.uat.value ?? 0)} lei: <em>{int(pc)} lei pe locuitor</em><span data-only="complet">{vs ? `, ${vs}` : ""}
+              {x.place ? `, ${ordinal(x.place)} din cele ${withDe(x.ranked, "UAT", NB("UAT-uri"))} ale ${x.county.key === "bucuresti" ? "Bucureștiului" : `județului ${x.county.name}`}` : ""}</span>.</>;
+          };
+          const restOf = (x: MapUatResponse) => `Și încă ${withDe(x.institutions.length - 8, "instituție", "instituții")}, cu ${short(x.institutions.slice(8).reduce((a, i) => a + i.value, 0))} lei.`;
           const peak = d.years.reduce((a, y) => ((y.perCapita ?? 0) > (a?.perCapita ?? 0) ? y : a), d.years[0]);
           const top = d.suppliers[0];
           // A year opens the town hall's records of that year, in the map's channel (its largest town hall when the
@@ -396,8 +418,9 @@ export default function UatPanel({ siruta, query, hint, onClose, onPick, leaving
           // marked, the full stop is common. Complet-only too: the comparison link (Comparații), „Cât?”, the
           // institutions' part, „Printre vecini” and the rows' bars.
           return <>
-            <p className="mx-p-lead">{d.uat.name} a contractat{d.selection.withInstitutions ? ", cu instituțiile primăriei," : ""} {short(value)} lei: <em>{int(pc)} lei pe locuitor</em><span data-only="complet">{vs ? `, ${vs}` : ""}
-              {d.place ? `, ${ordinal(d.place)} din cele ${withDe(d.ranked, "UAT", NB("UAT-uri"))} ale ${d.county.key === "bucuresti" ? "Bucureștiului" : `județului ${d.county.name}`}` : ""}</span>.</p>
+            {/* The sentence in both readings of the sums, one over the other (BothReadings): its figures, its comparison
+                and its place may differ, and neither may add a line the other lacks. */}
+            <BothReadings as="p" className="mx-p-lead" nominal={leadOf(stated!)} real={leadOf(real!)} />
             {hall && <p className="mx-p-acts">
               {recordsHref && <Link className="mx-p-act is-main" href={recordsHref} prefetch={false}>{count.key === tableQuery && count.total !== null ? `${withDe(count.total, "înregistrare", "înregistrări")} ale primăriei` : "Înregistrările primăriei"}{d.selection.cpv !== "all" ? ", toate domeniile" : ""} →</Link>}
               {compareHref && <Link className="mx-p-act" href={compareHref} prefetch={false} data-only="complet">Compară cu primării de mărimea ei →</Link>}
@@ -409,7 +432,7 @@ export default function UatPanel({ siruta, query, hint, onClose, onPick, leaving
                 {d.years.some((y) => y.hallsPerCapita != null) && <span><i className="is-avg" />{words}</span>}</small>}</h3>
                 {/* No sentence under a question (owner, 17 November 2026: the figures are in the chart and the rows); only an empty selection says so. */}
                 {!(peak && (peak.perCapita ?? 0) > 0) && <p>Fără achiziții pe ani în această selecție.</p>}
-                <Years years={d.years} href={yearHref} allDomains={d.selection.cpv !== "all"} words={words} />
+                <Years years={d.years} href={yearHref} allDomains={d.selection.cpv !== "all"} words={words} adjusted={adjusted} />
               </div>
               <div className="mx-p-sec"><h3>Pe ce?</h3>
                 {!d.cpv[0] && <p>Fără domenii în această selecție.</p>}
@@ -428,10 +451,10 @@ export default function UatPanel({ siruta, query, hint, onClose, onPick, leaving
               return <div className="mx-p-sec mx-p-wide" data-only="complet"><h3>Instituțiile primăriei <small>{short(subTotal)} lei</small></h3>
                 <Rows tip={t.bind} rows={d.institutions.slice(0, 8).map((x) => ({ key: x.id, name: <EntityName id={x.id} role="authority">{x.name}</EntityName>, bar: pct(x.value, first),
                   value: share(x.value, value), tip: [tidyName(x.name), `${int(x.value)} lei · ${share(x.value, value)} din total`] }))} />
-                {d.institutions.length > 8 && <p className="mx-p-more">Și încă {withDe(d.institutions.length - 8, "instituție", "instituții")}, cu {short(d.institutions.slice(8).reduce((a, x) => a + x.value, 0))} lei.</p>}
+                {d.institutions.length > 8 && <BothReadings as="p" className="mx-p-more" nominal={restOf(stated!)} real={restOf(real!)} />}
               </div>;
             })()}
-            <div className="mx-p-sec mx-p-wide" data-only="complet"><h3>Printre vecini</h3><Neighbours data={d} onPick={onPick} tip={t.bind} /></div>
+            <div className="mx-p-sec mx-p-wide" data-only="complet"><h3>Printre vecini</h3><Neighbours data={d} onPick={onPick} tip={t.bind} rows={nearRoom} /></div>
           </>;
         })()}
       </>}

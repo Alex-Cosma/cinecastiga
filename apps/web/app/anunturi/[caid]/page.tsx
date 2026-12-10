@@ -24,6 +24,8 @@ import { UrlFilterBand, UrlFunnel } from "@/components/table-filters/UrlFilters"
 import { PendingRegion } from "@/components/ghost/client";
 import ListPager from "@/components/record/ListPager";
 import SeapDetails from "@/components/record/SeapDetails";
+import RecordReal from "@/components/record/RecordReal";
+import { StillSum } from "@/components/still/Still";
 import { Facts, RecordHead, RecordPage, RecordSection, SignalList, Sources, type Source } from "@/components/record/Record";
 import RecordTitle from "@/components/record/RecordTitle";
 import "@/components/record/record-pages.css";
@@ -97,6 +99,8 @@ export default async function NoticePage({ params, searchParams }: {
   const awarded = e.award != null && Number(e.award) > 0 ? e.award : null;
   // The contracts found against the value the notice declares, when both count the same things (Z7-09).
   const gapNote = noticeGapNote(e);
+  // The head's sum of several records at the base year's prices (lib/sum-mode.ts); one record alone keeps its value.
+  const totalReal = e.total != null && e.totalReal != null && (e.nTotal ?? 0) > 1 && leiRounded(e.totalReal) !== leiRounded(e.total) ? Number(e.totalReal).toFixed(2) : null;
   const sources: Source[] = [
     { href: awardUrl(n.caNoticeId), label: `Anunțul de atribuire${n.noticeNo ? ` ${n.noticeNo}` : ""} în SEAP`, external: true },
     ...(ted ? [{ href: tedNoticeUrl(ted)!, label: `Publicarea în TED ${ted}`, external: true }] : []),
@@ -110,7 +114,7 @@ export default async function NoticePage({ params, searchParams }: {
         parties={n.authority ? <><EntityName id={n.authority.entityId} role="authority">{cleanName(n.authority.name)}</EntityName>{countyLabel(n.authority.county) && <span className="record-quiet"> ({countyLabel(n.authority.county)})</span>} {none ? " a publicat anunțul" : <> a atribuit {n.nLots === 1 ? "o înregistrare" : countWords(n.nLots, "înregistrare", "înregistrări")}</>}</> : null}
         value={{
           // No contract found is said in words, in body type, not as a figure (Z7-10, Z7-21).
-          amount: e.total != null ? lei(e.total) : <span className="record-amount-words is-quiet">{none ? "Niciun contract găsit" : "Nicio valoare identificată"}</span>,
+          amount: e.total != null ? (totalReal ? <StillSum nominal={lei(e.total)} real={lei(totalReal)} /> : lei(e.total)) : <span className="record-amount-words is-quiet">{none ? "Niciun contract găsit" : "Nicio valoare identificată"}</span>,
           // "nu e plată" once on the page, beside the figure (Z7-08, Z7-09).
           // The ceilings' sum is in the label's "?", which already says they are separate (owner, 17 November 2026).
           // The "?" stays on the line of the words before it (polish H2, 20 November 2026: it fell alone onto a line).
@@ -143,7 +147,12 @@ export default async function NoticePage({ params, searchParams }: {
       {/* The declared value against the one found, the offers, the procedure, the versions: Complet only (owner, 18 November 2026). */}
       <RecordSection id="atribuire" title="Atribuirea" only="complet">
         <Facts facts={[
-          awarded && { label: <Term hold="line" tip id="valoare-atribuita">Valoarea atribuită în anunț</Term>, value: <>{lei(awarded)}{gapNote && <small>{gapNote}</small>}</>, wide: !!gapNote },
+          // The note under it sets SEAP's own figures against each other; while the head's sum is adjusted, the label's
+          // explanation says they are not (inside the tip: nothing is added to the page; owner, 10 December 2026).
+          awarded && { label: gapNote && totalReal
+            ? <StillSum nominal={<Term hold="line" tip id="valoare-atribuita">Valoarea atribuită în anunț</Term>}
+                real={<Term hold="line" tip title={GLOSSARY["valoare-atribuita"].title} text={`${GLOSSARY["valoare-atribuita"].text} Diferența față de contractele găsite e calculată pe sumele din SEAP: neajustat.`}>Valoarea atribuită în anunț</Term>} />
+            : <Term hold="line" tip id="valoare-atribuita">Valoarea atribuită în anunț</Term>, value: <>{lei(awarded)}{gapNote && <small>{gapNote}</small>}</>, wide: !!gapNote },
           offers && { label: <Term hold="line" tip title="Oferte" text={Number(e.lowestOffer) === Number(e.highestOffer) ? "Cea mai mică = cea mai mare." : "De la cea mai mică la cea mai mare."}>Oferte</Term>, value: offers },
           procedure && { label: <Term hold="line" tip id="contract-procedura">Procedura</Term>, value: procedure },
           (n.cpvName || n.cpvCode) && { label: "Domeniu CPV", value: n.cpvName ?? <span className="record-quiet">Denumire neprecizată</span> },
@@ -204,7 +213,11 @@ export default async function NoticePage({ params, searchParams }: {
                 </td>
                 <td data-label="Data">{l.contractDate ? formatCalendarDate(l.contractDate.slice(0, 10)) : "—"}{l.contractDate && l.contractDate < CONTRACT_DATE_FLOOR && <small> dată improbabilă</small>}</td>
                 {/* A contract held out of the totals (owner, 26 November 2026): the icon, and the source's value struck through. */}
-                <td data-label="Valoare" className="lot-value">{l.valueHeld && <ValueHeldMark />}<span className={l.valueHeld ? "value-held-figure" : undefined}>{formatRonFull(l.contractValue)}</span></td>
+                <td data-label="Valoare" className="lot-value">{l.valueHeld && <ValueHeldMark />}{/* One record keeps its SEAP value and its place in the list; while the inflation adjustment is on, the same
+                    amount at the base year's prices is in the value's explanation (a line under it would grow the row). */}
+                  {!l.valueHeld && l.contractDate && l.contractDate >= CONTRACT_DATE_FLOOR
+                    ? <RecordReal value={l.contractValue} date={l.contractDate} seap={<span>{formatRonFull(l.contractValue)}</span>} shown={formatRonFull(l.contractValue)} />
+                    : <span className={l.valueHeld ? "value-held-figure" : undefined}>{formatRonFull(l.contractValue)}</span>}</td>
               </tr>;
             })}
           </tbody>

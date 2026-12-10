@@ -5,6 +5,7 @@ import type { AskSpec } from "../../../lib/ask/spec";
 import type { EmptyHints as Hints } from "../../../lib/ask/empty-hints";
 import { formatRonFull } from "../../../lib/format";
 import { countWords } from "../../../lib/ask/answer-text";
+import { useSumMode } from "../../../components/sums/sum-engine";
 
 /*
  * Under an empty answer about a domain (Cisnădie feedback, 13 November 2026; mockup A, owner-approved): the
@@ -16,18 +17,20 @@ import { countWords } from "../../../lib/ask/answer-text";
 export const whoOf = (title: string): string | null => /(făcute de .+?)\?$/.exec(title)?.[1] ?? null;
 
 export default function EmptyHints({ spec, title, subject, onRun }: { spec: AskSpec; title: string; subject: string | null; onRun: (next: AskSpec) => void }) {
+  // The wider categories' sums follow the page's reading (lib/sum-mode.ts).
+  const adjusted = useSumMode() === "ajustat";
   const key = JSON.stringify(spec);
   const [state, setState] = useState<{ key: string; hints: Hints } | null>(null);
   useEffect(() => {
     if (!spec.filters.cpvTerm) return;
     const controller = new AbortController();
-    void fetch("/api/ask/empty", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ spec: JSON.parse(key) as AskSpec }), signal: controller.signal })
+    void fetch("/api/ask/empty", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ spec: JSON.parse(key) as AskSpec, ...(adjusted ? { real: true } : {}) }), signal: controller.signal })
       .then((r) => r.json() as Promise<{ ok: boolean } & Hints>)
-      .then((d) => { if (d.ok) setState({ key, hints: d }); })
+      .then((d) => { if (d.ok) setState({ key: `${key}|${adjusted}`, hints: d }); })
       .catch(() => {});
     return () => controller.abort();
-  }, [key, spec.filters.cpvTerm]);
-  const hints = state?.key === key ? state.hints : null;
+  }, [key, adjusted, spec.filters.cpvTerm]);
+  const hints = state?.key === `${key}|${adjusted}` ? state.hints : null;
   if (!hints || (!hints.searched.length && !hints.broader.length && !hints.all)) return null;
   const withCode = (code: string | null): AskSpec => {
     const filters = { ...spec.filters } as Record<string, unknown>;

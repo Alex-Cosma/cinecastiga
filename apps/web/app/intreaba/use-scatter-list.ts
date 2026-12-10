@@ -10,6 +10,7 @@ import { filterParams, isActive } from "../../lib/table-filters/codec";
 import type { FilterState } from "../../lib/table-filters/types";
 import type { AskSpec } from "../../lib/ask/spec";
 import { listTotal, type AnyListRow } from "./scatter-answer";
+import { useAdjustedReading, useSourceOf } from "./answer/reading";
 
 /**
  * The risk map's list (owner, 19 November 2026, variant B): the whole list, 10 a page, a funnel on each column, read
@@ -23,7 +24,9 @@ interface PageAnswer { url: string; rows: ScatterListRow[]; total: number; all: 
 export function useScatterList(spec: AskSpec, data: ScatterData) {
   const server = data.version !== 2 && !data.group.small;
   const columns = useMemo(() => scatterListColumns(data.role), [data.role]);
-  const base = useMemo(() => `/api/ask/scatter-list?spec=${encodeURIComponent(encodeSpec(spec))}`, [spec]);
+  // The list follows the answer's reading (lib/sum-mode.ts): its pages and funnels are asked in it.
+  const adjusted = useAdjustedReading();
+  const base = useMemo(() => `/api/ask/scatter-list?spec=${encodeURIComponent(encodeSpec(spec))}${adjusted ? "&sume=ajustat" : ""}`, [spec, adjusted]);
   const facetUrl = (key: string, state: FilterState, term = "") => {
     const p = filterParams(columns, state, new URLSearchParams({ optiuni: key }));
     if (term) p.set("cauta", term);
@@ -32,9 +35,12 @@ export function useScatterList(spec: AskSpec, data: ScatterData) {
   const filters = useTableFilters(columns, {}, facetUrl, { address: false });
   const [page, setPage] = useState(1);
   const filtered = Object.values(filters.state).some(isActive);
-  // Another answer (the strip's order or signal, another question): its own list, from the start.
-  const [answered, setAnswered] = useState(data);
-  if (answered !== data) { setAnswered(data); setPage(1); if (filtered) filters.replace({}); }
+  // Another answer (the strip's order or signal, another question): its own list, from the start. The same answer in
+  // its other reading (the inflation switch) is not another answer: the reader keeps the page and the funnels, and the
+  // server brings the last page there is when that page no longer exists.
+  const basis = useSourceOf<{ block: string; scatter?: ScatterData }>({ block: "scatter", scatter: data }).scatter ?? data;
+  const [answered, setAnswered] = useState(basis);
+  if (answered !== basis) { setAnswered(basis); setPage(1); if (filtered) filters.replace({}); }
 
   const own = page === 1 && !filtered;
   const url = server && !own ? `${base}&${filterParams(columns, filters.state, new URLSearchParams({ pagina: String(page) })).toString()}` : null;

@@ -19,6 +19,7 @@ vi.mock('../flags/radiografie.js',()=>({runRadiografieMarts:vi.fn(async()=>({}))
 vi.mock('../normalize/coverage.js',()=>({runCoverage:vi.fn(async()=>({}))}));
 vi.mock('./coverage.js',()=>({monitoringSourceCoverage:vi.fn(async()=>({complete:false})),validateCoverageCounts:vi.fn(async()=>({check:'coverage',passed:true}))}));
 vi.mock('./validate.js',()=>({validateBatch1Snapshot:vi.fn(async()=>[{check:'annual_signal_source_membership',passed:true}])}));
+vi.mock('./price-twins.js',()=>({validatePriceTwins:vi.fn(async()=>[{check:'price_twins_supplier_dependency',passed:true}])}));
 const url=process.env['TEST_DATABASE_URL'];
 if(url&&new URL(url).pathname!='/seap_test_processing')throw Error('Dedicated processing test database required');
 describe.skipIf(!url)('daily risk provenance with real publication gate and stubbed expensive builders',()=>{

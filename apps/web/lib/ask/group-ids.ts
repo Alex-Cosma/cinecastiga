@@ -1,3 +1,5 @@
+// An adjusted run reads the marts through their twins and conditions on the source's value (adjusted.ts).
+import { readingKey } from "./adjusted";
 import type { DbSql } from "@seap/db";
 import type { PredicateCtx, TrendGroup } from "./predicates";
 import type { TrendMemberPart, TrendPart, TrendPartition, TrendPartSources } from "./trend-partition";
@@ -118,7 +120,8 @@ export async function trendCacheStamp(sql: DbSql): Promise<string | null> {
     select current_database() db, pg_relation_filenode(to_regclass('marts.da_transactions'))::text da,
            pg_relation_filenode(to_regclass('marts.contract_transactions'))::text ct, pg_relation_filenode(to_regclass('marts.entity_profile'))::text ep
   `) as unknown as { db: string; da: string | null; ct: string | null; ep: string | null }[];
-  return row?.da && row.ct && row.ep ? `${row.db}:${row.da}:${row.ct}:${row.ep}` : null;
+  // The two readings of an answer (adjusted.ts) never share what is kept under this stamp.
+  return row?.da && row.ct && row.ep ? `${row.db}:${row.da}:${row.ct}:${row.ep}${readingKey()}` : null;
 }
 
 const entries = new Map<string, { entry: TrendGroupEntry; at: number }>();

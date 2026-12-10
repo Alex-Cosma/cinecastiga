@@ -75,7 +75,10 @@ export function axisLabel(v: number): string {
  * is a gap, never skipped; the years after the last record are `silent`, so a silence shows: UX audit Z5-15,
  * 16 November 2026), the turnover of those years only, and a scale over both so the line and the bars share one axis.
  */
-export function yearsModel(years: readonly EntityYear[], turnover: readonly { year: number; value: number }[] | null, currentYear: number): YearsModel | null {
+export function yearsModel(years: readonly EntityYear[], turnover: readonly { year: number; value: number }[] | null, currentYear: number,
+  /** The turnover drawn apart or on the bars' axis as another reading of the same chart decided (the sums at the base
+   *  year's prices follow the SEAP reading's choice, so the chart has the same lines under it in both). */
+  apartAs?: boolean): YearsModel | null {
   const withRecords = years.filter((y) => y.nDa + y.nCt > 0);
   if (withRecords.length === 0) return null;
   const first = withRecords[0]!.year, lastRecord = withRecords.at(-1)!.year, last = Math.max(lastRecord, currentYear);
@@ -88,7 +91,7 @@ export function yearsModel(years: readonly EntityYear[], turnover: readonly { ye
   });
   const maxWon = Math.max(...rows.map((r) => r.total)), maxTurnover = Math.max(0, ...rows.map((r) => r.turnover ?? 0));
   // A turnover thousands of times larger than what was won would flatten the bars: drawn apart, said in words.
-  const apart = maxTurnover > 0 && maxWon < TURNOVER_APART * maxTurnover;
+  const apart = maxTurnover > 0 && (apartAs ?? maxWon < TURNOVER_APART * maxTurnover);
   const top = niceTop(apart ? maxWon : Math.max(maxWon, maxTurnover));
   const pct = (v: number) => Math.round((v / top) * 1000) / 10;
   return {

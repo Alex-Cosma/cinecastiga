@@ -23,6 +23,7 @@ import { SelectPath } from "../../components/motion/Selection";
 import { EASE_CAMERA } from "../../components/motion/outline";
 import { countyMetrics, localNotes, mapFirm, metricWords, nationalMetric, type CountyMetric, type MapLensValue } from "./map-answer";
 import { TipBox } from "./use-tip";
+import { useAdjustedReading } from "./answer/reading";
 
 type MapData = Extract<BlockData, { block: "map" }>;
 type CountyValue = MapData["counties"][number];
@@ -163,6 +164,9 @@ export default function MapBlock({
   const asCount = lens === "count";
   const firm = mapFirm(asked);
   const ready = facts.status === "ready" ? facts.value : null;
+  // With the sums adjusted (lib/sum-mode.ts) the largest record keeps its SEAP value (the facts send it so), and a
+  // share of it against the adjusted county total would contradict that value: it is left out (owner, 10 December 2026).
+  const adjusted = useAdjustedReading();
   const display = (v: number) =>
     asCount ? formatInt(v) + " înreg." : formatRon(v);
   // county click → same filters, scoped to that county, drill rows opened
@@ -212,7 +216,7 @@ export default function MapBlock({
     if (value > 0 && m.muted && (lens === "seat" || lens === "share" || lens === "value_per_capita")) lines.push({ text: `Gri pe hartă: ${m.muted}` });
     if (value > 0 && f?.buyer && !firm) lines.push({ text: <>Cel mai mare cumpărător: <EntityName id={f.buyer.id} role="authority">{f.buyer.name}</EntityName> · {formatShare(f.buyer.value / f.value)}</> });
     if (value > 0 && f?.record) lines.push({
-      text: `Cea mai mare înregistrare: ${formatRon(f.record.value)} · ${formatShare(f.record.value / f.value)}`,
+      text: adjusted ? `Cea mai mare înregistrare: ${formatRon(f.record.value)}` : `Cea mai mare înregistrare: ${formatRon(f.record.value)} · ${formatShare(f.record.value / f.value)}`,
       records: sources("Vezi în surse", asked, "value"),
     });
     if (value > 0 && lens === "seat" && f?.seat) for (const r of SEAT_ROWS) {

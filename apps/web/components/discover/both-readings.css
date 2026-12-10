@@ -1,0 +1,14 @@
+/* Two readings of the sums in one box (components/discover/BothReadings.tsx): both are laid out, one over the other,
+   and the mark on <html> (lib/sum-mode.ts) shows one, so the box never changes size when the adjustment is turned.
+   `!important`: the box keeps its own element's class (a paragraph's, a figure's), whose `display` must not win. */
+.both-readings { display: grid !important; }
+.both-readings.is-inline { display: inline-grid !important; }
+.both-readings > [data-reading] { grid-area: 1 / 1; min-width: 0; margin: 0; }
+html[data-sume="ajustat"] .both-readings > [data-reading="nominal"],
+html:not([data-sume="ajustat"]) .both-readings > [data-reading="ajustat"] { visibility: hidden; }
+
+/* „neajustat”: a block whose sums cannot be adjusted says so while the adjustment is on (data-sum="ajustat" shows it,
+   components/sums/sums.css). It never adds a line: beside words on a line that is there in both readings, or out of
+   the flow in its card's corner. */
+.sum-kept { font: 600 12px/1 var(--body); letter-spacing: 0; text-transform: none; color: var(--sum-mark, var(--muted)); white-space: nowrap; }
+.sum-kept-corner { position: absolute; top: 2px; right: 0; }

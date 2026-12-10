@@ -1,3 +1,5 @@
+// An adjusted run reads the marts through their twins and conditions on the source's value (adjusted.ts).
+import { mart, martAs, readingKey } from "./adjusted";
 import type { DbSql } from "@seap/db";
 import type { AskSpec } from "./spec";
 import {
@@ -45,14 +47,16 @@ export async function nationalTotals(sql: DbSql, role: "authority" | "supplier")
   `) as unknown as { db: string; agg: string | null; ep: string | null }[];
   if (!stamp?.agg || !stamp.ep) return null;
   const build = `${stamp.db}:${stamp.agg}:${stamp.ep}:`;
-  const hit = nationalKept.get(build + role);
+  // The two readings (adjusted.ts) are kept apart.
+  const key = `${build}${role}${readingKey()}`;
+  const hit = nationalKept.get(key);
   if (hit && Date.now() - hit.at <= NATIONAL_TTL_MS) return hit.value;
-  const [national] = (await sql`select coalesce(sum(v_plaf), 0)::text v, coalesce(sum(n_plaf), 0)::text n from marts.agg_national`) as unknown as { v: string; n: string }[];
+  const [national] = (await sql`select coalesce(sum(v_plaf), 0)::text v, coalesce(sum(n_plaf), 0)::text n from ${martAs(sql, "agg_national")}`) as unknown as { v: string; n: string }[];
   const [pool] = (await sql`select count(*)::text n from marts.entity_profile where role = ${role} and total_ron_split > 0`) as unknown as { n: string }[];
   const value = !national || Number(national.v) <= 0 ? null : { value: Number(national.v), count: Number(national.n), entities: Number(pool?.n ?? 0) };
   // A new build has new files: the older builds' entries go.
   for (const old of nationalKept.keys()) if (!old.startsWith(build)) nationalKept.delete(old);
-  nationalKept.set(build + role, { value, at: Date.now() });
+  nationalKept.set(key, { value, at: Date.now() });
   return value;
 }
 
@@ -111,14 +115,14 @@ export const riskActive = (sql: DbSql, alias: string): Fragment => sql`exists (
 export async function riskRankingOf(sql: DbSql, o: { where: Fragment; county: Fragment; includeHistoric?: boolean }): Promise<RiskRanking | null> {
   // rf-2026.22 (S8): the historic profiles with a score, left out unless asked for.
   const historic = o.includeHistoric ? null : Number(((await sql`
-    select count(*)::int n from marts.entity_flags ef where ${o.where} and coalesce(ef.score, 0) > 0 and not ${riskActive(sql, "ef")}
+    select count(*)::int n from ${mart(sql, "entity_flags")} ef where ${o.where} and coalesce(ef.score, 0) > 0 and not ${riskActive(sql, "ef")}
   `) as unknown as { n: number }[])[0]?.n ?? 0);
   const where = o.includeHistoric ? o.where : sql`${o.where} and ${riskActive(sql, "ef")}`;
   const rows = (await sql`
     with p as materialized (
       select ef.entity_id, ef.role, ef.name_display, ${o.county} county, ef.n_das, ef.total_ron,
              coalesce(ef.score, 0) score, coalesce(ef.score_raw, 0) score_raw, ef.n_flags, ef.flags
-      from marts.entity_flags ef
+      from ${mart(sql, "entity_flags")} ef
       where ${where}
     ), tp as (
       select count(*) pool, count(*) filter (where score > 0) scored, max(score) top from p

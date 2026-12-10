@@ -28,7 +28,7 @@ body{margin:0;font-family:"Red Hat Text",system-ui,-apple-system,"Segoe UI",sans
  * the same message as app/error.tsx and no exception text.
  */
 export default function GlobalError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
-  // The reader's saved theme (ThemeToggle); without it the system's scheme decides.
+  // The reader's saved theme (app/DisplayPanel.tsx); without it the system's scheme decides.
   useEffect(() => {
     try {
       const theme = localStorage.getItem("theme");

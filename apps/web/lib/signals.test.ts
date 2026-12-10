@@ -3,13 +3,14 @@ import type { DbSql } from "@seap/db";
 import { parseSignalState, signalRowRole, signalUrl, signalPopulation, readSignalPage, readRiskScoreDistribution, readSignalRiskGroup, readEntitySignalCounts, readSignalTypeCounts, signalTypeCountLabel } from "./signals";
 
 /** Captures parameterized queries, without reading or mutating a database. */
-function database(total = 125, bins: { bin: number; n: string }[] = []) {
+function database(total = 125, bins: { bin: number; n: string }[] = [], stale?: string) {
   const statements: string[] = [], values: unknown[] = [];
   class Fragment {
     constructor(public text: string) {}
     then(resolve: (value: unknown[]) => unknown) {
       statements.push(this.text);
-      if (this.text.includes("select count(*)::text n")) return Promise.resolve(resolve([{ n: String(total) }]));
+      // `stale`: how many profiles of the selection lack a current adjusted total (absent: a database that does not say).
+      if (this.text.includes("select count(*)::text n")) return Promise.resolve(resolve([{ n: String(total), ...(stale !== undefined ? { stale } : {}) }]));
       if (this.text.includes("score / 10")) return Promise.resolve(resolve(bins));
       return Promise.resolve(resolve([]));
     }
@@ -128,6 +129,45 @@ describe("complete signal population", () => {
       expect(query).not.toContain("score >=");
     }
     expect(db.values).toContain(2);
+  });
+});
+
+describe("the ranking's totals at the base year's prices (owner, 10 December 2026)", () => {
+  const pages = (statements: string[]) => statements.filter((q) => q.includes("select entity_id, name_display"));
+  it("reads the adjusted page only when every profile of the selection has a current stored total", async () => {
+    for (const stale of [undefined, "3"]) {
+      const db = database(40, [], stale);
+      const result = await readSignalRiskGroup(db.sql, parseSignalState({ view: "cri" }));
+      expect(result.rowsReal).toBeUndefined();
+      expect(pages(db.statements)).toHaveLength(1);
+    }
+    const db = database(40, [], "0");
+    const result = await readSignalRiskGroup(db.sql, parseSignalState({ view: "cri" }));
+    expect(result.rowsReal).toEqual([]);
+    expect(pages(db.statements)).toHaveLength(2);
+    // The stored total is trusted for the base year the code has now, nothing else.
+    expect(db.statements.find((q) => q.includes("::text stale"))).toMatch(/price_base_year is distinct from \?\d+ or \(total_ron is not null and total_ron_real is null\)/);
+    expect(db.values).toContain(2025);
+    // An empty selection has nothing to adjust.
+    expect((await readSignalRiskGroup(database(0, [], "0").sql, parseSignalState({ view: "cri" }))).rowsReal).toBeUndefined();
+  });
+  it("orders the adjusted page by the adjusted total when the list is sorted by value, and breaks ties by it otherwise", async () => {
+    const byValue = database(40, [], "0");
+    await readSignalRiskGroup(byValue.sql, parseSignalState({ view: "cri", sort: "total", dir: "asc" }));
+    const [seap, real] = pages(byValue.statements);
+    expect(seap).toContain("order by coalesce(total_ron, 0) asc, total_ron desc nulls last, entity_id");
+    expect(real).toContain("order by coalesce(total_ron_real, 0) asc, total_ron_real desc nulls last, entity_id");
+    const byScore = database(40, [], "0");
+    await readSignalRiskGroup(byScore.sql, parseSignalState({ view: "cri" }));
+    expect(pages(byScore.statements)[1]).toContain("order by score desc, total_ron_real desc nulls last, entity_id");
+  });
+  it("selects the same profiles in both readings: the adjusted total orders, it never filters", async () => {
+    const db = database(40, [], "0");
+    await readSignalRiskGroup(db.sql, parseSignalState({ view: "cri", sort: "total" }));
+    const [seap, real] = pages(db.statements);
+    const selection = (query: string) => query.slice(query.indexOf(" where "), query.indexOf(" order by "));
+    expect(selection(real!)).toBe(selection(seap!));
+    expect(selection(real!)).not.toContain("total_ron_real");
   });
 });
 

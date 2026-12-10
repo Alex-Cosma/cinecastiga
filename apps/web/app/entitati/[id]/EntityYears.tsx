@@ -3,6 +3,9 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { ENTITY_YEAR_EVENT, tipLeft, yearWords, type YearsModel } from "./entity-top";
 import InfoMark from "../../../components/InfoMark";
+import Sum from "../../../components/sums/Sum";
+import { useSumMode } from "../../../components/sums/sum-engine";
+import { priceYearPending } from "../../../lib/price-index";
 
 /**
  * When the turnover line's left-to-right reveal reaches `x` (0–1 of the plot's width), as a share of the reveal's
@@ -28,9 +31,16 @@ function lineReach(x: number): number {
  * In motion (owner, 6 November 2026), when the chart first comes into view: each year's column grows from 0 as one
  * piece, in chronological order; then the turnover line is drawn left to right and its dots appear as it passes them.
  * The axis, the grid and the years are there from the start.
+ *
+ * `real` is the same chart at the base year's prices (lib/sum-mode.ts; owner, 10 December 2026). Both readings are in
+ * the page: the bars carry both heights and the mark on <html> picks one, so the switch is a glide of the same bars on
+ * the adjusted axis. The year in progress has no annual index yet and stays as it is, which a short line says.
  */
-export default function EntityYears({ model, title }: { model: YearsModel; title: string }) {
+export default function EntityYears({ model, real = null, title }: { model: YearsModel; real?: YearsModel | null; title: string }) {
   const n = model.bars.length;
+  // What the tips and the years' names say: the reading on screen.
+  const adjusted = useSumMode() === "ajustat" && real !== null;
+  const shown = adjusted ? real! : model;
   // The years with something to show; the silent ones after them are drawn empty, named, and lead nowhere (UX audit Z5-15).
   const live = model.bars.filter((b) => !b.silent).length;
   const silent = n - live;
@@ -77,8 +87,24 @@ export default function EntityYears({ model, title }: { model: YearsModel; title
     cols.current[to]?.focus();
   };
 
-  const words = active === null ? null : yearWords(model.bars[active]!);
-  const line = model.bars.flatMap((b, i) => (b.turnoverPct === null ? [] : [`${center(i)},${100 - b.turnoverPct}`])).join(" ");
+  const wordsOf = (i: number) => {
+    const w = yearWords(shown.bars[i]!);
+    return adjusted && priceYearPending(shown.bars[i]!.year) ? { ...w, head: `${w.head} · neajustat` } : w;
+  };
+  const words = active === null ? null : wordsOf(active);
+  // A firm's turnover line and its dots, once per reading.
+  const turnoverLayer = (m: YearsModel, mark: "nominal" | "ajustat" | undefined) => {
+    const line = m.bars.flatMap((b, i) => (b.turnoverPct === null ? [] : [`${center(i)},${100 - b.turnoverPct}`])).join(" ");
+    return <span key={mark ?? "one"} data-sum={mark} style={{ display: "contents" }}>
+      {/* Revealed with a clip (the line is dashed and keeps its stroke width, so a dash-offset draw would not work). */}
+      <svg className="ent-years-turnover cm-draw" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+        <polyline points={line} vectorEffect="non-scaling-stroke" />
+      </svg>
+      {m.bars.map((b, i) => b.turnoverPct === null ? null
+        : <i key={b.year} className="ent-years-dot cm-fade" aria-hidden="true" style={{ left: `${center(i)}%`, bottom: `${b.turnoverPct}%`,
+            "--cm-d": `calc(var(--years-draw) + var(--chart-in) * ${lineReach(center(i) / 100).toFixed(3)})` } as CSSProperties} />)}
+    </span>;
+  };
   return (
     // Complet's (owner, 18 November 2026): a distribution in time; its year filters the table, whose band shows it.
     <figure className="ent-years" aria-labelledby={titleId} data-chart data-many={n >= 8 ? "" : undefined} data-only="complet">
@@ -86,14 +112,14 @@ export default function EntityYears({ model, title }: { model: YearsModel; title
       {/* Leaving the whole plot (bars, years, the tip under them) closes the tip, so the mouse can reach its link. */}
       <div className="ent-years-plot" onMouseLeave={() => setActive(null)}>
         <div className="ent-years-y" aria-hidden="true">
-          {model.ticks.map((t) => <span key={t.pct} style={{ bottom: `${t.pct}%` }}>{t.label}</span>)}
+          {model.ticks.map((t, k) => <span key={t.pct} style={{ bottom: `${t.pct}%` }}>{real ? <Sum nominal={t.label} real={real.ticks[k]?.label ?? t.label} /> : t.label}</span>)}
         </div>
         <div className="ent-years-area" ref={area}>
           {model.ticks.map((t) => <i key={t.pct} className="ent-years-grid" style={{ bottom: `${t.pct}%` }} aria-hidden="true" />)}
           <div className="ent-years-cols">
             {model.bars.map((b, i) => {
               if (b.silent) return <span key={b.year} className="ent-years-col is-silent" aria-hidden="true" />;
-              const w = yearWords(b);
+              const w = wordsOf(i), rb = real?.bars[i];
               return (
                 <button
                   key={b.year}
@@ -114,23 +140,22 @@ export default function EntityYears({ model, title }: { model: YearsModel; title
                     pointer.current = "";
                   }}
                 >
-                  <span className="ent-years-bar cm-y" style={{ "--i": i } as CSSProperties} aria-hidden="true">
-                    <i className="ent-years-ct" style={{ height: `${b.ctPct}%` }} />
-                    <i className="ent-years-da" style={{ height: `${b.daPct}%` }} />
+                  <span className={`ent-years-bar cm-y${rb ? " is-dual" : ""}`} style={{ "--i": i } as CSSProperties} aria-hidden="true">
+                    {rb ? <>
+                      <i className="ent-years-ct" style={{ "--hn": `${b.ctPct}%`, "--hr": `${rb.ctPct}%` } as CSSProperties} />
+                      <i className="ent-years-da" style={{ "--hn": `${b.daPct}%`, "--hr": `${rb.daPct}%` } as CSSProperties} />
+                    </> : <>
+                      <i className="ent-years-ct" style={{ height: `${b.ctPct}%` }} />
+                      <i className="ent-years-da" style={{ height: `${b.daPct}%` }} />
+                    </>}
                   </span>
                 </button>
               );
             })}
           </div>
-          {model.turnover && <>
-            {/* Revealed with a clip (the line is dashed and keeps its stroke width, so a dash-offset draw would not work). */}
-            <svg className="ent-years-turnover cm-draw" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-              <polyline points={line} vectorEffect="non-scaling-stroke" />
-            </svg>
-            {model.bars.map((b, i) => b.turnoverPct === null ? null
-              : <i key={b.year} className="ent-years-dot cm-fade" aria-hidden="true" style={{ left: `${center(i)}%`, bottom: `${b.turnoverPct}%`,
-                  "--cm-d": `calc(var(--years-draw) + var(--chart-in) * ${lineReach(center(i) / 100).toFixed(3)})` } as CSSProperties} />)}
-          </>}
+          {real && (model.turnover || real.turnover)
+            ? <>{model.turnover && turnoverLayer(model, "nominal")}{real.turnover && turnoverLayer(real, "ajustat")}</>
+            : model.turnover && turnoverLayer(model, undefined)}
           {silent > 0 && (
             <div className="ent-years-silence" style={{ left: `${(live / n) * 100}%`, width: `${(silent / n) * 100}%` }}>
               {/* One year is too narrow for the words: its dashed baseline says it, the words are for screen readers. */}
@@ -158,7 +183,8 @@ export default function EntityYears({ model, title }: { model: YearsModel; title
         </div>
       </div>
       {/* Three words and an "i" (owner, 17 November 2026; before: the whole sentence under the chart). */}
-      {model.turnoverApart && <p className="ent-years-apart">cifra de afaceri: altă scară <InfoMark title="Altă scară" text={model.turnoverApart} /></p>}
+      {model.turnoverApart && <p className="ent-years-apart" data-sum={real ? "nominal" : undefined}>cifra de afaceri: altă scară <InfoMark title="Altă scară" text={model.turnoverApart} /></p>}
+      {real?.turnoverApart && <p className="ent-years-apart" data-sum="ajustat">cifra de afaceri: altă scară <InfoMark title="Altă scară" text={real.turnoverApart} /></p>}
     </figure>
   );
 }

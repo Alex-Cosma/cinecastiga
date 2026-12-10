@@ -40,11 +40,15 @@ export interface ConnectionInput extends ConnectionFilters {
   role: ConnectionRole;
   identity?: string;
   checkpointId?: string;
+  /** Sums at the base year's prices (lib/price-index.ts): every total, and the order of the partners, by the adjusted value. */
+  sume?: "ajustat";
 }
 export interface ConnectionsResult {
   entity: ConnectionEntity;
   filters: ConnectionFilters;
   summary: ConnectionTotals & { partnerCount: number };
+  /** The summary's total in both readings, whichever was asked: as SEAP states it and at the base year's prices. */
+  totals?: { seapExact: string; realExact: string };
   /** Eligible source rows without a resolved counterpart, or with the same identity at both ends. */
   excluded: { rowCount: number; totalExact: string; selfRows: number };
   items: ConnectionItem[];

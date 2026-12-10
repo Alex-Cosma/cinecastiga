@@ -3,7 +3,9 @@
 import { arrive } from "../../../../components/motion/outline";
 import { DoneCheck, useFlag } from "../../../../components/motion/Done";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useSumMode } from "@/components/sums/sum-engine";
+import { StillSum } from "@/components/still/Still";
 import { useSearchParams } from "next/navigation";
 import EvidenceDrawer from "@/app/intreaba/EvidenceDrawer";
 import ClipButton from "@/components/ClipButton";
@@ -278,7 +280,7 @@ function Strips({ root, rootRole, items, total, count, picked, second, secondTot
   const rootValue = picked ? amount(picked) : 0;
   const rest2 = Math.max(0, secondTotal - rootValue - others.reduce((a, i) => a + amount(i), 0));
   const seg = (key: string, value: number, of: number, cls: string, label: string, on: boolean, act?: () => void) =>
-    act ? <button key={key} type="button" className={`cx-strip-seg cm-tw ${cls}${on ? " on" : ""}`} style={{ flexGrow: Math.max(value / Math.max(1, of), 0.012) }} aria-pressed={on} aria-label={`${label}: ${short(value)} lei, ${pct(value / Math.max(1, of))}`} onClick={act} />
+    act ? <button key={key} type="button" className={`cx-strip-seg cm-tw ${cls}${on ? " on" : ""}`} style={{ flexGrow: Math.max(value / Math.max(1, of), 0.012) }} aria-pressed={on} aria-label={`${label}: ${short(value)}, ${pct(value / Math.max(1, of))}`} onClick={act} />
       : <span key={key} className={`cx-strip-seg cm-tw ${cls}`} style={{ flexGrow: Math.max(value / Math.max(1, of), 0.012) }} aria-label={`${label}: ${pct(value / Math.max(1, of))}`} role="img" />;
   // Each strip grows as one, left to right, when it first appears (the chosen partner's when its answer arrives); a pick
   // then tweens the parts that stay (.cm-tw on flex-grow).
@@ -563,20 +565,24 @@ export default function ConnectionsExplorer({ entityId, entityName, role, bothRo
   const secondList = useRef<HTMLInputElement>(null);
   const rootSearch = useDebounced(search), secondSearch = useDebounced(peerSearch);
   const pinned = useRef({ identity: initial.identity, checkpointId: initial.checkpointId });
-  const baseQuery = useMemo(() => query({ entityId, role, ...scope, page, search: rootSearch, ...pinned.current }), [entityId, role, scope, page, rootSearch]);
+  // Sums as SEAP states them or at the base year's prices (lib/sum-mode.ts): the same lists, asked in the reading the
+  // header's switch shows; the partners are then ranked by the adjusted value. Not part of the scope or of a saved path.
+  const sumMode = useSumMode();
+  const sume = sumMode === "ajustat" ? "ajustat" : undefined;
+  const baseQuery = useMemo(() => query({ entityId, role, ...scope, sume, page, search: rootSearch, ...pinned.current }), [entityId, role, scope, sume, page, rootSearch]);
   const base = useConnections(baseQuery);
   // The drawing reads the first page, unsearched: the largest partners whatever the list below shows.
-  const topQuery = useMemo(() => query({ entityId, role, ...scope, page: 1, ...pinned.current }), [entityId, role, scope]);
+  const topQuery = useMemo(() => query({ entityId, role, ...scope, sume, page: 1, ...pinned.current }), [entityId, role, scope, sume]);
   const top = useConnections(topQuery === baseQuery ? null : topQuery);
   if (base.data) pinned.current = { identity: pinned.current.identity ?? base.data.entity.identity, checkpointId: pinned.current.checkpointId ?? base.data.checkpoint.id };
-  const secondQuery = picked ? query({ entityId: picked.partner.entity.id, role: picked.partner.entity.role, ...scope,
+  const secondQuery = picked ? query({ entityId: picked.partner.entity.id, role: picked.partner.entity.role, ...scope, sume,
     page: peerPage, search: secondSearch, identity: picked.partner.entity.identity, checkpointId: picked.checkpointId, excludeEntityId: entityId }) : null;
   const second = useConnections(secondQuery);
-  const secondTopQuery = picked ? query({ entityId: picked.partner.entity.id, role: picked.partner.entity.role, ...scope,
+  const secondTopQuery = picked ? query({ entityId: picked.partner.entity.id, role: picked.partner.entity.role, ...scope, sume,
     page: 1, identity: picked.partner.entity.identity, checkpointId: picked.checkpointId, excludeEntityId: entityId }) : null;
   const secondTop = useConnections(secondTopQuery === secondQuery ? null : secondTopQuery);
   // Another page or search of a list keeps its family's previous answer on screen (dimmed below) instead of collapsing.
-  const scopeKey = query({ ...scope });
+  const scopeKey = query({ ...scope, sume });
   const family = `${entityId}|${role}|${scopeKey}`;
   const secondFamily = picked ? `${picked.partner.entity.id}|${picked.partner.entity.identity}|${picked.checkpointId}|${scopeKey}` : null;
   const baseShown = useKept(base.data, family);
@@ -584,6 +590,36 @@ export default function ConnectionsExplorer({ entityId, entityName, role, bothRo
   const secondShown = useKept(second.data, secondFamily);
   const secondTopData = useKept(secondTopQuery === secondQuery ? second.data : secondTop.data, secondFamily);
   const live: View = { scope, base: baseShown, top: topData, picked, peer, second: secondShown, secondTop: secondTopData };
+  // The switch was turned on this page: the answer on screen stays, dimmed, until every list is read again in the other
+  // reading; the chosen path stays chosen and its own sums are read again (they are the pair's, not a list's row).
+  const lastLive = useRef<View | null>(null);
+  const sumsShown = useRef(sumMode);
+  const [pathStale, setPathStale] = useState(false);
+  useLayoutEffect(() => {
+    if (sumsShown.current === sumMode) return;
+    sumsShown.current = sumMode;
+    if (!held && lastLive.current?.top) setHeld(lastLive.current);
+    const chosen = picked, last = peer;
+    if (!chosen) return;
+    setPathStale(true);
+    const controller = new AbortController();
+    const read = async (focal: ConnectionEntity, target: ConnectionEntity) => {
+      const response = await fetch(`/api/connections?${query({ entityId: focal.id, role: focal.role, identity: focal.identity, checkpointId: chosen.checkpointId, ...scope, sume, partnerId: target.id, page: 1 })}`, { signal: controller.signal });
+      return response.ok ? ((await response.json()) as ConnectionsResponse).items.find((item) => item.entity.id === target.id) ?? null : null;
+    };
+    void (async () => {
+      try {
+        const partner = await read(chosen.root, chosen.partner.entity);
+        const again = last ? await read(chosen.partner.entity, last.entity) : null;
+        if (controller.signal.aborted) return;
+        if (partner) setPicked({ ...chosen, partner });
+        if (again) setPeer(again);
+      } catch { /* the lists carry the new sums; the path keeps its last ones */ }
+      finally { if (!controller.signal.aborted) setPathStale(false); }
+    })();
+    return () => controller.abort();
+  }, [sumMode]); // eslint-disable-line react-hooks/exhaustive-deps -- only when the switch turns
+  useEffect(() => { if (!held) lastLive.current = live; });
   const v = held ?? live;
   const isAuthority = role === "authority";
   const entity = v.base?.entity ?? v.top?.entity ?? v.picked?.root;
@@ -651,7 +687,7 @@ export default function ConnectionsExplorer({ entityId, entityName, role, bothRo
       try {
         if (!initial.partnerIdentity || initial.peer && !initial.peerIdentity) throw new Error("Linkul nu conține identitățile complete. Alege din nou partenerul.");
         async function findPair(id: string, identity: string, target: ConnectionEntity) {
-          const response = await fetch(`/api/connections?${query({ entityId: id, role: target.role === "authority" ? "supplier" : "authority", identity, checkpointId, ...scope, partnerId: target.id, page: 1 })}`, { signal: controller.signal });
+          const response = await fetch(`/api/connections?${query({ entityId: id, role: target.role === "authority" ? "supplier" : "authority", identity, checkpointId, ...scope, sume, partnerId: target.id, page: 1 })}`, { signal: controller.signal });
           const result = await response.json();
           if (!response.ok) throw new Error(result.error ?? "Legătura nu mai este disponibilă.");
           const data = result as ConnectionsResponse;
@@ -677,7 +713,7 @@ export default function ConnectionsExplorer({ entityId, entityName, role, bothRo
 
   // The kept answer gives way once the new one is whole: its flow, its chosen partner and that partner's own partners.
   const settled = !base.busy && (!!base.error || (!!topData && (topData.items.length === 0 || !!linkError || (!!picked && (!!secondTopData || !!second.error)))));
-  useEffect(() => { if (held && settled) setHeld(null); }, [held, settled]);
+  useEffect(() => { if (held && settled && !pathStale) setHeld(null); }, [held, settled, pathStale]);
 
   function selectionFor(items: ConnectionEvidencePair[]): ConnectionEvidenceSelection {
     return { version: "connection-evidence-1", checkpointId: v.picked!.checkpointId, ...v.scope, pairs: items };
@@ -702,6 +738,9 @@ export default function ConnectionsExplorer({ entityId, entityName, role, bothRo
   // One partner (UX audit Z5-37): the lede names it, the flow starts from it, one list (the partner's own).
   const onePartner = count === 1 && v.top?.items.length === 1 ? v.top.items[0]! : null;
   const years = v.top ? [year(v.top.summary.firstDate), year(v.top.summary.lastDate)].filter(Boolean) : [];
+  // The lede's sum in both readings, laid out once: the sentence keeps its lines when the adjustment is turned, before
+  // the lists are read again (owner, 10 December 2026: the page must not move).
+  const bothTotals = v.top?.totals ?? null;
   // Where the root stands among the chosen partner's partners (the second list leaves the root out).
   const vp = v.picked;
   const rank = vp && v.secondTop ? 1 + v.secondTop.items.filter((i) => amount(i) > amount(vp.partner)).length : null;
@@ -741,9 +780,9 @@ export default function ConnectionsExplorer({ entityId, entityName, role, bothRo
         <h1>Cum sunt legate?</h1>
         {v.top && empty ? null
           : v.top && onePartner
-          ? <p className={`cx-lede${stale}`}>{isAuthority ? "Singurul furnizor" : "Singurul client"}: <b><EntityName id={onePartner.entity.id} role={onePartner.entity.role}>{name(onePartner.entity)}</EntityName></b> · <Lei value={onePartner.totalExact} />{years.length ? `, ${years[0]}${years[1] && years[1] !== years[0] ? `–${years[1]}` : ""}` : ""}.</p>
+          ? <p className={`cx-lede${stale}`}>{isAuthority ? "Singurul furnizor" : "Singurul client"}: <b><EntityName id={onePartner.entity.id} role={onePartner.entity.role}>{name(onePartner.entity)}</EntityName></b> · {bothTotals ? <StillSum nominal={<Lei value={bothTotals.seapExact} />} real={<Lei value={bothTotals.realExact} />} /> : <Lei value={onePartner.totalExact} />}{years.length ? `, ${years[0]}${years[1] && years[1] !== years[0] ? `–${years[1]}` : ""}` : ""}.</p>
           : v.top
-          ? <p className={`cx-lede${stale}`}>{short(total)} lei {isAuthority ? "către" : "de la"} <b>{countWords(count, isAuthority ? "furnizor" : "instituție", isAuthority ? "furnizori" : "instituții")}</b>{years.length ? `, ${years[0]}${years[1] && years[1] !== years[0] ? `–${years[1]}` : ""}` : ""}.</p>
+          ? <p className={`cx-lede${stale}`}>{bothTotals ? <StillSum nominal={short(Number(bothTotals.seapExact))} real={short(Number(bothTotals.realExact))} /> : short(total)} {isAuthority ? "către" : "de la"} <b>{countWords(count, isAuthority ? "furnizor" : "instituție", isAuthority ? "furnizori" : "instituții")}</b>{years.length ? `, ${years[0]}${years[1] && years[1] !== years[0] ? `–${years[1]}` : ""}` : ""}.</p>
           : <Ghost as="p" className={`cx-lede${base.error && !held ? " g-still" : ""}`} name="cx-lede" wait="client"><G.Line w="20em" /><G.Line w="6em" only="phone" /></Ghost>}
       </div>
       <div className="cx-scope" role="group" aria-label="Ce achiziții și ce ani">

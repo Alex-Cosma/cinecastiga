@@ -1077,11 +1077,6 @@ a { transition: color var(--fast) var(--ease); }
 .datachip.live i { background: var(--ok); animation: chip-pulse 2.4s var(--ease) infinite; }
 @keyframes chip-pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(47,122,79,.35); } 50% { box-shadow: 0 0 0 5px rgba(47,122,79,0); } }
 .datachip b { color: var(--ink2); font-weight: 500; }
-.theme-btn {
-  width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--ink2);
-  display: inline-grid; place-items: center; cursor: pointer; font-size: 14px; transition: transform var(--fast) var(--ease), background var(--fast);
-}
-.theme-btn:hover { background: var(--sunk); transform: rotate(-15deg); }
 .user-nav { display: flex; align-items: center; gap: 2px; margin: 0; font-size: 14px; min-width: 20px; }
 .user-nav a { color: var(--ink2); padding: 6px 9px; border-radius: 999px; font-weight: 500; }
 .user-nav a:hover { background: var(--sunk); text-decoration: none; }

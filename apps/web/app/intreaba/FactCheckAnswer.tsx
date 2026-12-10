@@ -22,6 +22,8 @@ import { useAnswerEvidence } from "./AnswerEvidence";
 import HelpTip from "./builder/HelpTip";
 import { useChartMotion } from "./answer/chart-motion";
 import "./fact-check.css";
+import { useAdjustedReading } from "./answer/reading";
+import { priceYearPending } from "../../lib/price-index";
 
 /*
  * "A cumpărat X de la Y?" (fact_check-2, plan §4.10, final fact_check §4–§6):
@@ -143,7 +145,9 @@ function VerdictText({ fact: f, spec }: { fact: FactCheckData; spec: AskSpec | u
     </>;
     const span = monthSpan(f.dateFirst, f.dateLast);
     return <>
-      <p><b>{recordWords(f.count)}</b> · <b className="fc-num">{lei(f.value)}</b> valoare înregistrată</p>
+      {/* On a phone the sentence breaks at one place for any sum (owner, 10 December 2026): the words go under the
+          figures, so the block is as tall with the sums adjusted for inflation as without. */}
+      <p><b>{recordWords(f.count)}</b> · <b className="fc-num">{lei(f.value)}</b> <span className="fc-verdict-what">valoare înregistrată</span></p>
       <p className="fc-meta">{[span, f.dateLast ? `ultima: ${roDay(f.dateLast)}` : null, f.undated?.count ? `${countWords(f.undated.count, "contract", "contracte")} fără dată plauzibilă` : null].filter(Boolean).join(" · ")}</p>
     </>;
   }
@@ -224,6 +228,8 @@ function SourceLink({ onClick, children, n }: { onClick: (() => void) | undefine
 function Profile({ fact: f, sources }: { fact: FactCheckData; sources: Sources }) {
   // The years' columns grow together when the profile first shows; a new answer for the pair tweens them in place.
   const motion = useChartMotion();
+  // With the sums adjusted for inflation the year in progress stays as it is: its own tip says so.
+  const adjusted = useAdjustedReading();
   const years = f.years ?? [];
   const domains = f.domains ?? [];
   const shown = domains.length > DOMAINS_SHOWN + 1 ? domains.slice(0, DOMAINS_SHOWN) : domains;
@@ -243,7 +249,7 @@ function Profile({ fact: f, sources }: { fact: FactCheckData; sources: Sources }
           <i className={`cm-tw ${motion.enter("cm-y")}`} style={{ height: `${Math.max(3, (y.count / peak) * 100)}%` }} />
           <span><span className="fc-y-long">{label}</span><span className="fc-y-short" aria-hidden="true">’{String(y.year).slice(2)}{partial ? "*" : ""}</span></span>
         </>;
-        const title = `${recordWords(y.count)} din ${y.year} · ${lei(y.value)}${partial ? " · an incomplet" : ""}`;
+        const title = `${recordWords(y.count)} din ${y.year} · ${lei(y.value)}${partial ? " · an incomplet" : ""}${adjusted && priceYearPending(y.year) ? " · neajustat" : ""}`;
         return open ? <button key={y.year} ref={motion.join} type="button" className={`fc-yb${partial ? " is-partial" : ""}`} title={title} aria-label={`Vezi ${title}`} onClick={open}>{body}</button>
           : <span key={y.year} ref={motion.join} className={`fc-yb${partial ? " is-partial" : ""}`} title={title}>{body}</span>;
       })}

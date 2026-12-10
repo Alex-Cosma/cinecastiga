@@ -82,6 +82,9 @@ button.fc-yb:hover i{background:var(--accent)}
   .fc-verdict{min-width:70px;height:52px;font-size:28px}
   .fc-verdict.is-framework{font-size:21px}
   .fc-verdict-text{flex-basis:calc(100% - 100px)}
+  /* The verdict's sum never wraps and its words take their own line: one height whatever the figure's length. */
+  .fc-verdict-text .fc-num{white-space:nowrap}
+  .fc-verdict-what{display:block}
   .fc-src{width:100%;min-height:44px}
   .fc-weight{flex-direction:column;align-items:flex-start}
   .fc-pl{grid-template-columns:minmax(0,1fr);gap:2px}

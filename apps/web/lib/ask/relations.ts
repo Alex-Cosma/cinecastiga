@@ -1,3 +1,5 @@
+// An adjusted run reads the marts through their twins and conditions on the source's value (adjusted.ts).
+import { martAs, sourceValueColumn } from "./adjusted";
 import type { DbSql } from "@seap/db";
 import type { Dataset } from "./spec";
 import { sumDecimalStrings } from "./evidence";
@@ -35,12 +37,12 @@ export function relationUnion(sql: DbSql, full = false): Fragment {
   const fullContracts = full ? sql`, contract_value_full` : sql``;
   return sql`(
     select authority_id, supplier_id, county, cpv_code, closing_value, finalization_date,
-           null::boolean as is_single_bidder, null::text as procedure_type, 1 as n_winners, null::bigint as contract_id, 'da'::text as src${fullDa}
-    from marts.da_transactions
+           null::boolean as is_single_bidder, null::text as procedure_type, 1 as n_winners, null::bigint as contract_id, 'da'::text as src${fullDa}${sourceValueColumn(sql)}
+    from ${martAs(sql, "da_transactions")}
     union all
     select authority_id, supplier_id, county, cpv_code, closing_value, finalization_date,
-           is_single_bidder, procedure_type, n_winners, contract_id, 'contracts'::text${fullContracts}
-    from marts.contract_transactions
+           is_single_bidder, procedure_type, n_winners, contract_id, 'contracts'::text${fullContracts}${sourceValueColumn(sql)}
+    from ${martAs(sql, "contract_transactions")}
   )`;
 }
 

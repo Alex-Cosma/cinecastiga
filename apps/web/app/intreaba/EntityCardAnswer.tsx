@@ -26,6 +26,7 @@ import { entityRowActions } from "./answer/row-actions";
 import TotalLine from "./answer/TotalLine";
 import { useAnswerFact } from "./answer/use-answer-fact";
 import HelpTip from "./builder/HelpTip";
+import { useAdjustedReading } from "./answer/reading";
 import Term from "../../components/Term";
 import {
   categoryLead, largestWords, leadWords, legacyTieFacts, legacyTiesHeadline, legacyTiesRest, noneSources, placeFacts, placeWords, profilePlace, rankingHeadline,
@@ -79,7 +80,7 @@ function PodiumAnswer({ podium, spec, conditions }: { podium: Podium; spec: Ques
   // The places' bar is revealed as one piece when it first shows; a new answer tweens its segments in place.
   const motion = useChartMotion();
   const ids = podium.places.map((place) => place.entityId);
-  const loaded = useAnswerFact(spec as unknown as AskSpec, "podium", ids);
+  const loaded = useAnswerFact(spec as unknown as AskSpec, "podium", ids, useAdjustedReading());
   const facts = loaded.status === "ready" ? new Map<string, PodiumFact>(loaded.value.places.map((fact) => [fact.entityId, fact])) : null;
   // The data's latest filing year: an older balance sheet is amber against it (an answer kept before it: none is).
   const balanceYear = loaded.status === "ready" ? loaded.value.balanceYear ?? null : null;

@@ -297,6 +297,17 @@ export const entityFlags = martsSchema.table(
     county: text("county"),
     nDas: integer("n_das").notNull().default(0),
     totalRon: numeric("total_ron"),
+    /** `total_ron` at the base year's prices (0126; owner, 10 December 2026): our computation, never a source
+     *  value. The same acquisitions, each multiplied by the factor of its finalization year (INS annual consumer
+     *  price index, compounded; packages/domain/src/price-index.ts), summed and rounded to 2 decimals; the year in
+     *  progress and an undated acquisition keep their value. Null until the first full run after the migration. */
+    totalRonReal: numeric("total_ron_real"),
+    /** The base year `total_ron_real` was computed for. The site trusts the twin only while this equals the base
+     *  year of its code (priceBaseCurrent): the profiles are rebuilt weekly, the index gains a year each January. */
+    priceBaseYear: integer("price_base_year"),
+    /** `log_total_ron` for the twin (0126): the scatter's x axis when sums are read at the base year's prices.
+     *  Stored by PostgreSQL, so it cannot drift from total_ron_real; 0 while the twin is null. */
+    logTotalRonReal: numeric("log_total_ron_real").generatedAlwaysAs(sql`log(greatest(coalesce(total_ron_real, 0), 1))`),
     /** Ask's risk scatter x axis (compile.ts, case "scatter"): the very
      * expression it binned at read time, ~0.8 s a pass on numeric. Stored by
      * PostgreSQL on every insert, so it cannot drift from total_ron (0085). */

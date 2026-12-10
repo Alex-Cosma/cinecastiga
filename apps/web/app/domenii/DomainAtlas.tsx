@@ -12,6 +12,8 @@ export interface AtlasNode {
   officialName?: string;
   value: number;
   valueExact?: string;
+  /** A short note after the sum in the tile's tip (a year in progress, whose sums are not adjusted for inflation). */
+  valueNote?: string;
   count?: number;
   children?: readonly unknown[];
   isLeaf?: boolean;
@@ -261,7 +263,7 @@ function mountAtlas(
       [node.name, "dat-name tipcard-t"],
       ...(node.officialName && node.officialName !== node.name ? [[node.officialName, "dat-official"] as [string, string]] : []),
       [description, "dat-code"],
-      [node.valueExact !== undefined ? formatEvidenceAmount(node.valueExact) : `${exactMoney.format(node.value)} lei`, "dat-value"],
+      [`${node.valueExact !== undefined ? formatEvidenceAmount(node.valueExact) : `${exactMoney.format(node.value)} lei`}${node.valueNote ? ` · ${node.valueNote}` : ""}`, "dat-value"],
       [`${percent.format(share)}%`, "dat-share"],
       [`${hint} →`, "dat-hint"],
     ];

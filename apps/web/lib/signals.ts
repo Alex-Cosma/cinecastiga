@@ -3,6 +3,7 @@ import type { FlagInstance, RiskEntity } from "./marts";
 import type { ScoreParts } from "./risk-score";
 import { riskActive } from "./ask/entity-card";
 import { SPLIT_COUNTS_ABOVE } from "./signal-mirror";
+import { PRICE_BASE_YEAR } from "./price-index";
 
 import { SIGNAL_PAGE_SIZE, RISK_PAGE_SIZE, signalColumns, signalFiltered, type SignalState } from "./signals-shared";
 import { RISK_CRITERIA } from "./risk-score";
@@ -75,13 +76,21 @@ const splitScored = (sql: DbSql, alias: string) => sql`(select (sf.evidence->>'t
 /** The national list leaves the groups under 1,2× out (owner, 16 November 2026, variant B of Z6-04); a case page lists them all. */
 const leavesUnder = (state: SignalState) => state.code === "da_split" && !state.entity && !state.under;
 
-interface RiskRow { entity_id: string; name_display: string | null; county: string | null; cri: string | null; n_flags: number; n_das: number; total_ron: string | null; flags: string[] | null; score: number; score_parts?: ScoreParts | null; historic?: string | null }
-const riskRow = (r: RiskRow): RiskEntity & { historic?: string } => ({ entityId: String(r.entity_id), name: r.name_display, county: r.county, cri: Number(r.cri ?? 0), nFlags: Number(r.n_flags), nDas: Number(r.n_das), totalRon: Number(r.total_ron ?? 0), flags: r.flags ?? [], score: Number(r.score ?? 0), parts: r.score_parts ?? {},
+interface RiskRow { entity_id: string; name_display: string | null; county: string | null; cri: string | null; n_flags: number; n_das: number; total_ron: string | null; total_ron_real?: string | null; flags: string[] | null; score: number; score_parts?: ScoreParts | null; historic?: string | null }
+/** `real`: the row's total is the stored one at the base year's prices (marts.entity_flags.total_ron_real); the score, its parts and the counts are the same. */
+const riskRow = (r: RiskRow, real = false): RiskEntity & { historic?: string } => ({ entityId: String(r.entity_id), name: r.name_display, county: r.county, cri: Number(r.cri ?? 0), nFlags: Number(r.n_flags), nDas: Number(r.n_das), totalRon: Number((real ? r.total_ron_real : r.total_ron) ?? 0), flags: r.flags ?? [], score: Number(r.score ?? 0), parts: r.score_parts ?? {},
   ...(typeof r.historic === "string" ? { historic: r.historic } : {}) });
 /** The ranking's profiles with a record in the last 24 months (lib/ask/entity-card.ts riskActive); `ef` is marts.entity_flags. */
 const activeOnly = (sql: DbSql, state: Pick<SignalState, "inactive">) => state.inactive ? sql`` : sql`and ${riskActive(sql, "ef")}`;
 /** One page of /semnale's risk list, and how many inactive profiles its selection has (left out, or listed). */
-export interface SignalRiskGroup { rows: (RiskEntity & { historic?: string })[]; page: number; total: number; pageSize: number; inactive: number }
+export interface SignalRiskGroup { rows: (RiskEntity & { historic?: string })[]; page: number; total: number; pageSize: number; inactive: number;
+  /**
+   * The same page with each profile's total at the base year's prices (lib/sum-mode.ts), in the order that reading gives
+   * (by the adjusted total when the list is sorted by value, and wherever the total breaks a tie). Absent while the
+   * stored totals cannot be read (null until the next full run after a deploy, or another base year: priceBaseCurrent);
+   * the list then stays on SEAP's totals and says „neajustat”. Scores, patterns and filters are never adjusted.
+   */
+  rowsReal?: (RiskEntity & { historic?: string })[] }
 const profileCounty = (sql: DbSql, county: string | null) => county ? sql`and lower(unaccent(county)) = lower(unaccent(${county}))` : sql``;
 
 /** A number of a pattern's evidence, or null when it is not one. */
@@ -246,7 +255,8 @@ export async function readSignalRiskGroup(sql: DbSql, state: SignalState): Promi
     const columns = signalFiltered(state) ? channelWhere(q, { ...signalRiskSource(q, state).channel, where: q`true` }, state.filters) : q`true`;
     const selection = q`role = ${state.role} and n_das >= 10 and ${band} ${profileCounty(q, state.county)} and ${columns ?? q`false`}`;
     const where = q`${selection} ${activeOnly(q, state)}`;
-    const [totals, old] = [await q`select count(*)::text n from marts.entity_flags ef where ${where}`,
+    // `stale`: profiles of the selection whose stored adjusted total is not of the base year the code has now.
+    const [totals, old] = [await q`select count(*)::text n, count(*) filter (where price_base_year is distinct from ${PRICE_BASE_YEAR} or (total_ron is not null and total_ron_real is null))::text stale from marts.entity_flags ef where ${where}`,
       await q`select count(*)::int inactive from marts.entity_flags ef where ${selection} and not ${riskActive(q, "ef")}`];
     const total = Number(totals[0]?.n ?? 0);
     const page = Math.min(state.page, Math.max(0, Math.ceil(total / RISK_PAGE_SIZE) - 1));
@@ -258,7 +268,14 @@ export async function readSignalRiskGroup(sql: DbSql, state: SignalState): Promi
     const rows = await q`select entity_id, name_display, county, cri, n_flags, n_das, total_ron, flags, score, score_parts${historic}
       from marts.entity_flags ef where ${where} order by ${order}, total_ron desc nulls last, entity_id
       limit ${RISK_PAGE_SIZE} offset ${page * RISK_PAGE_SIZE}`;
-    return { total, page, pageSize: RISK_PAGE_SIZE, inactive: Number(old[0]?.inactive ?? 0), rows: (rows as unknown as RiskRow[]).map(riskRow) };
+    // The page in the adjusted reading, read only when every profile of the selection has a current stored total.
+    const real = total > 0 && totals[0]?.stale != null && Number(totals[0].stale) === 0;
+    const colReal = state.sort === "total" ? q`coalesce(total_ron_real, 0)` : col;
+    const rowsReal = real ? await q`select entity_id, name_display, county, cri, n_flags, n_das, total_ron, total_ron_real, flags, score, score_parts${historic}
+      from marts.entity_flags ef where ${where} order by ${state.dir === "asc" ? q`${colReal} asc` : q`${colReal} desc`}, total_ron_real desc nulls last, entity_id
+      limit ${RISK_PAGE_SIZE} offset ${page * RISK_PAGE_SIZE}` : null;
+    return { total, page, pageSize: RISK_PAGE_SIZE, inactive: Number(old[0]?.inactive ?? 0), rows: (rows as unknown as RiskRow[]).map((r) => riskRow(r)),
+      ...(rowsReal ? { rowsReal: (rowsReal as unknown as RiskRow[]).map((r) => riskRow(r, true)) } : {}) };
   });
 }
 

@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { TOUR_COUNTY_EVENT, TOUR_COUNTY_KEY, TOUR_PARAM, TOUR_QUERY_EVENT, TOUR_QUERY_KEY, TOUR_SEEN_COOKIE, TOUR_SEEN_KEY, tourEntry } from "@/lib/tour";
+import { TOUR_CLOSED_EVENT, TOUR_COUNTY_EVENT, TOUR_COUNTY_KEY, TOUR_PARAM, TOUR_QUERY_EVENT, TOUR_QUERY_KEY, TOUR_SEEN_COOKIE, TOUR_SEEN_KEY, tourEntry } from "@/lib/tour";
 import "./tour-gate.css";
 
 /**
@@ -21,8 +21,8 @@ function seen(): boolean {
 function markSeen(): void {
   try { localStorage.setItem(TOUR_SEEN_KEY, "1"); } catch { /* the cookie below is enough */ }
   document.cookie = `${TOUR_SEEN_COOKIE}=1; path=/; max-age=31536000; samesite=lax`;
-  // The header switch asks about the mode once the tour is out of the way (app/ModeSwitch.tsx).
-  window.dispatchEvent(new Event("cc:tour-closed"));
+  // The header's „Afișare” asks about the mode once the tour is out of the way (app/DisplayPanel.tsx).
+  window.dispatchEvent(new Event(TOUR_CLOSED_EVENT));
 }
 const automated = () => navigator.webdriver === true || /bot|crawl|spider|slurp|lighthouse|headless/i.test(navigator.userAgent);
 

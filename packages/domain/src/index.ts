@@ -9,6 +9,7 @@
  */
 
 export * from "./procurement-thresholds.js";
+export * from "./price-index.js";
 
 /** Where a record was fetched from. */
 export type SourceSystem = "elicitatie" | "datagov";

@@ -20,6 +20,9 @@ import {relatedSubjects,relatedWord} from '@/lib/topic-search/related';
 import {markParts,placeSentence,placeTexts} from '@/lib/topic-search/sentence';
 import {TownHallPicker} from '../TownHallTile';
 import {scrollMotion} from '../../components/motion/scroll';
+import {realShort,realSum,type ShortTwin} from '@/lib/topic-search/short-answer-real';
+import {useSumMode} from '@/components/sums/sum-engine';
+import BothReadings from '@/components/discover/BothReadings';
 
 const capital=(s:string)=>s.charAt(0).toLocaleUpperCase('ro-RO')+s.slice(1);
 /** A /cauta link for the same selection with some parts changed. */
@@ -44,14 +47,15 @@ function Part({text,what,children}:{text:string;what:string;children:React.React
 }
 
 type Subject=NonNullable<TopicInterpretation['subject']>;
-type PartStat={value:number;count:number}|null;
+/** `real`: the same sum adjusted for inflation, when the engine sends its twin (lib/ask/real-shared.ts). */
+type PartStat={value:number;count:number;real?:number}|null;
 // What each domain holds in the selection, asked once per tab when the word's menu is first opened.
 const partStats=new Map<string,Promise<PartStat>>();
 function partStat(spec:AskSpec):Promise<PartStat>{
  const key=JSON.stringify(spec),hit=partStats.get(key);
  if(hit)return hit;
- const asked=fetch('/api/ask',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({spec})}).then(r=>r.json() as Promise<{ok?:boolean;data?:{block?:string;stat?:{value:number|string;count:number|string}}}>)
-  .then(r=>r.ok&&r.data?.block==='stat'&&r.data.stat?{value:Number(r.data.stat.value),count:Number(r.data.stat.count)}:null,()=>null);
+ const asked=fetch('/api/ask',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({spec})}).then(r=>r.json() as Promise<{ok?:boolean;data?:{block?:string;stat?:{value:number|string;count:number|string}};real?:{block?:string;stat?:{value:number|string;count:number|string}}}>)
+  .then(r=>r.ok&&r.data?.block==='stat'&&r.data.stat?{value:Number(r.data.stat.value),count:Number(r.data.stat.count),...(r.real?.block==='stat'&&r.real.stat&&Number(r.real.stat.count)===Number(r.data.stat.count)?{real:Number(r.real.stat.value)}:{})}:null,()=>null);
  partStats.set(key,asked);void asked.then(v=>{if(!v)partStats.delete(key);});
  if(partStats.size>80)partStats.delete(partStats.keys().next().value!);
  return asked;
@@ -76,9 +80,15 @@ function SubjectWord({text,scope,effective,subject,others,total}:{text:string;sc
   return()=>{alive=false;};
   // eslint-disable-next-line react-hooks/exhaustive-deps
  },[keys,JSON.stringify(total)]);
- const sum=parts.reduce((n,x)=>n+(stats[x.code]?.value??0),0);
- const figure=(key:string)=>{const v=stats[key];return v===undefined?(total?<span className="topic-domain-fig topic-count-wait" aria-hidden="true">…</span>:null):v?<span className="topic-domain-fig"><b>{v.count?formatRon(v.value):'nimic'}</b>{v.count>0&&<small>{countWords(v.count,'înregistrare','înregistrări')}</small>}</span>:null;};
- const bar=(key:string)=>{const v=stats[key];return v&&sum>0?<span className="topic-domain-bar" aria-hidden="true"><i style={{width:`${Math.max(1,Math.round(v.value/sum*100))}%`}}/></span>:null;};
+ // Adjusted for inflation (lib/sum-mode.ts): every domain's sum by the year's factor or the engine's twin; when one of
+ // them has neither, all stay as SEAP states them and the menu says „neajustat” (the bars are shares of one reading).
+ const adjusted=useSumMode()==='ajustat',period=total?.filters??{};
+ const known=Object.values(stats).filter((v):v is NonNullable<PartStat>=>Boolean(v&&v.count>0));
+ const real=adjusted&&known.every(v=>realSum(v.value,v.real,period)!==null);
+ const sumOf=(v:NonNullable<PartStat>)=>real?realSum(v.value,v.real,period)??v.value:v.value;
+ const sum=parts.reduce((n,x)=>{const v=stats[x.code];return n+(v?sumOf(v):0);},0);
+ const figure=(key:string)=>{const v=stats[key];return v===undefined?(total?<span className="topic-domain-fig topic-count-wait" aria-hidden="true">…</span>:null):v?<span className="topic-domain-fig"><b>{v.count?formatRon(sumOf(v)):'nimic'}</b>{v.count>0&&<small>{countWords(v.count,'înregistrare','înregistrări')}</small>}</span>:null;};
+ const bar=(key:string)=>{const v=stats[key];return v&&sum>0?<span className="topic-domain-bar" aria-hidden="true"><i style={{width:`${Math.max(1,Math.round(sumOf(v)/sum*100))}%`}}/></span>:null;};
  const here={place:effective.place,from:effective.from,to:effective.to};
  const close=()=>{if(box.current){box.current.open=false;box.current.querySelector('summary')?.focus();}};
  const label=subject.label,n=parts.length;
@@ -88,7 +98,7 @@ function SubjectWord({text,scope,effective,subject,others,total}:{text:string;sc
   <summary><span>{text}</span><DiscoveryIcon name="chevronDown"/><span className="d-sr-only"> (ce numărăm la acest subiect)</span></summary>
   <div className="topic-part-menu topic-domain-menu">
    <div className="topic-domain-head">
-    <div>{n>0?<p className="topic-domain-title">La „{label}” numărăm {n===1?'un domeniu\u00a0CPV':`${countWords(n,'domeniu','domenii')}\u00a0CPV`}</p>:subject.cpvName?<p className="topic-domain-title">Domeniul CPV: {subject.cpvName}</p>:<p className="topic-domain-title">„{capital(label)}”</p>}
+    <div>{n>0?<p className="topic-domain-title">La „{label}” numărăm {n===1?'un domeniu\u00a0CPV':`${countWords(n,'domeniu','domenii')}\u00a0CPV`}{known.length>0&&adjusted&&!real&&<span className="sum-kept" data-sum="ajustat"> · neajustat</span>}</p>:subject.cpvName?<p className="topic-domain-title">Domeniul CPV: {subject.cpvName}</p>:<p className="topic-domain-title">„{capital(label)}”</p>}
      {n>0&&<p className="topic-domain-note">După încadrarea oficială a achiziției, nu după titlu.{choose&&' Alege unul ca să vezi doar acel domeniu.'}</p>}</div>
     <button type="button" className="topic-domain-close" onClick={close} aria-label="Închide"><DiscoveryIcon name="close"/></button>
    </div>
@@ -239,7 +249,8 @@ function largestRecords(rows:RecordRow[]):{row:RecordRow;value:number|null;suppl
   byRecord.set(key,{row:r,value:whole!=null&&Number.isFinite(whole)?whole:null,suppliers:party(r)});});
  return [...byRecord.values()].sort((a,b)=>(b.value??-1)-(a.value??-1)).slice(0,3);
 }
-type AskOk={ok:true;data?:AskData;rows?:RecordRow[];caveats?:string[];partialYears?:{year:number;note:string}[]};
+/** `real`: the engine's adjusted twin of a total or a ranking, beside the answer (lib/ask/real-shared.ts). */
+type AskOk={ok:true;data?:AskData;real?:ShortTwin;rows?:RecordRow[];caveats?:string[];partialYears?:{year:number;note:string}[]};
 type AskReply=AskOk|{ok:false;error?:string};
 type Pair={total:AskReply|null;top:AskReply|null;failed:boolean};
 async function ask(spec:AskSpec):Promise<AskReply>{
@@ -308,7 +319,9 @@ function CpvLine({label}:{label:string}){const m=/^(.*) \((\d{8}-\d)\)$/.exec(la
 const GhostTip=()=><span className="term term-tip" aria-hidden="true"><span className="term-trigger"><span className="term-mark">?</span></span></span>;
 
 /** „Pe scurt” and what it counted: the subject, the buyers, the place and the period, as one line. */
-function AnswerHead({scope,filters,compare,townHall,institutions=false,ghost=false}:{scope:AnswerScope|undefined;filters:Answer['total']['spec']['filters'];compare:boolean;townHall:boolean;institutions?:boolean;ghost?:boolean}){
+function AnswerHead({scope,filters,compare,townHall,institutions=false,ghost=false,kept=false}:{scope:AnswerScope|undefined;filters:Answer['total']['spec']['filters'];compare:boolean;townHall:boolean;institutions?:boolean;ghost?:boolean;
+ /** The block's sums have no adjusted reading: while the adjustment is on it says „neajustat” at the end of its title's line, out of the flow (nothing moves), where no other words stand on that line; the total's tip says it always. */
+ kept?:boolean}){
  // The words are a firm or an institution („cine cumpără de la Siepcofar”): its name, linked, not a subject.
  const party=scope?.named&&scope.subject?(filters.supplierId!==undefined?{id:filters.supplierId,role:'supplier' as const,before:'de la '}:filters.authorityId!==undefined?{id:filters.authorityId,role:'authority' as const,before:''}:null):null;
  const name=scope&&capital(scope.subject);
@@ -318,7 +331,7 @@ function AnswerHead({scope,filters,compare,townHall,institutions=false,ghost=fal
  // „toate instituțiile”, „doar primăria”).
  const rest=scope&&compare?['Comparație',scope.period].filter((x):x is string=>Boolean(x)):[];
  const line=[party?first:null,...rest,...(institutions?['toate instituțiile']:[])].filter(Boolean);
- return <div className="topic-answer-head"><h2>Pe scurt</h2>{(line.length>0||townHall)&&<p className="topic-answer-scope">{line.map((x,i)=><Fragment key={i}>{i>0&&' · '}{x}</Fragment>)}{townHall&&<>{line.length>0&&' · '}<span className="topic-answer-nowrap">doar primăria {ghost?<GhostTip/>:<Term tip title="Doar primăria" text="„Pe scurt” numără doar achizițiile primăriei, fără celelalte instituții din localitate."/>}</span></>}</p>}</div>;
+ return <div className="topic-answer-head"><h2>Pe scurt</h2>{kept&&line.length===0&&!townHall&&<span className="sum-kept sum-kept-corner" data-sum="ajustat">neajustat</span>}{(line.length>0||townHall)&&<p className="topic-answer-scope">{line.map((x,i)=><Fragment key={i}>{i>0&&' · '}{x}</Fragment>)}{townHall&&<>{line.length>0&&' · '}<span className="topic-answer-nowrap">doar primăria {ghost?<GhostTip/>:<Term tip title="Doar primăria" text="„Pe scurt” numără doar achizițiile primăriei, fără celelalte instituții din localitate."/>}</span></>}</p>}</div>;
 }
 
 /**
@@ -363,16 +376,21 @@ export function SubjectAnswer({answer,scope,notes=[],literalHref,titles,onCount,
  },[key]);
  const done=settledAnswer(key),ready=state?.key===key?state:done?{key,...done}:null;
  const data=(r:AskReply|null|undefined)=>r?.ok?r.data:undefined;
+ const twin=(r:AskReply|null|undefined)=>r?.ok?r.real:undefined;
+ // Adjusted for inflation (lib/sum-mode.ts; owner, 10 December 2026): the block's sums have an adjusted reading when
+ // every one of them has it (lib/topic-search/short-answer-real.ts); else all stay as SEAP states them, marked
+ // „neajustat”. Turning the adjustment must not move the page: the block is laid out in both readings, one over the
+ // other (BothReadings), so other firms in the first places or a longer figure never change its height. What decides
+ // the block's shape (records counted, an empty or a failed answer) is the same in both and is read as SEAP states it.
+ const adjusted=useSumMode()==='ajustat';
+ const real=ready?realShort({kind:answer.top?.kind??null,filters:answer.total.spec.filters,topFilters:answer.top?.spec.filters,total:data(ready.total),totalReal:twin(ready.total),top:data(ready.top),topReal:twin(ready.top)}):null;
  const totalData=data(ready?.total),topData=data(ready?.top);
  const mapData=topData?.block==='map'?topData:null,measure=answer.top?.spec.measure;
  const total=totalData?.block==='stat'?totalData.stat:answer.top?.kind==='counties'&&mapData?mapTotal(mapData):null;
  // „compară X cu Y”: both sides are the answer, each with its records
  const sides=totalData?.block==='compare'?totalData.entities:null;
  const kind:ListKind|null=answer.top?.kind??null;
- const rows=topData?.block==='table'?topData.rows:null;
- const years=topData?.block==='timeseries'?topData.series.filter(y=>y.count>0):null;
  const records=kind==='records'&&ready?.top?.ok&&ready.top.rows?largestRecords(ready.top.rows):null;
- const counties=kind==='counties'&&mapData?countyRows(mapData,measure):null;
  // „câte firme…”, „câte primării…” (owner, 23 November 2026): the number of them is the figure, the first three under it.
  const entities=answer.top?.counted&&topData?.block==='table'?topData.totals?.entities??null:null;
  const shape=sides?(sides.some(x=>x.count>0)?'value':'empty'):answerShape(total);
@@ -387,7 +405,9 @@ export function SubjectAnswer({answer,scope,notes=[],literalHref,titles,onCount,
  const townHall=filters.uatSiruta!==undefined;
  // a locality's institutions, as a precise selection (lib/topic-search/interpretation.ts withLocalityInstitutions)
  const institutions=answer.institutions===true;
- const head=<AnswerHead scope={scope} filters={filters} compare={compare} townHall={townHall} institutions={institutions} ghost={!ready}/>;
+ // „neajustat” only where the block shows lei that have no adjusted reading: not on a ghost, an empty answer or one that counts records alone.
+ const kept=Boolean(ready)&&!ready?.failed&&shape==='value'&&!real;
+ const head=<AnswerHead scope={scope} filters={filters} compare={compare} townHall={townHall} institutions={institutions} ghost={!ready} kept={kept}/>;
  if(!ready)return <AnswerGhost head={head} answer={answer} kind={kind} led={led} compare={compare} notes={notes} literal={Boolean(literalHref)}/>;
  // The same limits /intreaba shows for these specs.
  const caveats=[...new Set([...(ready.total?.ok?ready.total.caveats??[]:[]),...(ready.top?.ok?ready.top.caveats??[]:[])])];
@@ -397,6 +417,15 @@ export function SubjectAnswer({answer,scope,notes=[],literalHref,titles,onCount,
  const oneYear=filters.yearFrom!==undefined&&filters.yearFrom===filters.yearTo;
  const partial=new Map(((ready.top?.ok?ready.top.partialYears:undefined)??(ready.total?.ok?ready.total.partialYears:undefined)??[]).map(p=>[p.year,p.note]));
  const bar=(fraction:number,i:number,extra='')=><span className="topic-answer-bar" aria-hidden="true"><span className={`cm-x${extra}`} style={{width:`${Math.max(0,Math.min(100,fraction*100))}%`,'--i':i} as React.CSSProperties}/></span>;
+ /** The rows, the total and the two sides of a comparison in one reading of the sums (`id` names its list's label). */
+ const drawn=(reading:{total:AskData|undefined;top:AskData|undefined},id:string)=>{
+ const totalData=reading.total,topData=reading.top;
+ const mapData=topData?.block==='map'?topData:null;
+ const total=totalData?.block==='stat'?totalData.stat:answer.top?.kind==='counties'&&mapData?mapTotal(mapData):null;
+ const sides=totalData?.block==='compare'?totalData.entities:null;
+ const rows=topData?.block==='table'?topData.rows:null;
+ const years=topData?.block==='timeseries'?topData.series.filter(y=>y.count>0):null;
+ const counties=kind==='counties'&&mapData?countyRows(mapData,measure):null;
  const items=kind==='records'?(records?.length?records.map(({row:r,value,suppliers},i)=>{
    const title=r.title||r.cpvName||'Titlu neprecizat în sursă',winners=r.nWinners??1,shown=suppliers.slice(0,Math.max(winners,suppliers.length)>2?1:2),more=Math.max(winners,suppliers.length)-shown.length;
    return <li key={`${r.src}:${r.refId??i}`} className="topic-answer-row is-record">
@@ -432,14 +461,19 @@ export function SubjectAnswer({answer,scope,notes=[],literalHref,titles,onCount,
    </li>;}):null;
  // `data-answer` below: how „Pe scurt” ended. Under a whole question Esențial hides the word lists unless it failed or
  // found nothing (esential-cauta-domenii.css; owner, 18 November 2026).
- const list=kind&&items?<div className="topic-answer-main"><p className="topic-answer-label" id={labelId}>{listLabel(kind,measure)}</p><ol className={`topic-answer-list is-${kind}`} role="list" aria-labelledby={labelId} data-chart="">{items}</ol></div>:null;
+ const list=kind&&items?<div className="topic-answer-main"><p className="topic-answer-label" id={id}>{listLabel(kind,measure)}</p><ol className={`topic-answer-list is-${kind}`} role="list" aria-labelledby={id} data-chart="">{items}</ol></div>:null;
  const rail=total&&<div className="topic-answer-rail">
   {led&&list&&<p className="topic-answer-label">Total</p>}
   {entities!=null&&<p className="topic-answer-value"><strong>{countWords(entities,...entityNouns(role,filters.authorityKind))}</strong></p>}
-  {entities==null&&<p className="topic-answer-value">{shape==='value'?<><strong title={formatRonFull(total.value)}>{formatRon(total.value)}</strong><InfoMark title="Valoare înregistrată" text="Valoarea înregistrată a contractelor și achizițiilor directe, nu plăți."/></>:<strong>{recordsWord(total.count)}</strong>}</p>}
+  {entities==null&&<p className="topic-answer-value">{shape==='value'?<><strong title={formatRonFull(total.value)}>{formatRon(total.value)}</strong><InfoMark title="Valoare înregistrată" text={`Valoarea înregistrată a contractelor și achizițiilor directe, nu plăți.${adjusted&&kept?' Neajustată la inflație.':''}`}/></>:<strong>{recordsWord(total.count)}</strong>}</p>}
   <p className="topic-answer-count">{shape==='value'&&(entities!=null?`${formatRon(total.value)} în `:'în ')}<Link prefetch={false} href={answer.evidenceHref}>{shape==='value'?recordsWord(total.count):total.count===1?'Vezi înregistrarea':'Vezi înregistrările'} <DiscoveryIcon name="arrow"/></Link></p>
   {shape!=='value'&&<p className="topic-answer-sub">fără valoare înregistrată</p>}
  </div>;
+ return {list,rail,sides};};
+ const stated=drawn({total:totalData,top:topData},labelId),twinned=real?drawn(real,`${labelId}-r`):null;
+ type Drawn=typeof stated;
+ /** A part of the block in both readings, one over the other; in the only one when the block has no adjusted reading. */
+ const both=(part:(d:Drawn)=>React.ReactNode)=>twinned?<BothReadings as="div" part="div" nominal={part(stated)} real={part(twinned)}/>:part(stated);
  const failed=ready.failed||(!total&&!sides);
  return <section className="topic-answer g-content" aria-label="Răspuns pe scurt" data-answer={failed?'failed':shape}>
   {head}
@@ -447,13 +481,13 @@ export function SubjectAnswer({answer,scope,notes=[],literalHref,titles,onCount,
    :shape==='empty'?<><div className="topic-answer-empty" role="status"><p className="topic-answer-empty-line">{answer.empty}</p>
      {titles&&titleCount>0&&<p className="topic-answer-alternative"><button type="button" className="topic-text-button" onClick={titles.onShow}>{titleCount===1?`Un titlu conține „${titles.q}”`:`${countWords(titleCount,'titlu','titluri')} conțin „${titles.q}”`}: vezi {titleCount===1?'achiziția':'achizițiile'} <DiscoveryIcon name="arrow"/></button></p>}
      {answer.domains&&<p className="topic-answer-alternative"><Link prefetch={false} href={answer.domains.href}>{answer.domains.label} <DiscoveryIcon name="arrow"/></Link></p>}</div></>
-   :sides?(()=>{const max=Math.max(0,...sides.map(x=>x.value));return <><ol className="topic-answer-sides" role="list" data-chart="">{sides.map((x,i)=><li key={x.entityId??x.name}>
+   :sides?both(d=>{const sides=d.sides??[],max=Math.max(0,...sides.map(x=>x.value));return <><ol className="topic-answer-sides" role="list" data-chart="">{sides.map((x,i)=><li key={x.entityId??x.name}>
      <EntityName id={x.entityId}>{cleanName(x.name)}</EntityName>
      <strong className="topic-answer-side-value">{x.count?formatRon(x.value):'nicio achiziție'}</strong>
      <small>{x.count?`în ${recordsWord(x.count)}`:' '}</small>
      {bar(max>0?x.value/max:0,i)}
-    </li>)}</ol></>;})()
-   :<><div className={`topic-answer-body${list?' has-list':''}${led&&list?' is-led':''}`}>{led?<>{list}{rail}</>:<>{rail}{list}</>}</div></>}
+    </li>)}</ol></>;})
+   :both(({list,rail})=><div className={`topic-answer-body${list?' has-list':''}${led&&list?' is-led':''}`}>{led?<>{list}{rail}</>:<>{rail}{list}</>}</div>)}
   <AnswerFoot answer={answer} caveats={[...notes,...caveats]} literalHref={literalHref} full={!failed&&shape!=='empty'}/>
  </section>;
 }

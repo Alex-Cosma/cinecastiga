@@ -1,5 +1,6 @@
 import { createDb, withMonitoringSnapshot, MonitoringRefreshUnavailableError, type DbSql } from "@seap/db";
 import { DA_PLAFOND_RON } from "./ask/compile";
+import { adjustedValueSql } from "./price-adjusted-sql";
 import { authorityKindExpression, authorityPeerKind, readAuthorityKinds } from "./ask/authority-kind";
 import { ConnectionError, readConnectionEntity, readConnectionEntities, assertConnectionIdentity } from "./connections";
 import { PEER_POINTS_LIMIT, peerSourceSpec, peerScopeDescriptions, type PeerInput, type PeerFilters, type PeersResult, type PeerMember, type PeerYear } from "./peers-shared";
@@ -15,7 +16,7 @@ const fold = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036f]/g,
 // The kind of an institution has one home (lib/ask/authority-kind.ts, D1), shared with Întreabă: the same id has the same kind.
 export { authorityPeerKind };
 export function parsePeerInput(params: URLSearchParams): PeerInput {
-  const allowed = new Set(["entityId", "role", "dataset", "year", "cpv", "county", "page", "identity", "checkpointId"]);
+  const allowed = new Set(["entityId", "role", "dataset", "year", "cpv", "county", "page", "identity", "checkpointId", "sume"]);
   for (const [key] of params) if (!allowed.has(key) || params.getAll(key).length > 1) throw new PeerError("Filtru necunoscut sau repetat. Comparația nu a fost extinsă.");
   const entityId = params.get("entityId") ?? "", role = params.get("role"), dataset = params.get("dataset") ?? "all", page = params.get("page") ?? "1";
   if (!/^[1-9]\d{0,15}$/.test(entityId) || !Number.isSafeInteger(Number(entityId))) throw new PeerError("Alege o instituție sau o firmă validă.");
@@ -28,16 +29,21 @@ export function parsePeerInput(params: URLSearchParams): PeerInput {
   if (county !== undefined && (!county || county.length > 100)) throw new PeerError("Județul grupului nu este valid.");
   if (identity !== null && !/^[a-f0-9]{64}$/.test(identity)) throw new PeerError("Identitate invalidă. Redeschide entitatea.");
   if (checkpointId !== null && !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(checkpointId)) throw new PeerError("Versiune de date invalidă.");
-  return { entityId, role, dataset: dataset as PeerInput["dataset"], page: Number(page), ...(year === null ? {} : { year: year === "all" ? "all" as const : Number(year) }),
+  const sume = params.get("sume");
+  if (sume !== null && sume !== "ajustat") throw new PeerError("Filtru necunoscut sau repetat. Comparația nu a fost extinsă.");
+  return { entityId, role, dataset: dataset as PeerInput["dataset"], page: Number(page), ...(sume === null ? {} : { sume }), ...(year === null ? {} : { year: year === "all" ? "all" as const : Number(year) }),
     ...(cpv === null ? {} : { cpv }), ...(county === undefined ? {} : { county }), ...(identity === null ? {} : { identity }), ...(checkpointId === null ? {} : { checkpointId }) };
 }
 function source(q: DbSql, input: PeerInput, focalOnly: boolean, year?: PeerYear, cpv?: string) {
   const id = q(input.role === "authority" ? "authority_id" : "supplier_id");
   const conditions = q`${focalOnly ? q`${id}=${input.entityId}` : q`true`} and ${year === undefined || year === "all" ? q`true` : q`finalization_date>=${`${year}-01-01`} and finalization_date<${`${year + 1}-01-01`}`}
     and ${cpv === undefined || cpv === "all" ? q`true` : q`cpv_code like ${`${cpv}%`}`}`;
-  const da = q`select ${id} entity_id,closing_value,nullif(finalization_date,'') finalization_date,cpv_code,'da'::text src,null::bigint contract_id
+  // With `sume=ajustat` each record's value is brought to the base year's prices by its own year (lib/price-index.ts);
+  // which records count, and who is in the group (by number of records), is decided as before.
+  const value = input.sume === "ajustat" ? q`${adjustedValueSql(q, q`closing_value`, q`substr(finalization_date,1,4)`)} closing_value` : q`closing_value`;
+  const da = q`select ${id} entity_id,${value},nullif(finalization_date,'') finalization_date,cpv_code,'da'::text src,null::bigint contract_id
     from marts.da_transactions where closing_value>0 and closing_value<=${DA_PLAFOND_RON} and ${conditions}`;
-  const contracts = q`select ${id} entity_id,closing_value,nullif(finalization_date,'') finalization_date,cpv_code,'contracts'::text src,contract_id
+  const contracts = q`select ${id} entity_id,${value},nullif(finalization_date,'') finalization_date,cpv_code,'contracts'::text src,contract_id
     from marts.contract_transactions where closing_value>0 and ${conditions}`;
   return input.dataset === "da" ? da : input.dataset === "contracts" ? contracts : q`${da} union all ${contracts}`;
 }

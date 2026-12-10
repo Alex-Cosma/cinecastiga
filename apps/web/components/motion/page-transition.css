@@ -21,7 +21,7 @@
 ::view-transition-old(root) { animation: page-out 150ms var(--ease) both; }
 ::view-transition-new(root) { animation: page-in 210ms var(--ease) 60ms both; }
 
-/* The theme's swap (UX audit M-11, ThemeToggle.tsx): one picture of the page, the old one underneath, the new one fading
+/* The theme's swap (UX audit M-11, app/DisplayPanel.tsx): one picture of the page, the old one underneath, the new one fading
    in over 220 ms; nothing named travels on its own meanwhile (the header and the tabs' marks are in the picture). */
 html[data-vt="theme"]::view-transition-old(root) { animation: none; }
 html[data-vt="theme"]::view-transition-new(root) { animation: theme-in 220ms var(--ease) both; }

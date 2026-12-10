@@ -1,3 +1,5 @@
+// An adjusted run reads the marts through their twins and conditions on the source's value (adjusted.ts).
+import { recordValue } from "./adjusted";
 import { SEAT_ABROAD_LABEL, type DbSql } from "@seap/db";
 import type { Grounding } from "./ground";
 import type { MinimumRecords, PopulationCondition, QueryPopulation } from "./population";
@@ -231,7 +233,7 @@ export function populationSql(sql: DbSql, population?: QueryPopulation | null): 
     if (c.field === "date") {
       return c.op === "gte" ? sql`substr(d.finalization_date, 1, 10) >= ${c.value}` : sql`substr(d.finalization_date, 1, 10) <= ${c.value}`;
     }
-    if (c.field === "value") return c.op === "gte" ? sql`d.closing_value >= ${c.value}::numeric` : sql`d.closing_value <= ${c.value}::numeric`;
+    if (c.field === "value") return c.op === "gte" ? sql`${recordValue(sql)} >= ${c.value}::numeric` : sql`${recordValue(sql)} <= ${c.value}::numeric`;
     // Explicit exclusion retains unknowns: missing is not a match to an excluded identity.
     if ("values" in c) {
       let matches: Fragment;
@@ -353,7 +355,7 @@ export function procedureCond(sql: DbSql, procedure: Procedure, column: Fragment
  */
 export function purchaseValueConds(ctx: Pick<PredicateCtx, "sql" | "plafond" | "purchaseValueMin" | "purchaseValueMax">): Fragment[] {
   const { sql } = ctx;
-  const value: Fragment = ctx.plafond === "strict" ? sql`d.closing_value` : sql`coalesce(d.contract_value_full, d.closing_value)`;
+  const value: Fragment = ctx.plafond === "strict" ? recordValue(sql) : sql`coalesce(d.contract_value_full, ${recordValue(sql)})`;
   const parts: Fragment[] = [];
   if (ctx.purchaseValueMin !== null) parts.push(sql`${value} >= ${ctx.purchaseValueMin}::numeric`);
   if (ctx.purchaseValueMax !== null) parts.push(sql`${value} < ${ctx.purchaseValueMax}::numeric`);
@@ -375,10 +377,10 @@ export const fullValueUnion = (ctx: Pick<PredicateCtx, "plafond" | "purchaseValu
 export function rowPredicates(ctx: PredicateCtx, opts: { years?: boolean; values?: boolean } = {}): Fragment[] {
   const { sql } = ctx;
   const values = opts.values ?? true;
-  const parts: Fragment[] = values ? [sql`d.closing_value > 0`] : [sql`true`];
+  const parts: Fragment[] = values ? [sql`${recordValue(sql)} > 0`] : [sql`true`];
   if (ctx.population) parts.push(populationSql(sql, ctx.population));
-  if (values && ctx.plafond === "strict") parts.push(sql`d.closing_value <= ${DA_PLAFOND_RON}`);
-  if (values && ctx.plafond === "da-branch") parts.push(sql`(d.src = 'contracts' or d.closing_value <= ${DA_PLAFOND_RON})`);
+  if (values && ctx.plafond === "strict") parts.push(sql`${recordValue(sql)} <= ${DA_PLAFOND_RON}`);
+  if (values && ctx.plafond === "da-branch") parts.push(sql`(d.src = 'contracts' or ${recordValue(sql)} <= ${DA_PLAFOND_RON})`);
   if (ctx.cpvPrefixes.length > 0) parts.push(sql`(${cpvLike(sql, ctx.cpvPrefixes)})`);
   if (ctx.cpvExclude.length > 0) parts.push(sql`not (${cpvLike(sql, ctx.cpvExclude)})`);
   // The kind and the domain combine (kit §5.3): both conditions on the same code.
@@ -495,13 +497,15 @@ export const isEveryChange = (group: TrendGroup): boolean => group.change === "a
  * The partition of the answer (trendPartition, live or over a rollup) and the sources (runRows) share it.
  */
 export function trendGroupSql(sql: DbSql, va: Fragment, vb: Fragment, group: TrendGroup,
-  first?: { id: Fragment; role: "authority" | "supplier"; yearB: number }): { having: Fragment | null; order: Fragment } {
+  first?: { id: Fragment; role: "authority" | "supplier"; yearB: number },
+  /** Year A's sum as the source states it, for the reader's threshold, where `va` is adjusted (adjusted.ts). */
+  base: Fragment = va): { having: Fragment | null; order: Fragment } {
   const parts: Fragment[] = [];
   let order: Fragment;
   switch (group.change) {
     case "up":
       parts.push(sql`${va} > 0`, sql`${vb} > ${va}`);
-      if (group.order === "percent") parts.push(sql`${va} >= ${group.minBase ?? DEFAULT_TREND_MIN_BASE}`);
+      if (group.order === "percent") parts.push(sql`${base} >= ${group.minBase ?? DEFAULT_TREND_MIN_BASE}`);
       order = group.order === "percent" ? sql`${vb} / ${va}` : sql`${vb} - ${va}`;
       break;
     case "new": parts.push(sql`${va} = 0`, sql`${vb} > 0`); order = vb; break;

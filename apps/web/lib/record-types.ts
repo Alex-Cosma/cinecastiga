@@ -14,6 +14,8 @@ export interface PairHistory {
   totalRon: number;
   /** The same sum as an exact decimal string. */
   totalRonExact: string;
+  /** The sum at the base year's prices, each record by its own year (lib/price-index.ts). */
+  totalRonReal?: number;
 }
 
 /** One firm seen from one institution: how much of the firm's recorded public contracts come from it, and its size. */

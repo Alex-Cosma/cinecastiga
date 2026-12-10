@@ -7,6 +7,7 @@ import { decodeSpec } from "@/lib/ask/permalink";
 import { scatterListColumns } from "@/lib/ask/scatter-list-columns";
 import { validateSpec } from "@/lib/ask/spec";
 import { readFilters } from "@/lib/table-filters/codec";
+import { withAdjusted } from "../../../../lib/ask/adjusted";
 
 /**
  * GET /api/ask/scatter-list — the risk map's whole list (owner, 19 November 2026): ?spec=<the question, as in the
@@ -34,9 +35,12 @@ export async function GET(req: Request) {
   if (facetKey !== null && !columns.some((c) => c.key === facetKey)) return NextResponse.json({ ok: false, error: "coloană necunoscută" }, { status: 400 });
   const page = Number(get("pagina"));
   try {
-    const result = await inFacetSlot<ScatterListPage | Facet | FacetFailure>(req.signal, () => facetKey !== null
+    // &sume=ajustat: the list as the page draws it with the sums adjusted for inflation (lib/ask/adjusted.ts): the
+    // profiles' stored sums at the base year's prices, ordered by them; a sum typed in a funnel selects on SEAP's.
+    const read = (): Promise<ScatterListPage | Facet | FacetFailure> => facetKey !== null
       ? scatterListOptions(db(), spec, facetKey, filters, (get("cauta") ?? "").slice(0, 80))
-      : scatterList(db(), spec, filters, Number.isFinite(page) && page >= 1 ? Math.floor(page) : 1));
+      : scatterList(db(), spec, filters, Number.isFinite(page) && page >= 1 ? Math.floor(page) : 1);
+    const result = await inFacetSlot<ScatterListPage | Facet | FacetFailure>(req.signal, () => (get("sume") === "ajustat" ? withAdjusted(db(), read) : read()));
     if ("timeout" in result || "precompute" in result) return NextResponse.json({ ok: false, timeout: true }, { headers: { "cache-control": "no-store" } });
     if ("error" in result) return NextResponse.json({ ok: false, error: result.error }, { status: 200 });
     return NextResponse.json(facetKey !== null ? { ok: true, facet: result } : { ok: true, ...result }, { headers: { "cache-control": "no-store" } });

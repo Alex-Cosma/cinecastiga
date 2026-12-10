@@ -133,6 +133,10 @@
 .mx-inst{font-weight:400;font-size:12px;color:var(--muted);white-space:nowrap}
 @media (hover:hover){
   .mx-line{flex-wrap:nowrap}
+  /* The name never gives way to the part beside it: sharing the shortfall, it lost a fraction of a pixel and a name with
+     a hyphen („Bistrița-Năsăud”) broke onto a second line, so its row was taller and moved the rows around it whenever
+     the ranking changed order (found 10 December 2026, measuring the adjustment for inflation). */
+  .mx-line>span:first-child{flex:0 0 auto;max-width:100%}
   .mx-inst{flex:0 1000 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:11px;opacity:0;transition:opacity var(--fast) var(--ease)}
   .mx-row:hover .mx-inst,.mx-row.is-hover .mx-inst,.mx-row:focus-visible .mx-inst{opacity:1;transition:opacity var(--fast) var(--ease) .25s}
 }

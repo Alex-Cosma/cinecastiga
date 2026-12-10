@@ -15,6 +15,7 @@ import { TED_NORMALIZATION_VERSION } from "../normalize/ted.js";
 import { executeMonitoringStages, type MonitoringStage, type RefreshScope } from "./pipeline.js";
 import { validateBatch1Snapshot } from "./validate.js";
 import { monitoringSourceCoverage, validateCoverageCounts } from "./coverage.js";
+import { validatePriceTwins } from "./price-twins.js";
 
 export const MONITORING_METHODOLOGY = {
   contractIdentity: "verified-publications-3-discovery", contractReporting: CONTRACT_REPORTING_VERSION, contractMoney: "source-currency-1", monitoring: "monitoring-refresh-1", flags: METHODOLOGY_VERSION,
@@ -86,6 +87,11 @@ async function refreshWork(db: Db, sql: DbSql, options: RefreshOptions, previous
       log("monitoring refresh: validating the complete snapshot");
       const checks = await validateBatch1Snapshot(q, { fullProfiles: true, allAnnual: true, ...(identityHashes ? {identityHashes} : {}) }, check => log(`${check.passed ? "passed" : "FAILED"}: ${check.check}`));
       checks.push(await validateCoverageCounts(q));
+      // The sums stored at the base year's prices (price-twins.ts). entity_flags is rebuilt only by a full run.
+      for (const check of await validatePriceTwins(q, { flagMartsRebuilt: options.mode !== "baseline" && scope === "full" })) {
+        log(`${check.passed ? "passed" : "FAILED"}: ${check.check}`);
+        checks.push(check);
+      }
       if (checks.some(check => !check.passed)) throw new Error(`Snapshot checks failed: ${checks.filter(check => !check.passed).map(check => check.check).join(", ")}`);
       return { sourceCoverage: await monitoringSourceCoverage(q), validation: {
         mode: options.mode, scope: "full", refreshScope: scope, checks, stages,

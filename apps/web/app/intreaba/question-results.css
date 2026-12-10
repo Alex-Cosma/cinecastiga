@@ -1527,3 +1527,15 @@ a.cq-source-main { justify-content: center; text-decoration: none; }
 .ask-choropleth .ask-county-chosen { fill: none; stroke: var(--orange); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; pointer-events: none; }
 /* The work sign under the question while its new answer is on the way (M-15, components/motion/WorkLine.tsx). */
 .cq-answer-head { position: relative; }
+/* An answer whose adjusted sums are on their way (lib/sum-mode.ts) is dimmed; nothing in it moves. */
+.cq-result.is-reading { opacity: .55; transition: opacity var(--fast, 160ms) var(--ease, ease); }
+@media (prefers-reduced-motion: reduce) { .cq-result.is-reading { transition: none; } }
+/* A row's sum never wraps (owner, 10 December 2026): with the sums adjusted for inflation a figure is a few digits
+   longer, and a second line under it would move every row below when the switch turns. Its cell grows instead (the
+   bar beside it gives the room); from 600 px down the row's own layout already holds the sum and its records apart. */
+@media (min-width: 601px) {
+  .cq-rank-value { width: max-content; min-width: 400px; }
+  .cq-rank-value strong { white-space: nowrap; }
+}
+@media (min-width: 601px) and (max-width: 850px) { .cq-rank-value { min-width: 200px; } }
+

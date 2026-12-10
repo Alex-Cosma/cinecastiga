@@ -12,6 +12,7 @@ import {
   tourPlace, tourQuery, tourQueryAlternatives, tourRestHidden, type TourData,
 } from "@/lib/tour";
 import { setViewMode } from "@/components/mode/mode-engine";
+import { DISPLAY_SPOT_EVENT } from "@/lib/sum-mode";
 import { DEFAULT_VIEW_MODE, VIEW_MODE_LABEL, type ViewMode } from "@/lib/view-mode";
 import "./tour.css";
 
@@ -112,9 +113,17 @@ export default function Tour({ onSkip, onFinish }: { onSkip(): void; onFinish(qu
   const finish = useCallback(() => {
     // The page under the tour is not seen yet: it changes at once, and the tour dissolves over it.
     setViewMode(mode, { animate: false });
-    if (calm()) { onFinish(query, county); return; }
+    // Where the choice lives from now on: the header's „Afișare” shows itself once the tour is gone (owner, 10 December 2026).
+    const show = () => window.dispatchEvent(new Event(DISPLAY_SPOT_EVENT));
+    if (calm()) { onFinish(query, county); show(); return; }
+    // The two cards shrink towards that button while the tour dissolves.
+    const cards = root.current?.querySelector<HTMLElement>(".tr-modes")?.getBoundingClientRect(), target = document.querySelector(".display-trigger")?.getBoundingClientRect();
+    if (cards && target && target.width > 0) {
+      root.current?.style.setProperty("--tr-go-x", `${Math.round(target.left + target.width / 2 - (cards.left + cards.width / 2))}px`);
+      root.current?.style.setProperty("--tr-go-y", `${Math.round(target.top + target.height / 2 - (cards.top + cards.height / 2))}px`);
+    }
     setLeaving(true);
-    window.setTimeout(() => onFinish(query, county), 620);
+    window.setTimeout(() => { onFinish(query, county); show(); }, 620);
   }, [onFinish, query, county, mode]);
   const forward = useCallback(() => { if (step === 0 && !chosen) return; if (step === TOUR_LAST_STEP) finish(); else go(step + 1); }, [chosen, finish, go, step]);
   // „Continuă” on a narrow screen: a press first shows the rest of the step, the next one goes on (lib/tour.ts,
@@ -221,7 +230,7 @@ export default function Tour({ onSkip, onFinish }: { onSkip(): void; onFinish(qu
           </>}
           {step === 6 && <>
             <h1>Cât vrei să vezi?</h1>
-            <p>Schimbi oricând, din comutatorul de sus.</p>
+            <p>Schimbi oricând din „Afișare”, sus.</p>
           </>}
         </div>
       </section>

@@ -60,9 +60,18 @@ export function generalTag(code: string, parent: string | null | undefined): Row
   return { text: "cod general", tip: { title: "Cod general", text: `Înregistrări codate doar cu codul ${parent.padEnd(8, "0")}, fără o subcategorie. Codul îl alege instituția.` } };
 }
 
-/** The amber tag of a group made by one record (final §3.10): a group of ≥ 10% of the level whose largest record is ≥ half of it. */
-export function largestTag(group: Pick<BreakdownGroup, "value" | "max" | "maxSrc">, total: number): RowFact | null {
+/**
+ * The amber tag of a group made by one record (final §3.10): a group of ≥ 10% of the level whose largest record is ≥ half of it.
+ * `adjusted`: the level is drawn with its sums adjusted for inflation (lib/sum-mode.ts). The tag is still decided, and
+ * its share said, on the group and the level as SEAP states them (`group`, `total`: the source's), as every threshold
+ * is, so the same groups carry it in both readings; the tip says the record's SEAP value without „din domeniu”, which
+ * beside the adjusted sum of the domain would contradict it (owner, 10 December 2026).
+ */
+export function largestTag(group: Pick<BreakdownGroup, "value" | "max" | "maxSrc">, total: number, adjusted = false): RowFact | null {
   if (!group.max || !group.maxSrc || total <= 0 || group.value / total < 0.1 || group.max / group.value < 0.5) return null;
+  const record = adjusted
+    ? `Cea mai mare înregistrare: ${formatRon(group.max)}. `
+    : `Cea mai mare înregistrare: ${formatRon(group.max)}, ${formatShare(group.max / group.value)} din domeniu. `;
   return { text: `${group.maxSrc === "contracts" ? "1 contract" : "1 achiziție directă"}: ${formatShare(group.max / group.value)}`, tone: "caveat",
-    tip: { title: "O înregistrare mare", text: `Cea mai mare înregistrare: ${formatRon(group.max)}, ${formatShare(group.max / group.value)} din domeniu. Un contract intră întreg în anul atribuirii.` } };
+    tip: { title: "O înregistrare mare", text: `${record}Un contract intră întreg în anul atribuirii.` } };
 }

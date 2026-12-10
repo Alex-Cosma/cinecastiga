@@ -1,5 +1,6 @@
 import type { DbSql } from "@seap/db";
 import {buildTransactionMarts} from "../normalize/transaction-marts.js";
+import { priceBaseYearSql, realRoundSql, realValueSql, yearTextSql } from "../normalize/price-real.js";
 import { applyProfileScores } from "./score.js";
 
 /**
@@ -67,6 +68,54 @@ export async function applyMainCpvDivisions(q: TransactionSql, ceiling: number):
   return updated.count;
 }
 
+/**
+ * The population of a risk profile and its totals: per entity and role, the accepted direct acquisitions of the whole
+ * archive (0 < value <= ceiling; a recorded supplier equal to the authority is not a supplier, audit F12), their
+ * number, their sum and the same sum at the base year's prices (price-real.ts). Calendar years are Romanian: the
+ * caller's transaction sets the time zone. The publication check recomputes the adjusted sum another way, from the
+ * rollup by year (monitoring/price-twins.ts).
+ */
+export function profileTotalsSql(q: TransactionSql | DbSql, ceiling: number) {
+  const real = realRoundSql(q, q`sum(${realValueSql(q, q`closing_value`, yearTextSql(q, q`finalization_date`))})`);
+  return q`
+    select authority_entity_id eid, 'authority' role, count(*) n, sum(closing_value) total, ${real} total_real
+    from core.direct_acquisitions
+    where authority_entity_id is not null and state = 'Oferta acceptata' and closing_value > 0 and closing_value <= ${ceiling}
+    group by authority_entity_id
+    union all
+    -- A recorded supplier equal to the authority is not a supplier (audit F12).
+    select supplier_entity_id, 'supplier', count(*), sum(closing_value), ${real}
+    from core.direct_acquisitions
+    where supplier_entity_id is not null and supplier_entity_id <> authority_entity_id and state = 'Oferta acceptata' and closing_value > 0 and closing_value <= ${ceiling}
+    group by supplier_entity_id`;
+}
+
+/**
+ * marts.entity_flags (risk score per entity and role), inside the caller's transaction, which has set Romanian time.
+ * The profiles first, then their score (score.ts): cri, n_flags and flags are rewritten by applyProfileScores from the
+ * strengths of the criteria; then each supplier's main CPV division. Returns the number of profiles with a division.
+ * Exported so the profiles can be built alone (a local rebuild); the stage builds them with the flag instances.
+ */
+export async function buildEntityFlags(q: TransactionSql, ceiling: number, log: (m: string) => void = () => {}): Promise<number> {
+  await q`truncate marts.entity_flags`;
+  // total_ron_real (owner, 10 December 2026, migration 0126): total_ron at the base year's prices, over the same
+  // acquisitions, each by the year of its finalization; price_base_year is the base it was computed for.
+  await q`
+    insert into marts.entity_flags
+      (entity_id, role, name_display, cui_canonical, county, n_das, total_ron, total_ron_real, price_base_year, cri, n_flags, flags)
+    with base as (${profileTotalsSql(q, ceiling)})
+    select b.eid, b.role, e.name_display, e.cui_canonical, e.county, b.n, b.total, b.total_real, ${priceBaseYearSql(q)}, 0, 0, '[]'::jsonb
+    from base b join core.entities e on e.id = b.eid
+  `;
+  const scores = await applyProfileScores(q as unknown as DbSql, {
+    maxPlausible: ceiling,
+    yearEndMinTotal: await threshold(q as unknown as DbSql, 'da_year_end_min_total', 100_000),
+    yearEndShare: await threshold(q as unknown as DbSql, 'da_year_end_share', 0.35),
+  });
+  log(`risk score: profiles=${scores.profiles} scored=${scores.scored}`);
+  return applyMainCpvDivisions(q, ceiling);
+}
+
 export async function runFlagMarts(
   sql: DbSql,
   opts: { log?: (m: string) => void; transactions?: boolean } = {},
@@ -83,35 +132,7 @@ export async function runFlagMarts(
     // rebuilt here — doing so would clobber the award-inclusive versions with a
     // DA-only one. This job owns only the flag-specific marts below.
 
-    // ── entity_flags (risk score per entity+role) ───────────────────────────
-    // The profiles first, then their score (score.ts): cri, n_flags and flags
-    // are rewritten by applyProfileScores from the strengths of the criteria.
-    await q`truncate marts.entity_flags`;
-    await q`
-      insert into marts.entity_flags
-        (entity_id, role, name_display, cui_canonical, county, n_das, total_ron, cri, n_flags, flags)
-      with base as (
-        select authority_entity_id eid, 'authority' role, count(*) n, sum(closing_value) total
-        from core.direct_acquisitions
-        where authority_entity_id is not null and state = 'Oferta acceptata' and closing_value > 0 and closing_value <= ${b}
-        group by authority_entity_id
-        union all
-        -- A recorded supplier equal to the authority is not a supplier (audit F12).
-        select supplier_entity_id, 'supplier', count(*), sum(closing_value)
-        from core.direct_acquisitions
-        where supplier_entity_id is not null and supplier_entity_id <> authority_entity_id and state = 'Oferta acceptata' and closing_value > 0 and closing_value <= ${b}
-        group by supplier_entity_id
-      )
-      select b.eid, b.role, e.name_display, e.cui_canonical, e.county, b.n, b.total, 0, 0, '[]'::jsonb
-      from base b join core.entities e on e.id = b.eid
-    `;
-    const scores = await applyProfileScores(q as unknown as DbSql, {
-      maxPlausible: b,
-      yearEndMinTotal: await threshold(q as unknown as DbSql, 'da_year_end_min_total', 100_000),
-      yearEndShare: await threshold(q as unknown as DbSql, 'da_year_end_share', 0.35),
-    });
-    log(`risk score: profiles=${scores.profiles} scored=${scores.scored}`);
-    const mainCpvDivisions = await applyMainCpvDivisions(q, b);
+    const mainCpvDivisions = await buildEntityFlags(q, b, log);
 
     // ── flag_instances (browsable): entity/pair flags + top per-DA examples ─
     await q`truncate marts.flag_instances`;

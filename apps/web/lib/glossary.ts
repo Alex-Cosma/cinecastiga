@@ -4,6 +4,8 @@
  * Keep each definition to plain Romanian a first-time visitor can follow;
  * the methodology keeps the exact rules and their limits.
  */
+import { PRICE_BASE_YEAR, REAL_UNIT } from "./price-index";
+
 export interface GlossaryEntry {
   /** Short name, the term's title in "Pe scurt" and in <Term>. */
   title: string;
@@ -20,6 +22,11 @@ export const GLOSSARY = {
   "contract-procedura": {
     title: "Contract din licitație sau procedură",
     text: "Un contract atribuit printr-o procedură, de exemplu o licitație: de obicei instituția publică un anunț, iar firmele depun oferte. Există și proceduri fără anunț prealabil, de exemplu negocierea fără publicare prealabilă; procedura nu garantează că au existat mai mulți ofertanți.",
+  },
+  // The header's „Afișare” → „Ajustare la inflație” (owner, 9–10 December 2026; lib/price-index.ts, /metodologie#inflatie).
+  "ajustare-inflatie": {
+    title: `Ajustat la inflație (${REAL_UNIT})`,
+    text: `Sumele care adună mai multe achiziții, aduse la prețurile din ${PRICE_BASE_YEAR} cu indicele prețurilor de consum (INS, medie anuală). Ajustarea se pornește și se oprește din „Afișare”, în antet, unde se vede și când e pornită. O achiziție singură își păstrează valoarea din SEAP.`,
   },
   "valoare-inregistrata": {
     title: "Valoare înregistrată, nu plată",

@@ -65,6 +65,10 @@ import type { SavedQuestion } from "./SavedQuestions";
 import AnswerStrip, { Crumbs, StripEnd, StripLabelled, Suggest } from "./answer/AnswerStrip";
 import Toggle from "./builder/Toggle";
 import SeriesAnswer from "./SeriesAnswer";
+import { statesNoSums, type RealTwin } from "@/lib/ask/real-shared";
+import { PRICE_BASE_YEAR, REAL_UNIT } from "@/lib/price-index";
+import { currentSumMode, useSumMode } from "@/components/sums/sum-engine";
+import { AnswerReadingProvider, AnswerSourceProvider, useAdjustedReading } from "./answer/reading";
 import { barKey, barName, barSources } from "./series-answer";
 import StatMix from "./answer/StatMix";
 import { useAnswerFact } from "./answer/use-answer-fact";
@@ -158,6 +162,10 @@ interface AskResponse {
   pills?: string[];
   caveats?: string[];
   data?: BlockData;
+  /** The same answer with its sums at the base year's prices (lib/ask/real-shared.ts), asked with `real: true`. */
+  real?: RealTwin;
+  /** Asked for and not there: this answer has no adjusted reading (it says „neajustat”). */
+  realMissing?: true;
   /** timeseries/trend: years the archive covers only in part (audit F19). */
   partialYears?: PartialYear[];
   /** trend: the months it counted; its drawer sends them back (409 when the data moved them). */
@@ -255,6 +263,8 @@ export default function AskPanel({
   const [asked, setAsked] = useState<AskSpec | null>(linked?.run ? linked.link : null);
   const [dirty, setDirty] = useState(false);
   const [resp, setResp] = useState<AskResponse | null>(null);
+  // Sums as the source states them, or adjusted for inflation (lib/sum-mode.ts).
+  const sumMode = useSumMode();
   // The largest records of the selection were asked („cel mai mare contract de…”): the answer is the total, opened on
   // its sources list by value, and its title and the drawer's say the question asked, as „Am înțeles” does (owner,
   // 23 November 2026). Any other run of the answer drops it.
@@ -425,7 +435,8 @@ export default function AskPanel({
           const r = await fetch("/api/ask", {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify(body),
+            // With the adjustment on (lib/sum-mode.ts) the same call brings the adjusted reading too.
+            body: JSON.stringify(currentSumMode() === "ajustat" ? { ...body, real: true } : body),
             signal: controller.signal,
           });
           status = r.status;
@@ -757,7 +768,11 @@ export default function AskPanel({
   // the drawer and the export. A trend's title says the years and months its answer ran (answerLabels).
   // F5: a map's county facts (part `map`), asked once it is drawn, on its selection (never its lens): every lens of
   // „Harta arată” then switches with no request. The lens drawn is the asked one once its facts can draw it.
-  const mapFacts = useAnswerFact(resp?.data?.block === "map" && applied ? withLens(applied, "value") : null, "map");
+  // A map's county facts as the source states them (the export's), and, while its sums are drawn adjusted, in that reading.
+  const mapFactsSource = useAnswerFact(resp?.data?.block === "map" && applied ? withLens(applied, "value") : null, "map");
+  const mapAdjusted = sumMode === "ajustat" && resp?.real?.block === "map";
+  const mapFactsAdjusted = useAnswerFact(mapAdjusted && resp?.data?.block === "map" && applied ? withLens(applied, "value") : null, "map", undefined, true);
+  const mapFacts = mapAdjusted ? mapFactsAdjusted : mapFactsSource;
   const lensChoices = resp?.data?.block === "map" && applied ? mapLensOptions(applied, mapFacts) : null;
   const mapLens = lensChoices && applied ? shownLens(applied, lensChoices) : null;
   // The map's title follows the lens drawn (map final §3.7); the saved question's follows the lens it asks (title.ts).
@@ -818,6 +833,21 @@ export default function AskPanel({
    * for the question answered: the group buttons then switch the applied question on it with no request.
    */
   const networkWhole = useAnswerFact(resp?.data?.block === "network" && resp.data.relation === "pending" && resp.spec ? resp.spec : null, "network");
+  // The adjustment turned on over an answer that came without its adjusted reading (asked before, or kept in this
+  // tab): the same request once more, for that reading alone. The answer on screen stays; its sums follow.
+  useEffect(() => {
+    if (sumMode !== "ajustat" || loading || !resp?.ok || !resp.data || !resp.spec || resp.real !== undefined || resp.realMissing || statesNoSums(resp.data)) return;
+    const answer = resp, body = lastBody.current?.spec ? lastBody.current : { spec: resp.spec };
+    const controller = new AbortController();
+    const settle = (twin: Pick<AskResponse, "real" | "realMissing">) => setResp((now) => (now === answer ? { ...now, ...twin } : now));
+    void fetch("/api/ask", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, real: true }), signal: controller.signal })
+      .then(async (r) => (await r.json().catch(() => null)) as AskResponse | null)
+      .then((again) => { if (!controller.signal.aborted) settle(again?.ok && again.real ? { real: again.real } : { realMissing: true }); })
+      .catch(() => { if (!controller.signal.aborted) settle({ realMissing: true }); });
+    return () => controller.abort();
+  }, [sumMode, loading, resp]);
+  // The same relation at the base year's prices, while the adjustment is on (lib/sum-mode.ts).
+  const networkWholeReal = useAnswerFact(sumMode === "ajustat" && resp?.data?.block === "network" && resp.data.relation === "pending" && resp.spec ? resp.spec : null, "network", undefined, true);
   const answered: BlockData | undefined = resp?.data?.block === "network" && resp.data.relation === "pending" && networkWhole.status === "ready" ? networkWhole.value.data : resp?.data;
   if (answered && applied && (answered.block === "sankey" || answered.block === "breakdown" || answered.block === "network") && answered.streams)
     streamsMemo.current = { key: streamsKey(answered.block, applied), streams: answered.streams };
@@ -1056,9 +1086,24 @@ export default function AskPanel({
     cancelNavPending();
     openEvidence(spec, scope, "selecția aleasă");
   };
-  const data = answered,
-    count = data ? sourceCount(data, applied) : null;
-  const watchedGroup = data?.block === "trend" && applied ? trendWatch(data, applied) : data?.block === "network" && applied ? networkWatch(data, applied) : null;
+  // `source`: the answer as the source states it; saving, exporting, watching and the sources always use it.
+  // `data`: what the screen draws (lib/sum-mode.ts): with the adjustment on and where the answer has that reading
+  // (resp.real, lib/ask/adjusted.ts), the same answer with its sums at the base year's prices.
+  const source = answered;
+  const pendingNetwork = resp?.data?.block === "network" && resp.data.relation === "pending";
+  // An answer without sums of its own has no reading to ask for and no mark.
+  const noSums = Boolean(source && statesNoSums(source));
+  const twin: BlockData | null = !source || sumMode !== "ajustat" || noSums ? null
+    : pendingNetwork ? (networkWholeReal.status === "ready" && networkWhole.status === "ready" ? networkWholeReal.value.data : null)
+      : resp?.real?.block === source.block ? resp.real : null;
+  const adjusted = twin !== null;
+  // With the adjustment on, an answer that has no adjusted reading says „neajustat” on its „Cum am calculat” line (a
+  // line of both readings: nothing in the layout moves when the switch turns); one still on its way is dimmed.
+  const unadjusted = Boolean(source && sumMode === "ajustat" && !twin && !noSums && (resp?.realMissing || (pendingNetwork && networkWholeReal.status === "none")));
+  const twinPending = Boolean(source && sumMode === "ajustat" && !twin && !unadjusted && !noSums);
+  const data = twin ?? source,
+    count = source ? sourceCount(source, applied) : null;
+  const watchedGroup = source?.block === "trend" && applied ? trendWatch(source, applied) : source?.block === "network" && applied ? networkWatch(source, applied) : null;
   const isProfile = !!applied && isHistoricalProfile(applied);
   // What changes the total outside the sentence (G8), on the applied question as it ran (a trend's months).
   const totalWords = applied ? totalConditionWords(applied, resp?.executed?.months) : [];
@@ -1448,7 +1493,7 @@ export default function AskPanel({
                     setAnswerSaved(question);
                     showToast(question.storage === "local" ? "Păstrată în acest browser" : "Păstrată în cont", { label: "Vezi salvatele", run: openSavedList });
                   }} disabled={loading} compact />
-                  <AnswerExports key={encodeSpec(applied)} spec={applied} disabled={loading} onResult={async()=>{if(data.block==="scatter"&&"scatter" in data)await ensureScatterFacts(applied,data.scatter.list.map((r)=>r.entityId));downloadCsv(answerCsv(data,applied,title,band,{mapFacts:mapFacts.status==="ready"?mapFacts.value:null}));}}
+                  <AnswerExports key={encodeSpec(applied)} spec={applied} disabled={loading} onResult={async()=>{if(!source)return;if(source.block==="scatter"&&"scatter" in source)await ensureScatterFacts(applied,source.scatter.list.map((r)=>r.entityId));downloadCsv(answerCsv(source,applied,title,band,{mapFacts:mapFactsSource.status==="ready"?mapFactsSource.value:null}));}}
                     months={resp.executed?.months} onStale={() => reloadOutdated(false)}/>
                 </div>
                 {/* A trend's or a network's group: the watch fixes its members (plan §2.8); too large a group says how to narrow it. */}
@@ -1464,7 +1509,7 @@ export default function AskPanel({
                       count === null
                         ? title
                         : countWords(count, "înregistrare", "înregistrări"),
-                    result: data,
+                    result: source,
                     executedAt: resp.executedAt,
                     caveats: resp.caveats ?? [],
                     displaySql: shown.displaySql,
@@ -1603,12 +1648,13 @@ export default function AskPanel({
             </div>
               // Keyed by its subject (chart-motion.ts): another block, unit or entity enters anew; a filter, a measure or
               // a group changes the same charts in place, so their marks tween.
-              : <div key={answerSubject(applied)} className={`cq-result cq-result-${data.block}`}>
+              : <AnswerReadingProvider key={answerSubject(applied)} value={adjusted}><AnswerSourceProvider value={adjusted ? source ?? null : null}><div className={`cq-result cq-result-${data.block}${twinPending ? " is-reading" : ""}`} aria-busy={twinPending || undefined}>
+
               {data.block === "stat" && <>
                 <StatBlock stat={data.stat} measure={applied.measure} />
                 {/* „Din care” (F3): asked once the number is drawn; „Doar acestea ›” asks the total again with that row, a
                     restriction in a new history entry (plan §2.3), so "Înapoi" brings the whole total back. */}
-                <StatMix spec={applied} onOnly={(next, words) => { runWider(next); showToast(`${words}.`); }} />
+                <StatMix spec={applied} adjusted={adjusted} onOnly={(next, words) => { runWider(next); showToast(`${words}.`); }} />
               </>}
               {/* „câte firme…”: their number, in the total's own form, leads the ranking (owner, 23 November 2026). */}
               {data.block === "table" && countAsked && data.totals && (data.page ?? 0) === 0 && (applied.dim === "supplier" || applied.dim === "authority") &&
@@ -1671,7 +1717,7 @@ export default function AskPanel({
                 ))}
               {data.block === "timeseries" &&
                 (layout === "visual" ? (
-                  <SeriesAnswer key={data.grain ?? "year"} data={data} spec={applied} partial={resp.partialYears ?? []} onSources={openEvidence} />
+                  <SeriesAnswer key={data.grain ?? "year"} data={data} adjusted={adjusted} spec={applied} partial={resp.partialYears ?? []} onSources={openEvidence} />
                 ) : (
                   <ExactSeries
                     data={data}
@@ -1711,6 +1757,7 @@ export default function AskPanel({
                   slices={data.slices}
                   other={data.other}
                   base={data.base}
+                  {...(adjusted && source?.block === "breakdown" ? { seap: { groups: new Map((source.base ?? []).map((group) => [group.code, group] as const)), total: source.slices.reduce((t, s) => t + s.value, 0) + source.other.value } } : {})}
                   spec={applied}
                   thread={thread}
                   onKind={(kind) => applyStripChange("purchaseKind", kind)}
@@ -1740,7 +1787,7 @@ export default function AskPanel({
               )}
               {data.block === "trend" && (
                 <TrendBlock
-                  data={data}
+                  data={adjusted && source?.block === "trend" && source.rowFacts ? { ...data, rowFacts: { ...data.rowFacts, ...source.rowFacts } } : data}
                   spec={applied}
                   partial={resp.partialYears ?? []}
                   conditions={totalWords}
@@ -1749,7 +1796,7 @@ export default function AskPanel({
                   onWider={runWider}
                 />
               )}
-            </div>}
+            </div></AnswerSourceProvider></AnswerReadingProvider>}
             {/* G8: what changed the total outside the sentence; the ranking says it in its own total line. A risk
                 profile has no total in lei: its seat is the sentence's, and «nu plăți» would speak of sums it does not show. */}
             {totalWords.length > 0 && !empty && !isProfile && !(data.block === "table" && layout === "visual") && !(data.block === "trend" && data.composition) && data.block !== "network" && data.block !== "entity_card" && (
@@ -1765,7 +1812,7 @@ export default function AskPanel({
               return <>
                 {notes.shown.map((c) => <p key={c} className="cq-caveat-shown">{c}</p>)}
                 {/* The risk map's own note (what its value is, that patterns are leads) goes first. */}
-                <HowComputed key={JSON.stringify(applied)} notes={data.block === "scatter" && "scatter" in data ? [scatterNote(data.scatter.version === 2), ...notes.calc] : notes.calc} sql={shown.displaySql ?? resp.displaySql} />
+                <HowComputed key={JSON.stringify(applied)} {...(unadjusted ? { flag: "neajustat" } : {})} notes={[...(adjusted ? [`Sume în ${REAL_UNIT}: fiecare an, adus la prețurile din ${PRICE_BASE_YEAR} cu indicele prețurilor de consum (INS, medie anuală).`] : []), ...(unadjusted ? ["Sumele acestui răspuns nu pot fi ajustate la inflație acum: sunt cele din SEAP."] : []), ...(data.block === "scatter" && "scatter" in data ? [scatterNote(data.scatter.version === 2), ...notes.calc] : notes.calc)]} sql={shown.displaySql ?? resp.displaySql} />
               </>;
             })()}
             {/* Z3-15: „Copiază linkul” is in „Trimite ▾”, „Exportă” in the head; the row stays for the AI mode's „Ajustează”. */}
@@ -2260,6 +2307,8 @@ function CountyValues({
   lens?: MapLensValue;
 }) {
   const metrics = countyMetrics({ counties, ...(local ? { local } : {}) }, lens, facts);
+  // With the sums adjusted, the largest record keeps its SEAP value and its share is left out (MapBlock.tsx).
+  const adjusted = useAdjustedReading();
   const lensColumn = lens === "value_per_capita" ? "Pe locuitor" : lens === "seat" ? "Firme din județ" : lens === "share" ? (spec.filters.adminName ? "Cota firmelor" : "Cota firmei") : null;
   const firm = mapFirm(spec);
   return (
@@ -2288,7 +2337,7 @@ function CountyValues({
               <td data-label="Înregistrări">{formatInt(r.count)}</td>
               {lensColumn && <td data-label={lensColumn}>{m?.metric !== null && m?.metric !== undefined ? `${metricWords(lens, m.metric)}${m.muted ? " ·" : ""}` : "—"}</td>}
               {!firm && <td data-label="Cel mai mare cumpărător">{f?.buyer ? <><EntityName id={f.buyer.id} role="authority">{f.buyer.name}</EntityName> · {formatShare(f.buyer.value / f.value)}</> : "—"}</td>}
-              <td data-label="Cea mai mare înregistrare">{f?.record ? `${formatRon(f.record.value)} · ${formatShare(f.record.value / f.value)}` : "—"}</td>
+              <td data-label="Cea mai mare înregistrare">{f?.record ? adjusted ? formatRon(f.record.value) : `${formatRon(f.record.value)} · ${formatShare(f.record.value / f.value)}` : "—"}</td>
               <td className="cq-map-src">
                 <button
                   type="button"

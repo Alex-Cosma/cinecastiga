@@ -29,6 +29,7 @@ import { cleanName, countyLabel } from "@/lib/format";
 import { titleName as tidyTitle } from "../../../../lib/tidy-name";
 import { peerEvidenceSpec, type PeerEvidenceSelection } from "@/lib/peers-evidence-shared";
 import { peerDomainLabel, peerPeriodLabel } from "@/lib/peers-shared";
+import { useSumMode } from "@/components/sums/sum-engine";
 import { domainName } from "@/lib/cpv-aliases";
 import { readableCpvName } from "@/lib/entity-summary";
 import { countyKey } from "@/lib/map-capita-shared";
@@ -412,7 +413,10 @@ export default function PeersExplorer({ entityId, entityName, titleName = entity
   const [rowsDrawn, setRowsDrawn] = useState(false);
   const pinned = useRef({ identity: initial.identity, checkpointId: initial.checkpointId });
   const listHeading = useRef<HTMLHeadingElement>(null);
-  const key = query({ entityId, role, ...request });
+  // Sums as SEAP states them or at the base year's prices (lib/sum-mode.ts): the same comparison, asked in the reading
+  // the header's switch shows. Not part of the address, of a copied link or of a saved comparison.
+  const sume = useSumMode() === "ajustat" ? "ajustat" : undefined;
+  const key = query({ entityId, role, ...request, sume });
   const data = state.data;
   const busy = pending || state.key !== key;
   const error = state.key === key ? state.error : "";

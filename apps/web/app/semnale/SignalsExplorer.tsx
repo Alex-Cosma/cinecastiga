@@ -18,6 +18,7 @@ import { COUNTIES } from "@/lib/counties";
 import { awardValueLabel, riskListLine, signalPeriodLabel } from "@/lib/risk-presentation";
 import { RISK_BAND_CLASS, RISK_BAND_WORD, RISK_CRITERIA, riskBand, riskPoints, riskScoreText, type RiskCriterion } from "@/lib/risk-score";
 import { cleanName, countyLabel, formatInt, formatRon } from "@/lib/format";
+import { StillStack, StillSum } from "@/components/still/Still";
 import { titleName } from "../../lib/tidy-name";
 import { keepTail } from "../../lib/keep-tail";
 import { countWords } from "@/lib/ask/answer-text";
@@ -281,7 +282,10 @@ export default function SignalsExplorer({ state, signals, risk, counts, distribu
     <p className="sr-only" role="status" aria-live="polite">{pending ? "" : error ? "Rezultatele nu s-au încărcat." : `${formatInt(total)} ${active.view === "cri" ? "entități" : "cazuri"}. Pagina ${state.page + 1}.`}</p>
     <section ref={resultsRef} className={`sg-results${update ? " sg-upd" : ""}${pending && !reshaping ? " g-stale" : ""}`} tabIndex={-1} aria-label="Rezultate" aria-busy={pending || undefined} data-chart>
       {reshaping ? <ResultsGhost state={requested}/> : error ? <div className="sg-empty" role="alert"><h3>Rezultatele nu s-au încărcat</h3><p>{error}</p><button className="sg-primary" onClick={() => { setRequested(state); startTransition(() => router.refresh()); }}>Reîncearcă</button></div> : <>
-        {active.view === "cri" && <><div className="sg-cri-overview"><div><h3>{active.role === "authority" ? countWords(distTotal - distNone, "instituție", "instituții") : countWords(distTotal - distNone, "firmă", "firme")} cu tipare</h3><p>{formatInt(distNone)} fără semnal în <span className="sg-keep">scor <InfoMark title="Ce se numără" text={`Din ${countWords(distTotal, "profil", "profiluri")} cu cel puțin 10 achiziții directe. Fără semnal în scor: niciun tipar, sau tipare care adună sub 10 puncte.`} /></span></p></div><div className="sg-histogram" aria-label="Profilurile pe intervale de risc">{bins.map(({ bin, n }, i) => <button key={bin} disabled={n === 0 && !binOn(bin)} onClick={() => navigate({ criteria: null, band: binOn(bin) ? null : { from: bin / 100, to: binTo(bin) / 100 } })} aria-pressed={binOn(bin)} aria-label={`Risc ${binLabel(bin)} din 100, ${countWords(n, "profil", "profiluri")}`}><span>{formatInt(n)}</span><span className={`sg-bar sg-bar-${riskBand(bin)} cm-y cm-tw`} style={{ height: `${Math.max(2, n / distMax * 70)}px`, "--i": i } as CSSProperties}/><span>{bin}<span className="sg-bin-to">–{bin === 90 ? 100 : binTo(bin) - 1}</span></span></button>)}</div></div><div className="sg-cri-controls">{/* Nothing chosen: the unpressed histogram says it (owner, 17 November 2026: no „Toate valorile riscului”). */}
+        {active.view === "cri" && <><div className="sg-cri-overview"><div><h3>{active.role === "authority" ? countWords(distTotal - distNone, "instituție", "instituții") : countWords(distTotal - distNone, "firmă", "firme")} cu tipare</h3><p>{formatInt(distNone)} fără semnal în <span className="sg-keep">scor {/* While the stored adjusted totals cannot be read, the list's values stay SEAP's: said in this explanation while the inflation adjustment is on (inside the tip: nothing is added to the page; owner, 10 December 2026). */}{risk && !risk.rowsReal
+            ? <StillSum nominal={<InfoMark title="Ce se numără" text={`Din ${countWords(distTotal, "profil", "profiluri")} cu cel puțin 10 achiziții directe. Fără semnal în scor: niciun tipar, sau tipare care adună sub 10 puncte.`} />}
+                real={<InfoMark title="Ce se numără" text={`Din ${countWords(distTotal, "profil", "profiluri")} cu cel puțin 10 achiziții directe. Fără semnal în scor: niciun tipar, sau tipare care adună sub 10 puncte. Valoarea din listă e cea din SEAP: neajustat.`} />} />
+            : <InfoMark title="Ce se numără" text={`Din ${countWords(distTotal, "profil", "profiluri")} cu cel puțin 10 achiziții directe. Fără semnal în scor: niciun tipar, sau tipare care adună sub 10 puncte.`} />}</span></p></div><div className="sg-histogram" aria-label="Profilurile pe intervale de risc">{bins.map(({ bin, n }, i) => <button key={bin} disabled={n === 0 && !binOn(bin)} onClick={() => navigate({ criteria: null, band: binOn(bin) ? null : { from: bin / 100, to: binTo(bin) / 100 } })} aria-pressed={binOn(bin)} aria-label={`Risc ${binLabel(bin)} din 100, ${countWords(n, "profil", "profiluri")}`}><span>{formatInt(n)}</span><span className={`sg-bar sg-bar-${riskBand(bin)} cm-y cm-tw`} style={{ height: `${Math.max(2, n / distMax * 70)}px`, "--i": i } as CSSProperties}/><span>{bin}<span className="sg-bin-to">–{bin === 90 ? 100 : binTo(bin) - 1}</span></span></button>)}</div></div><div className="sg-cri-controls">{/* Nothing chosen: the unpressed histogram says it (owner, 17 November 2026: no „Toate valorile riscului”). */}
           <span>{active.criteria !== null ? `${active.criteria} ${active.criteria === 1 ? "tipar" : "tipare"}` : active.band ? `Risc ${Math.round(active.band.from * 100)}–${Math.round(active.band.to * 100) >= 100 ? 100 : Math.round(active.band.to * 100) - 1}` : null}{(active.criteria !== null || active.band) && <button onClick={() => navigate({ criteria: null, band: null })}>Arată toate</button>}</span>{/* On a phone the cards have no head: one select, the direction in its words (UX audit Z6-20). */}
           <label className="sg-sort-phone">Ordonează <select value={`${active.sort}:${active.dir}`} onChange={e => { const [sort, dir] = e.target.value.split(":") as [RiskGroupSort, "asc" | "desc"]; navigate({ sort, dir }); }}>
             {sortOptions(active.sort, active.dir).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label></div></>}
@@ -302,7 +306,11 @@ export default function SignalsExplorer({ state, signals, risk, counts, distribu
         </>}
         {total > 0 ? <>
           {signals?.rows.map(signalRow)}
-          {risk?.rows.map((r, row) => {
+          {/* Both readings of the ranking are in the page when the stored adjusted totals can be read (lib/sum-mode.ts):
+              as in SEAP, and with each total at the base year's prices in the order that reading gives; the mark on
+              <html> shows one. They are laid out in the same place, so the list keeps its height when its rows differ
+              (owner, 10 December 2026: the page must not move). Scores, patterns and the filters are the same in both. */}
+          {risk && (risk.rowsReal ? [risk.rows, risk.rowsReal] : [risk.rows]).map((list, reading) => { const listed = list.map((r, row) => {
             const points = riskPoints(r.parts ?? {}, r.score);
             const parts = (Object.keys(points) as RiskCriterion[]).filter(c => (points[c] ?? 0) > 0).sort((a, b) => (points[b] ?? 0) - (points[a] ?? 0));
             const href = parts[0] ? caseUrl(parts[0], active.role, r.entityId) : `/entitati/${r.entityId}`;
@@ -317,7 +325,7 @@ export default function SignalsExplorer({ state, signals, risk, counts, distribu
               <div className="sg-score"><strong className={`cri-pill ${RISK_BAND_CLASS[riskBand(r.score)]}`}>{riskScoreText(r.score)}</strong><small>{RISK_BAND_WORD[riskBand(r.score)]}</small></div>
               <Link href={href} className="sg-open" aria-label={`Deschide tiparele: ${titleName(r.name)}`}><span aria-hidden="true">→</span></Link>
             </article>;
-          })}
+          }); return listed; }).reduce<ReactNode>((seap, real, k) => (k === 0 ? real : <StillStack key="readings" nominal={seap} real={real} />), null)}
           {toolbar(true)}</> : emptyState()}
       </>}
     </section>

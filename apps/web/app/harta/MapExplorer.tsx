@@ -30,7 +30,9 @@ import WorkLine from "../../components/motion/WorkLine";
 import { useChangedMark } from "../../components/motion/changed";
 import { EASE_CAMERA } from "../../components/motion/outline";
 import { chartPace } from "../../components/motion/pace";
-import { BEDS_YEAR, dotted as isDotted, figure, KIND_URL, mapMetric, PER_URL, perFromUrl, PUPILS_YEAR, shownMetric, type MapArea, type MapDataset, type MapCounts, type MapKind, type MapMetric, type MapOptions, type MapResponse } from "@/lib/map-capita-shared";
+import { BEDS_YEAR, dotted as isDotted, figure, KIND_URL, mapMetric, PER_URL, perFromUrl, PUPILS_YEAR, shownMetric, yearsPending, type MapArea, type MapDataset, type MapCounts, type MapKind, type MapMetric, type MapOptions, type MapResponse } from "@/lib/map-capita-shared";
+import { useSumMode } from "@/components/sums/sum-engine";
+import BothReadings from "@/components/discover/BothReadings";
 
 /*
  * "Hartă" (owner, 6 November 2026, "Harta și clasamentul"): what the local administrations contracted, on the map and
@@ -208,7 +210,7 @@ export default function MapExplorer({ initial }: { initial: Initial }) {
   const [arriving, setArriving] = useState(() => typeof window !== "undefined" && start.county !== null && peekMapArrival(start.county)
     && "startViewTransition" in document && !window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const [countyGeo, setCountyGeo] = useState<Record<string, CountyGeo>>({});
-  const [options, setOptions] = useState<MapOptions | null>(null);
+  const [bothOptions, setOptions] = useState<MapOptions | null>(null);
   const [national, setNational] = useState<{ key: string; data: MapResponse } | null>(null);
   // The county's numbers remember their county: another filter keeps them on screen, dimmed, until the new ones arrive.
   const [local, setLocal] = useState<{ key: string; county: string; data: MapResponse } | null>(null);
@@ -243,6 +245,14 @@ export default function MapExplorer({ initial }: { initial: Initial }) {
   const fromMap = useRef(false);
   const stageRef = useRef<HTMLDivElement>(null);
 
+  // Sums as in SEAP or adjusted for inflation (lib/sum-mode.ts; owner, 10 December 2026). Every answer comes with its
+  // twin at the base year's prices beside it (`both=1`: the server sums each year by its factor), and the page reads
+  // the one the reader chose: the tint, the ranking's order, the averages and the UAT's panel follow at once, with no
+  // request. Turning the adjustment must not move the page: no mark is added, and a sentence whose figure changes is
+  // laid out in both readings (BothReadings).
+  const adjusted = useSumMode() === "ajustat";
+  const reading = (answer: MapResponse): MapResponse => (adjusted && answer.real ? answer.real : answer);
+  const options = useMemo(() => (bothOptions && adjusted && bothOptions.real ? { ...bothOptions, ...bothOptions.real } : bothOptions), [bothOptions, adjusted]);
   const selection = useMemo(() => {
     const p = new URLSearchParams({ years: years === "all" ? "all" : years.join(","), cpv: cpv === "all" ? "all" : cpv.join(","), dataset, kind });
     if (sub) p.set("sub", "1");
@@ -270,7 +280,7 @@ export default function MapExplorer({ initial }: { initial: Initial }) {
   }, []);
   useEffect(() => {
     let live = true;
-    void fetch(`/api/map/options?kind=${kind}${sub ? "&sub=1" : ""}`).then((r) => r.json()).then((o: MapOptions) => { if (live) setOptions(o); }).catch(() => undefined);
+    void fetch(`/api/map/options?kind=${kind}${sub ? "&sub=1" : ""}&both=1`).then((r) => r.json()).then((o: MapOptions) => { if (live) setOptions(o); }).catch(() => undefined);
     return () => { live = false; };
   }, [kind, sub]);
   // The chosen county's UATs, once per county.
@@ -283,7 +293,7 @@ export default function MapExplorer({ initial }: { initial: Initial }) {
   useEffect(() => {
     const controller = new AbortController();
     const load = async (key: string, set: (v: { key: string; data: MapResponse }) => void) => {
-      const response = await fetch(`/api/map?${key}`, { signal: controller.signal });
+      const response = await fetch(`/api/map?${key}&both=1`, { signal: controller.signal });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error ?? "Harta nu s-a putut încărca.");
       set({ key, data: body as MapResponse });
@@ -395,9 +405,9 @@ export default function MapExplorer({ initial }: { initial: Initial }) {
 
   // Same areas, new numbers (a filter): the old ones stay, dimmed, with a floating status. Another level (a county
   // opened, the first load) has no numbers to dim: its ranking is a ghost of its rows (owner, 6 November 2026).
-  const nat = national?.data;
+  const nat = national ? reading(national.data) : undefined;
   const natStale = national !== null && national.key !== nationalKey;
-  const loc = county && local?.county === county ? local.data : null;
+  const loc = county && local?.county === county ? reading(local.data) : null;
   const level: MapResponse | null | undefined = county ? loc : nat;
   const stale = level ? (county ? local!.key !== localKey : natStale) : false;
   const areas = useMemo(() => level?.areas ?? [], [level]);
@@ -418,8 +428,9 @@ export default function MapExplorer({ initial }: { initial: Initial }) {
   const ranked = useMemo(() => [...areas].sort((a, b) => (figure(b, metric) ?? -1) - (figure(a, metric) ?? -1) || a.name.localeCompare(b.name, "ro")), [areas, metric]);
   const countyArea = county ? nat?.areas.find((a) => a.key === county) : undefined;
   const countyName = shape?.name ?? countyArea?.name ?? countyGeo[county ?? ""]?.name ?? "";
-  const average = (() => {
-    if (county) return fig(countyArea);
+  /** The lede's figure in one reading of the country's answer: the open county's, or the country's total or average. */
+  const averageIn = (nat: MapResponse | undefined): number | null => {
+    if (county) return fig(nat?.areas.find((a) => a.key === county));
     const known = (nat?.areas ?? []).filter((a) => fig(a) !== null && a.value !== null);
     if (metric === "value") return nat ? known.reduce((s, a) => s + (a.value ?? 0), 0) : null;
     if (metric === "perBed") {
@@ -432,7 +443,10 @@ export default function MapExplorer({ initial }: { initial: Initial }) {
     }
     const pop = known.filter((a) => a.denominator).reduce((s, a) => s + (a.denominator ?? 0), 0);
     return pop ? known.reduce((s, a) => s + (a.value ?? 0), 0) / pop : null;
-  })();
+  };
+  const average = averageIn(nat);
+  // The same figure as SEAP states the sums and adjusted: the lede is laid out in both.
+  const averageStated = averageIn(national?.data), averageReal = averageIn(national?.data.real ?? national?.data);
   /** A figure as the page writes it: lei per inhabitant or per bed in full, totals short ("1,6 mld."). */
   const say = (n: number) => (metric === "value" ? short(n) : int(n));
   const allYears = (options?.years ?? []).map((y) => y.year);
@@ -574,6 +588,11 @@ export default function MapExplorer({ initial }: { initial: Initial }) {
       : <p className="qb-pop-note">Niciun domeniu nu se potrivește.</p>}
   </>;
 
+  /** The lede in one reading: whose figure, the figure and its period; `shown` is the reading on screen (its figure is the one marked when it changes). */
+  const lede = (figure: number | null, shown: boolean) => <span className={natStale ? "g-stale" : undefined}>{dots
+    ? (county ? countyName : metric === "perBed" || metric === "perPupil" ? "Media țării" : "În total")
+    : county ? (county === "bucuresti" ? "București, cu primăria municipiului" : `${countyName}, cu consiliul județean`) : metric === "value" ? "În total" : "Media țării"}: <b ref={shown ? averageRef : undefined}>{figure !== null ? `${say(figure)} lei` : <G.Line inline w="4.6em" />}</b>{metric === "value" ? "" : ` ${UNIT[metric]}`}, {periodWords}{narrowWords}.</span>;
+
   return <div className="mx">
     {/* The page's two columns start here (owner, 26 November 2026): the title over the map, the figure's switch over
         the ranking; the filters below keep the same two columns (harta.css). */}
@@ -585,9 +604,9 @@ export default function MapExplorer({ initial }: { initial: Initial }) {
         : <h1>{metric === "value" ? (county ? `Lei contractați în ${countyName || "județ"}` : "Lei contractați, pe județe") : county ? `Lei pe locuitor în ${countyName || "județ"}` : "Lei pe locuitor, pe județe"}</h1>}
       {/* The figure, its period and only what the buttons do not say at once (Z4-21): the domains and the channel, which
           sit behind „Filtre” on phones. The whole sentence (who, period, domains) stays in the map's label. */}
-      <p className="mx-lede">{average !== null || !nat ? <span className={natStale ? "g-stale" : undefined}>{dots
-          ? (county ? countyName : metric === "perBed" || metric === "perPupil" ? "Media țării" : "În total")
-          : county ? (county === "bucuresti" ? "București, cu primăria municipiului" : `${countyName}, cu consiliul județean`) : metric === "value" ? "În total" : "Media țării"}: <b ref={averageRef}>{average !== null ? `${say(average)} lei` : <G.Line inline w="4.6em" />}</b>{metric === "value" ? "" : ` ${UNIT[metric]}`}, {periodWords}{narrowWords}.</span>
+      {/* Laid out in both readings of the sums, one over the other (BothReadings): a longer figure cannot wrap the
+          sentence onto a line the other reading lacks. */}
+      <p className="mx-lede">{average !== null || !nat ? <BothReadings nominal={lede(averageStated, !adjusted)} real={lede(averageReal, adjusted)} />
         : <>{whoWords}, {periodWords}{narrowWords}.</>}</p>
       </div>
       {/* The figure (owner, 26 November 2026): the total or the comparable one, beside the title it changes. Lei per bed
@@ -673,6 +692,8 @@ export default function MapExplorer({ initial }: { initial: Initial }) {
             {dots ? <DotCard a={shown} metric={metric} county={!county} schools={schools} />
               : <><AreaCard a={shown} metric={metric} />
             {sub && shown.subValue ? <span className="mx-card-sub">din care instituțiile lor: {short(shown.subValue)} lei</span> : null}</>}
+            {/* Only years whose annual index is not published yet: their sums stay as they are, said in the tip alone. */}
+            {adjusted && yearsPending(years) && <span className="mx-card-sub">{yearsWords(years, allYears)} · neajustat</span>}
             {!county && <span className="mx-card-go">Apasă: {kind === "local_admin" ? (shown.key === "bucuresti" ? "sectoarele" : `${NB("UAT-urile")} județului`) : hospitals ? "spitalele județului" : "școlile și grădinițele județului"} <Arrow /></span>}
             {county && !dots && byKey.has(shown.key) && <span className="mx-card-go">Apasă: {shown.perCapita === null ? "vecinii lui" : `fișa ${NB("UAT-ului")}`} <Arrow /></span>}
             {county && dots && shown.entityId && <span className="mx-card-go">Apasă: pagina {schools ? (/^gr[aă]din/i.test(shown.name) ? "grădiniței" : "școlii") : "spitalului"} <Arrow /></span>}

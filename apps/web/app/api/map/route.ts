@@ -12,7 +12,12 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   try {
-    const result = await getMap(parseMapSelection(new URL(request.url).searchParams));
+    const params = new URL(request.url).searchParams, selection = parseMapSelection(params);
+    // `both=1` (owner, 10 December 2026): the answer as SEAP states the sums with its twin at the base year's prices
+    // beside it (`real`), so the page turns the adjustment without a request and without moving.
+    const both = params.get("both") === "1" && !selection.adjusted;
+    const [stated, real] = await Promise.all([getMap(selection), both ? getMap({ ...selection, adjusted: true }) : null]);
+    const result = real ? { ...stated, real } : stated;
     return Response.json(result, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     if (error instanceof MapError) return Response.json({ error: error.message }, { status: error.status, headers: { "Cache-Control": "no-store" } });

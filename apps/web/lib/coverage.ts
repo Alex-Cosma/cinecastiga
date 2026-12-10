@@ -51,6 +51,19 @@ export interface Observation {
   title_classified_included_value?: string;
   unknown_competition?: string;
   unverified?: string;
+  /**
+   * The sums above at the base year's prices (owner, 10 December 2026): processing writes each as `<key>_real` beside
+   * the base year they were computed for. Read through lib/coverage-real.ts, which trusts them only for the base year
+   * the code has now; an inventory calculated before them has none. `value_cap` is a threshold and has no twin.
+   */
+  price_base_year?: string;
+  supplier_is_authority_value_real?: string;
+  above_value_cap_value_real?: string;
+  value_held_under_cap_value_real?: string;
+  above_value_cap_counted_value_real?: string;
+  winner_is_authority_value_real?: string;
+  title_classified_value_real?: string;
+  title_classified_included_value_real?: string;
   date_from: string | null;
   date_to: string | null;
   /** Audit F10: last day the stream is considered complete, computed nightly (see

@@ -1,3 +1,4 @@
+import { withAdjusted } from "../../../../lib/ask/adjusted";
 import { NextResponse } from "next/server";
 import { createDb, type DbSql } from "@seap/db";
 import { NEWER_VERSION_LINK, parseSpec, unimplementedSpecKeys, validateSpec, type AskSpec, type SpecError } from "@/lib/ask/spec";
@@ -41,6 +42,9 @@ function db(): DbSql {
   return g.__seapFacetSql;
 }
 
+/** The parts whose sums follow the answer's reading. */
+const ADJUSTED_PARTS: ReadonlySet<string> = new Set(["mix", "map", "podium", "locate", "network"]);
+
 export async function POST(req: Request) {
   let body: Record<string, unknown>;
   try {
@@ -58,7 +62,11 @@ export async function POST(req: Request) {
   if (localityError) return NextResponse.json({ ok: false, error: localityError }, { status: 400 });
   const signal = req.signal;
   try {
-    const result = await inFacetSlot<FacetCounts | LocateResult | MixResult | BarsResult | PodiumResult | PairResult | ComparePeersResult | NetworkFacts | RowsResult | MapFacts | ProfileFactsResult | FacetFailure>(signal, () => asked.part === "locate"
+    // The facts that state sums of the answer follow its reading (lib/ask/adjusted.ts): asked with `real: true`, they are
+    // computed at the base year's prices. The builder's windows, a bar's largest record and the rows' tags never are.
+    const adjusted = body.real === true && ADJUSTED_PARTS.has(asked.part);
+    const reading = <T,>(run: () => Promise<T>): Promise<T> => (adjusted ? withAdjusted(db(), run) : run());
+    const result = await inFacetSlot<FacetCounts | LocateResult | MixResult | BarsResult | PodiumResult | PairResult | ComparePeersResult | NetworkFacts | RowsResult | MapFacts | ProfileFactsResult | FacetFailure>(signal, () => reading<FacetCounts | LocateResult | MixResult | BarsResult | PodiumResult | PairResult | ComparePeersResult | NetworkFacts | RowsResult | MapFacts | ProfileFactsResult | FacetFailure>(() => asked.part === "locate"
       ? locate(db(), v, asked.q!, { signal })
       : asked.part === "rows" ? rowFacts(db(), v, asked.ids!, { signal })
       : asked.part === "profile" ? profileFacts(db(), v, asked.ids!)
@@ -69,7 +77,7 @@ export async function POST(req: Request) {
             : asked.part === "compare-peers" ? comparePeers(db(), v, { signal })
               : asked.part === "network" ? networkFacts(db(), v)
                 : asked.part === "podium" ? podiumFacts(db(), v, Array.isArray(body.ids) ? body.ids.map(String) : [], { signal })
-                : facetCounts(db(), v, asked.part, { signal }));
+                : facetCounts(db(), v, asked.part, { signal })));
     if ("timeout" in result) return NextResponse.json({ ok: false, timeout: true }, { headers: { "cache-control": "no-store" } });
     // A count that waits on the marts stage (PRECOMPUTE.md): the options without numbers, as past the limit.
     if ("precompute" in result) return NextResponse.json({ ok: false, timeout: true, precompute: result.precompute }, { headers: { "cache-control": "no-store" } });

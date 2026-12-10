@@ -5,6 +5,7 @@ import { canonicalEntityId } from "@seap/db";
 import { patternBinding } from "./radiografie-evidence";
 import { createDb, type DbSql } from "@seap/db";
 import { cleanName, formatRon } from "./format";
+import { PRICE_BASE_YEAR, priceFactorSql } from "./price-index";
 import { shortName, daysBetween } from "./radiografie-fmt";
 import { yearRange } from "./radiografie-view";
 import { daCeiling, daPurchaseType, type DaPurchaseType } from "@seap/domain";
@@ -37,28 +38,45 @@ const depColumns = (sql: DbSql) => sql`
   supplier_id::text id, supplier_name, county, is_foreign, v_here, v_total, n_auth, n_here, ns_here, nk_here,
   y0, y1, c_frame, c_plain, yrs, turn_win, ny_win, turn_last, emp_last, win_from, win_to,
   to_jsonb(sd) ->> 'da_here' da_here, to_jsonb(sd) ->> 'v_da' v_da, to_jsonb(sd) ->> 'n_da_here' n_da_here,
-  ${depAll(sql)} v_all`;
+  ${depAll(sql)} v_all,
+  v_here_real, da_here_real, v_all_real, v_total_real, v_da_real`;
 
-/** The authority's value over its suppliers, both channels: the denominator of „din autoritate”. */
-async function depAuthorityTotal(sql: DbSql, id: string): Promise<{ value: number; suppliers: number }> {
+/**
+ * The authority's value over its suppliers, both channels: the denominator of „din autoritate”. `valueReal` is the same
+ * sum at the base year's prices, from the twins processing stores beside each sum (`*_real`, migration 0126); `real`
+ * says whether they can be read: every row of the authority carries them for the base year the code has now
+ * (priceBaseCurrent). Otherwise (null from a deploy until the next processing run, or another base year) the relation
+ * stays on SEAP's sums and says „neajustat”.
+ */
+async function depAuthorityTotal(sql: DbSql, id: string): Promise<{ value: number; suppliers: number; valueReal: number; real: boolean }> {
   const [r] = (await sql`
-    select count(*)::int n, coalesce(sum(${depAll(sql)}), 0)::text v from marts.supplier_dependency sd where authority_id = ${id}
-  `) as unknown as { n: number; v: string }[];
-  return { value: num(r?.v), suppliers: num(r?.n) };
+    select count(*)::int n, coalesce(sum(${depAll(sql)}), 0)::text v, coalesce(sum(v_all_real), 0)::text v_real,
+      count(*) filter (where price_base_year is distinct from ${PRICE_BASE_YEAR} or v_all_real is null)::int stale
+    from marts.supplier_dependency sd where authority_id = ${id}
+  `) as unknown as { n: number; v: string; v_real: string; stale: number }[];
+  return { value: num(r?.v), suppliers: num(r?.n), valueReal: num(r?.v_real), real: num(r?.n) > 0 && num(r?.stale) === 0 };
 }
+
+/** A pair's value over both channels at the base year's prices (the twin of depAll). */
+const depAllReal = (sql: DbSql): Fragment => sql`sd.v_all_real`;
 
 const depWindow = (r: Record<string, unknown> | undefined) => ({ from: num(r?.["win_from"] ?? 2021), to: num(r?.["win_to"] ?? 2024) });
 
-function depRow(r: Record<string, unknown>, authTotal: number): DepRow {
+/**
+ * `adjusted`: the pair's sums, the firm's totals and the two shares at the base year's prices (the `*_real` twins;
+ * `authTotal` is then the authority's adjusted total). The contracts of the turnover window (cFrame, cPlain) and the
+ * ratio stay SEAP's in both readings: the turnover they are compared with has no adjusted reading (owner, 10 December 2026).
+ */
+function depRow(r: Record<string, unknown>, authTotal: number, adjusted = false): DepRow {
   const cFrame = num(r["c_frame"]),
     cPlain = num(r["c_plain"]);
   const turnWin = numOrNull(r["turn_win"]);
   const nyWin = num(r["ny_win"]);
   const c = cFrame + cPlain;
-  const here = num(r["v_here"]),
-    daHere = num(r["da_here"]),
-    all = num(r["v_all"]),
-    total = num(r["v_total"]);
+  const here = num(adjusted ? r["v_here_real"] : r["v_here"]),
+    daHere = num(adjusted ? r["da_here_real"] : r["da_here"]),
+    all = num(adjusted ? r["v_all_real"] : r["v_all"]),
+    total = num(adjusted ? r["v_total_real"] : r["v_total"]);
   return {
     id: String(r["id"]),
     name: cleanName(r["supplier_name"] as string | null),
@@ -68,7 +86,7 @@ function depRow(r: Record<string, unknown>, authTotal: number): DepRow {
     daHere,
     all,
     total,
-    daTotal: numOrNull(r["v_da"]),
+    daTotal: numOrNull(adjusted ? r["v_da_real"] : r["v_da"]),
     nAuth: num(r["n_auth"]),
     n: num(r["n_here"]),
     nDa: num(r["n_da_here"]),
@@ -88,7 +106,18 @@ function depRow(r: Record<string, unknown>, authTotal: number): DepRow {
     // both over contracts and direct acquisitions (owner, 2 November 2026).
     shareHere: authTotal > 0 ? all / authTotal : 0,
     shareLife: total > 0 ? Math.min(1, all / total) : 0,
+    real: adjusted,
   };
+}
+
+/**
+ * A supplier's row in the reading asked, carrying the same supplier in the other reading (`other`) when the stored
+ * twins can be read: the reader's chosen supplier then keeps its place in the panel when the inflation adjustment is
+ * turned, with its sums in the new reading at once (owner, 10 December 2026). Without the twins, the SEAP row alone.
+ */
+function depRowBoth(r: Record<string, unknown>, totals: { value: number; valueReal: number; real: boolean }, adjusted: boolean): DepRow {
+  const row = depRow(r, adjusted ? totals.valueReal : totals.value, adjusted);
+  return totals.real ? { ...row, other: depRow(r, adjusted ? totals.value : totals.valueReal, !adjusted) } : row;
 }
 
 export type DepSort = "value" | "here" | "life" | "recs" | "name";
@@ -100,6 +129,8 @@ export interface DepPage {
   /** every supplier of the authority */
   suppliers: number;
   win: { from: number; to: number };
+  /** The rows' sums and their order are at the base year's prices (asked for, and the twins could be read). */
+  real?: boolean;
 }
 
 /** A pair's records over both channels. */
@@ -130,26 +161,30 @@ export function radiografieSource(sql: DbSql, id: string): FilterSource {
  */
 export async function getRadiografieSuppliers(
   entityId: string,
-  q: { sort: DepSort; dir: "asc" | "desc"; page: number; filters: FilterState },
+  /** `adjusted`: sums at the base year's prices and the order by them (lib/sum-mode.ts); the filters, a value typed by the
+   *  reader among them, keep selecting on SEAP's values. */
+  q: { sort: DepSort; dir: "asc" | "desc"; page: number; filters: FilterState; adjusted?: boolean },
 ): Promise<DepPage> {
   const sql = db();
   const id = await canonicalEntityId(sql, /^\d+$/.test(entityId) ? entityId : "0");
   const authTotal = await depAuthorityTotal(sql, id);
+  const real = q.adjusted === true && authTotal.real;
   const [channel] = radiografieSource(sql, id).channels;
   // A filter no supplier can meet leaves the table empty, not unfiltered.
   const none: Fragment = sql`false`;
   const where = channelWhere(sql, channel!, q.filters) ?? none;
-  const key = q.sort === "life" ? sql`${depAll(sql)} / nullif(v_total, 0)`
+  const value = real ? depAllReal(sql) : depAll(sql);
+  const key = q.sort === "life" ? (real ? sql`sd.v_all_real / nullif(sd.v_total_real, 0)` : sql`${depAll(sql)} / nullif(v_total, 0)`)
     : q.sort === "recs" ? depRecords(sql)
       : q.sort === "name" ? sql`lower(supplier_name)`
-        : depAll(sql);
+        : value;
   const order = q.dir === "asc" ? sql`${key} asc nulls last` : sql`${key} desc nulls last`;
   const [count] = (await sql`select count(*)::int c from marts.supplier_dependency sd where ${where}`) as unknown as { c: number }[];
   const rows = (await sql`
     select ${depColumns(sql)} from marts.supplier_dependency sd where ${where}
     order by ${order}, supplier_id limit 10 offset ${(Math.max(1, q.page) - 1) * 10}
   `) as unknown as Record<string, unknown>[];
-  return { rows: rows.map((r) => depRow(r, authTotal.value)), total: num(count?.c), suppliers: authTotal.suppliers, win: depWindow(rows[0]) };
+  return { rows: rows.map((r) => depRowBoth(r, authTotal, real)), total: num(count?.c), suppliers: authTotal.suppliers, win: depWindow(rows[0]), real };
 }
 
 /** One funnel of the supplier table: the column's values among the suppliers the other filters keep. */
@@ -164,6 +199,8 @@ export interface RxProfile {
   name: string;
   county: string | null;
   totalContracts: number;
+  /** `totalContracts` at the base year's prices (lib/price-index.ts). */
+  totalContractsReal?: number;
   nContracts: number;
   nDas: number;
   firstYear: string | null;
@@ -204,6 +241,10 @@ export interface DepRow {
   ratio: number | null;
   shareHere: number;
   shareLife: number;
+  /** The row's sums and shares are at the base year's prices (lib/sum-mode.ts); false or absent: as SEAP states them. */
+  real?: boolean;
+  /** The same supplier in the other reading, when the stored adjusted sums can be read (depRowBoth). */
+  other?: DepRow;
 }
 
 export interface ElseRow {
@@ -280,6 +321,8 @@ export interface SliceRow {
 export interface RxData {
   profile: RxProfile;
   dep: DepRow[];
+  /** `dep` at the base year's prices, ranked by the adjusted value; null while the stored twins cannot be read. */
+  depReal?: DepRow[] | null;
   /** every supplier of the authority, both channels: the relation table pages through them */
   depSuppliers: number;
   patterns: PatternRow[];
@@ -307,7 +350,10 @@ export async function getRadiografie(entityId: string): Promise<RxData | null> {
     select ep.entity_id::text id, ep.name_display, ep.county, ep.n_contracts, ep.n_das,
            ep.total_ron_full, substr(ep.first_activity, 1, 4) y0, substr(ep.last_activity, 1, 4) y1,
            (select coalesce(sum(closing_value), 0) from marts.contract_transactions
-             where authority_id = ep.entity_id and closing_value > 0) total_contracts
+             where authority_id = ep.entity_id and closing_value > 0) total_contracts,
+           -- The same sum at the base year's prices (lib/price-index.ts), each contract by its own year.
+           (select coalesce(sum(closing_value * ${priceFactorSql(sql, sql`left(finalization_date, 4)`)}), 0) from marts.contract_transactions
+             where authority_id = ep.entity_id and closing_value > 0) total_contracts_real
     from marts.entity_profile ep
     where ep.entity_id = ${id} and ep.role = 'authority'
   `) as unknown as Record<string, unknown>[];
@@ -319,6 +365,7 @@ export async function getRadiografie(entityId: string): Promise<RxData | null> {
     name: cleanName(p["name_display"] as string | null),
     county: (p["county"] as string | null) ?? null,
     totalContracts,
+    totalContractsReal: num(p["total_contracts_real"] ?? p["total_contracts"]),
     nContracts: num(p["n_contracts"]),
     nDas: num(p["n_das"]),
     firstYear: (p["y0"] as string | null) ?? null,
@@ -333,7 +380,15 @@ export async function getRadiografie(entityId: string): Promise<RxData | null> {
     where authority_id = ${id} order by ${depAll(sql)} desc, supplier_id limit ${DEP_CHART_MAX}
   `) as unknown as Record<string, unknown>[];
   const win = depWindow(depRows[0]);
-  const dep: DepRow[] = depRows.map((r) => depRow(r, authTotal.value));
+  const dep: DepRow[] = depRows.map((r) => depRowBoth(r, authTotal, false));
+  // The same chart at the base year's prices (lib/sum-mode.ts): the largest by the adjusted value, which may be other
+  // suppliers. Null while the twins cannot be read (depAuthorityTotal): the chart then stays on SEAP's sums.
+  const depReal: DepRow[] | null = authTotal.real
+    ? ((await sql`
+        select ${depColumns(sql)} from marts.supplier_dependency sd
+        where authority_id = ${id} order by ${depAllReal(sql)} desc, supplier_id limit ${DEP_CHART_MAX}
+      `) as unknown as Record<string, unknown>[]).map((r) => depRowBoth(r, authTotal, true))
+    : null;
 
   // ── lot patterns + elsewhere
   const pr = (await sql`
@@ -492,6 +547,7 @@ export async function getRadiografie(entityId: string): Promise<RxData | null> {
   return {
     profile,
     dep,
+    depReal,
     depSuppliers: authTotal.suppliers,
     patterns,
     families,

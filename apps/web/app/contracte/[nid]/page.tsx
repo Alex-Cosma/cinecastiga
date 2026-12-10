@@ -13,7 +13,7 @@ import { getContractContext, tedNoticeUrl, tedPublicationNumber } from "@/lib/re
 import { CONTRACT_DATE_FLOOR } from "@seap/db";
 import { formatRon, formatRonFull, formatInt, formatCalendarDate, cleanName, countyLabel } from "@/lib/format";
 import { titleName } from "../../../lib/tidy-name";
-import { leiRounded } from "@/lib/lei";
+import { leiExact, leiRounded } from "@/lib/lei";
 import { awardValueLabel, noticeContractsNote } from "@/lib/risk-presentation";
 import { awardUrl } from "@/lib/elicitatie";
 import { contractValueState, kindLabel, lotTitle, meaningfulLot, procedureLabel, recordHeadline } from "@/lib/record-labels";
@@ -27,6 +27,8 @@ import Lei from "@/components/Lei";
 import InfoMark from "@/components/InfoMark";
 import { Facts, PartyList, RecordHead, RecordPage, RecordSection, SignalList, Sources, pairHref, pairLines, type ModePart, type Party, type RecordValue, type Source } from "@/components/record/Record";
 import RecordSums, { type SumRow } from "@/components/record/RecordSums";
+import RecordReal from "@/components/record/RecordReal";
+import { StillSum } from "@/components/still/Still";
 import SeapDetails from "@/components/record/SeapDetails";
 import { consortiumShareLabel } from "@/lib/consortium";
 import RecordTitle from "@/components/record/RecordTitle";
@@ -80,6 +82,19 @@ function valueLabel(c: ContractDetail, shown: boolean) {
 }
 
 /**
+ * The record's own value, wherever the page shows it (the head, its row in the sums table). One record keeps its SEAP
+ * value; with the inflation adjustment on, a value in lei with a plausible date and not in doubt is the trigger of its
+ * own explanation, „Ajustat la inflație: ≈ … lei 2025” with the exact sum where it has bani (owner, 10 December 2026:
+ * one way everywhere; lib/sum-mode.ts). Nothing is added to the page: the figure keeps its place and size.
+ */
+function ownValue(c: ContractDetail, currency: string): ReactNode {
+  return currency === "lei" && !heldByValue(c) && c.contractDate && c.contractDate >= CONTRACT_DATE_FLOOR
+    ? <RecordReal value={c.contractValueExact} date={c.contractDate} seap={<Lei value={c.contractValueExact!} unit={currency} />}
+        shown={leiRounded(c.contractValueExact, currency) ?? ""} exact={leiExact(c.contractValueExact, currency)} />
+    : <Lei value={c.contractValueExact!} unit={currency} />;
+}
+
+/**
  * The head's figure. A value SEAP gives in another currency, without a confirmed rate, is published but never converted
  * (contract-money: "foreign legacy values … never guessed"): it is named so, not "nepublicată" (UX audit Z7-valuta).
  * A missing value is said in words in body type, never as a figure, and without a note on a currency it does not have
@@ -94,7 +109,8 @@ function headValue(c: ContractDetail, currency: string, sumsSayTotals: boolean):
   const totals = said(totalsNote(c));
   const state = contractValueState(c);
   if (state === "amount") return {
-    amount: <Lei value={c.contractValueExact!} unit={currency} />, label: valueLabel(c, true), notes: [moneyNote(c), totals],
+    amount: ownValue(c, currency),
+    label: valueLabel(c, true), notes: [moneyNote(c), totals],
     // Owner, 26 November 2026: the words are written out here, above the source's value, which stays as published.
     ...(heldByValue(c) ? { flag: <p className="value-held-label"><ValueHeldIcon />{VALUE_HELD_TITLE}</p> } : {}),
   };
@@ -190,8 +206,10 @@ export default async function ContractPage({ params, searchParams }: { params: P
         lines: [
           multiWinner && w.shareRonExact != null && // The amount first, so no colon follows the "?" (polish, 20 November 2026).
             <><Lei value={w.shareRonExact} />{splitLabel ? ` (${splitLabel})` : ""} · <Term hold="line" tip id="consortiu">cotă estimată</Term></>,
+          // Several records are a sum, which follows the inflation adjustment (lib/sum-mode.ts); one record keeps its value.
           c.authority && others > 0 && <a href={pairHref({ id: c.authority.entityId, name: cleanName(c.authority.name) }, { id: w.entityId, name: cleanName(w.name) })}>
-            Încă {others === 1 ? "o înregistrare" : countWords(others, "înregistrare", "înregistrări")} cu instituția · {formatRon(pair!.history.totalRon)}</a>,
+            Încă {others === 1 ? "o înregistrare" : countWords(others, "înregistrare", "înregistrări")} cu instituția · {others === 1 ? formatRon(pair!.history.totalRon)
+              : <StillSum nominal={formatRon(pair!.history.totalRon)} real={formatRon(pair!.history.totalRonReal ?? pair!.history.totalRon)} />}</a>,
           ...pairLines(pair),
           c.winnerIsAuthority && <span className="warn">E chiar instituția: neconcordanță în sursă. Verifică furnizorul real în SEAP.</span>,
         ],
@@ -212,7 +230,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
   if (award) sums.push({ key: "aw", label: <>Atribuită în anunț <Term tip id="valoare-atribuita" /></>, scope: <>toate cele {noticeHref ? <Link prefetch={false} href={noticeHref}>{noticeRecords}</Link> : noticeRecords}</>, value: fx(award) });
   const own = c.financialKind === "framework" ? "Acest acord-cadru: plafonul" : c.financialKind === "calloff" ? "Această comandă" : c.financialKind === "amendment" ? "Acest act adițional" : "Acest contract";
   sums.push({ key: "own", main: true, label: own, scope: c.financialKind === "framework" ? "separat de totaluri" : c.financialKind === "amendment" ? "nu se adaugă la totaluri" : null,
-    value: c.contractValueExact != null ? <Lei value={c.contractValueExact} unit={currency} /> : <span className="record-quiet">{contractValueState(c) === "foreign" ? "în valută, neconvertită" : "nepublicată"}</span> });
+    value: c.contractValueExact != null ? ownValue(c, currency) : <span className="record-quiet">{contractValueState(c) === "foreign" ? "în valută, neconvertită" : "nepublicată"}</span> });
   let sumsNote: ReactNode = null;
   if (fw) {
     const times = overCeiling(fw.declaredRon, fw.ceilingRon, fw.topRon), reduced = countedBelow(fw.calloffsRon, fw.declaredRon);

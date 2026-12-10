@@ -153,6 +153,8 @@ export function splitLine(reading: TourReading): string {
 
 /** Seen, skipped or finished: kept in this browser, in localStorage and in a cookie (either may be blocked). */
 export const TOUR_SEEN_KEY = "cc-tour";
+/** The tour says when it closed, so the header's first-visit question can appear without a reload (components/tour/TourGate.tsx). */
+export const TOUR_CLOSED_EVENT = "cc:tour-closed";
 export const TOUR_SEEN_COOKIE = "cc_tour";
 /** The question handed to the home page's search field when the tour ends on another page. */
 export const TOUR_QUERY_KEY = "cc-tour-query";

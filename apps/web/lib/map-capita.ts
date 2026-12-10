@@ -2,10 +2,11 @@ import { createDb, type DbSql } from "@seap/db";
 import { COUNTIES } from "./counties";
 import { domainName } from "./cpv-aliases";
 import { COUNTY_POPULATION, PER_CAPITA_SOURCE, martsCounty, readPerCapitaPopulations } from "./ask/per-capita";
+import { priceFactorSql } from "./price-index";
 import catalog from "./reference/population-rpl2021.json" with { type: "json" };
 import geo from "./reference/uat-geo.json" with { type: "json" };
 import {
-  areaOf, counted, countyKey, lei, MapError, mapMetric, perCapita, rowSelected, sumByInstitution, withSubValue,
+  areaOf, counted, countyKey, lei, MapError, mapMetric, perCapita, rowSelected, rowsAtBasePrices, sumByInstitution, withSubValue,
   type MapArea, type MapCounts, type MapInstitution, type MapKind, type MapOptions, type MapResponse, type MapRow, type MapSelection, type MapUatResponse,
 } from "./map-capita-shared";
 import { BEDS_SOURCE, countyHospitals, hospitalCounties, hospitalNames, loadHospitals, type HospitalData, type ReadRows } from "./map-hospitals";
@@ -136,6 +137,19 @@ export async function readMapSchools(sql: DbSql = db()): Promise<SchoolData> {
 /** Tests: read again. */
 export function forgetMapKind(): void { cached = null; cachedHospitals = null; cachedSchools = null; }
 
+/**
+ * A kind's data with its rows at the base year's prices when the selection asks for them (owner, 10 December 2026;
+ * lib/price-index.ts): every sum of the map, its panel and its filters is made of these rows, so all of them follow.
+ * Computed once for each build's rows.
+ */
+const adjustedRows = new WeakMap<object, MapRow[]>();
+function priced<T extends { rows: MapRow[] }>(data: T, s: Pick<MapSelection, "adjusted">): T {
+  if (!s.adjusted) return data;
+  let rows = adjustedRows.get(data);
+  if (!rows) adjustedRows.set(data, rows = rowsAtBasePrices(data.rows));
+  return { ...data, rows };
+}
+
 const NOTES = {
   population: `Populația: ${PER_CAPITA_SOURCE}.`,
   geometry: "Limitele UAT: ANCPI, 07.03.2024, și denumirile INS SIRUTA s1 2026 (data.gov.ro, CC BY 4.0), simplificate.",
@@ -239,7 +253,7 @@ export async function getMap(s: MapSelection): Promise<MapResponse> {
   const metric = mapMetric(s);
   if (s.kind === "hospitals") {
     const sql = db();
-    const data = await readMapHospitals(sql);
+    const data = priced(await readMapHospitals(sql), s);
     // Inside a county: its hospitals, with their current names (owner, 8 November 2026: the list beside the map).
     const areas = s.level === "county" ? hospitalCounties(data, s, COUNTY_LIST, metric === "perBed")
       : countyHospitals(data, s, s.county!, metric === "perBed", await hospitalNames(sql, data));
@@ -251,7 +265,7 @@ export async function getMap(s: MapSelection): Promise<MapResponse> {
   }
   if (s.kind === "schools") {
     const sql = db();
-    const data = await readMapSchools(sql);
+    const data = priced(await readMapSchools(sql), s);
     // Inside a county: its schools, with their current names (owner, 8 November 2026: as the hospitals).
     const areas = s.level === "county" ? schoolCounties(data, s, COUNTY_LIST, metric === "perPupil")
       : countySchools(data, s, s.county!, metric === "perPupil", await schoolNames(sql, data, s.county!));
@@ -261,7 +275,7 @@ export async function getMap(s: MapSelection): Promise<MapResponse> {
       source: data.source, metric, notes: SCHOOL_NOTES,
     };
   }
-  const data = await readMapKind();
+  const data = priced(await readMapKind(), s);
   const { areas, city, council } = s.level === "county" ? { areas: countyAreas(data, s), city: null, council: null } : uatAreas(data, s, s.county!);
   const all = city ? [...areas, city] : areas;
   return {
@@ -311,10 +325,14 @@ const KINDS: MapOptions["kinds"] = [
   { key: "schools", label: "Școli și grădinițe publice", levels: ["county", "uat"] },
 ];
 
-/** The filters' choices for a kind (the administrations with their institutions or without): its years and CPV divisions with their totals. */
-export async function getMapOptions(kind: MapKind = "local_admin", withInstitutions = false): Promise<MapOptions> {
+/**
+ * The filters' choices for a kind (the administrations with their institutions or without): its years and CPV divisions
+ * with their totals, at the base year's prices when `adjusted`.
+ */
+export async function getMapOptions(kind: MapKind = "local_admin", withInstitutions = false, adjusted = false): Promise<MapOptions> {
   const sql = db();
-  const [data, official] = await Promise.all([kind === "hospitals" ? readMapHospitals(sql) : kind === "schools" ? readMapSchools(sql) : readMapKind(sql), divisionNames(sql)]);
+  const [read, official] = await Promise.all([kind === "hospitals" ? readMapHospitals(sql) : kind === "schools" ? readMapSchools(sql) : readMapKind(sql), divisionNames(sql)]);
+  const data = priced(read, { adjusted });
   const years = new Map<string, { value: number; records: number }>(), cpv = new Map<string, { value: number; records: number }>();
   const undated = { value: 0, records: 0 };
   const kept = kind === "local_admin" ? (data as KindData).institutions.map((inst) => counted(inst, { withInstitutions })) : null;
@@ -344,7 +362,8 @@ export async function getMapUat(s: MapSelection, siruta: number): Promise<MapUat
   if (!unit) throw new MapError("UAT-ul nu există.", 404);
   const county = COUNTY_BY_KEY.get(unit.county)!;
   const sql = db();
-  const [data, official] = await Promise.all([readMapKind(sql), divisionNames(sql)]);
+  const [read, official] = await Promise.all([readMapKind(sql), divisionNames(sql)]);
+  const data = priced(read, s);
   const { areas } = uatAreas(data, s, unit.county);
   const area = areas.find((a) => a.key === String(siruta))!;
   const ranked = areas.filter((a) => a.perCapita !== null).sort((a, b) => b.perCapita! - a.perCapita!);
@@ -381,8 +400,10 @@ export async function getMapUat(s: MapSelection, siruta: number): Promise<MapUat
   const townHalls = listed((i) => data.institutions[i]!.parent === undefined);
   // With the institutions: the town hall's own, those with a value in the selection (owner, 8 November 2026).
   const institutions = listed((i) => data.institutions[i]!.parent !== undefined).filter((x) => x.value > 0);
+  // At the base year's prices the largest suppliers are those of the adjusted sums: each record by its year's factor.
+  const supplierValue = s.adjusted ? sql`x.v * ${priceFactorSql(sql, sql`substr(x.d, 1, 4)`)}` : sql`x.v`;
   const suppliers = ids.length ? (await sql`
-    select x.supplier_id::text id, e.name_display name, sum(x.v)::float8 value, count(*)::int records from (
+    select x.supplier_id::text id, e.name_display name, sum(${supplierValue})::float8 value, count(*)::int records from (
       select supplier_id, closing_value v, finalization_date d, cpv_code c from marts.da_transactions
         where authority_id = any(${sql.array(ids)}::bigint[]) and closing_value > 0 and closing_value <= 2000000 and supplier_id is not null and ${s.dataset !== "contracts"}
       union all

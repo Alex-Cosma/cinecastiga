@@ -28,6 +28,7 @@ import { useChartMotion } from "./answer/chart-motion";
 import { MAX_FACTS } from "./answer/RowFacts";
 import { completIf, networkOrderAtDefault } from "./esential";
 import "./relations.css";
+import { useSourceOf } from "./answer/reading";
 
 /*
  * The network's answer (plan §4.8 P6–P8; final network §3–§4; kit §6
@@ -64,11 +65,13 @@ export default function NetworkAnswer({ data, spec, conditions = [], onList, onO
   const [chart, setChart] = useState(false);
   // A disc of the chart picks its partner's row: the row holds its name (the page), its records and its "⋯".
   const [picked, setPicked] = useState<string | null>(null);
-  useEffect(() => { setExtra(0); setPicked(null); }, [data, list, spec.network?.order, spec.network?.show]);
+  // The same answer in its other reading (the inflation switch) keeps the rows shown and the partner picked.
+  const basis = useSourceOf(data);
+  useEffect(() => { setExtra(0); setPicked(null); }, [basis, list, spec.network?.order, spec.network?.show]);
   const listRef = useRef<HTMLDivElement>(null);
   const page = networkPage(data, spec, list, extra);
   const last = bandLast(data);
-  const views = page.rows.map((row) => networkRowView(row, data, list, last));
+  const views = page.rows.map((row) => networkRowView(row, data, list, last, basis));
   const summary = networkSummary(own, page.shownValue, page.shown);
   const empty = networkEmpty(data, list);
   const noun = partnerNoun(data);

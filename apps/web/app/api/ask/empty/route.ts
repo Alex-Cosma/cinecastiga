@@ -4,6 +4,7 @@ import { NEWER_VERSION_LINK, validateSpec } from "../../../../lib/ask/spec";
 import { localityScopeError } from "../../../../lib/ask/question-ui";
 import { emptyHints } from "../../../../lib/ask/empty-hints";
 import { queryFailureResponse } from "../../../../lib/api-error";
+import { withAdjusted } from "../../../../lib/ask/adjusted";
 
 /**
  * POST /api/ask/empty — what an empty answer can still say (lib/ask/empty-hints.ts): { spec } →
@@ -29,7 +30,8 @@ export async function POST(req: Request) {
   const localityError = localityScopeError(v);
   if (localityError) return NextResponse.json({ ok: false, error: localityError }, { status: 400 });
   try {
-    const hints = await emptyHints(db(), v, { signal: req.signal });
+    // With `real: true` the wider categories' sums are at the base year's prices (lib/ask/adjusted.ts), as the page reads.
+    const hints = body.real === true ? await withAdjusted(db(), () => emptyHints(db(), v, { signal: req.signal })) : await emptyHints(db(), v, { signal: req.signal });
     return NextResponse.json({ ok: true, ...hints }, { headers: { "cache-control": "no-store" } });
   } catch (e) {
     return queryFailureResponse("api/ask/empty", e, { timeout: "Nu am putut căuta categoriile apropiate acum.", failure: "Nu am putut căuta categoriile apropiate acum." });

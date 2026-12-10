@@ -2,7 +2,8 @@ import {seedVerifiedIdentity} from '../test/contract-identity-fixture.js';
 import {approveContractIdentities} from './approve-contract-identities.js';
 import { afterAll, describe, expect, it } from "vitest";
 import { AGG_MAP_COUNTY_SEAT_COLUMNS, buildAskRollups, contractKindFromTitle, contractWinnerIsAuthority, createDb, cuiCorroborated, readContractIdentityQuality, TRANSACTION_MART_BUILD_INDEXES, TRANSACTION_MART_INDEXES, type DbSql } from "@seap/db";
-import { DA_CEILING_SEED_ROWS } from "@seap/domain";
+import { DA_CEILING_SEED_ROWS, PRICE_BASE_YEAR, PRICE_FACTORS } from "@seap/domain";
+import { validatePriceTwins } from "../monitoring/price-twins.js";
 import { runMarts } from "./marts.js";
 import { applyFirmRegistry, onrcRegistration } from "./firm-registry.js";
 import { runFlags } from "../flags/build.js";
@@ -297,6 +298,120 @@ describe("runMarts canonical totals (isolated rollback fixture)", () => {
     })).rejects.toBe(rollback);
     expect(await sql`select nspname from pg_namespace where nspname like ${`${prefix}_%`}`).toHaveLength(0);
   }, 30_000);
+  // „Ajustare la inflație” (owner, 10 December 2026): the three marts that keep no year store each of their sums also
+  // at the base year's prices (price-real.ts), each record by its own Romanian calendar year, and the publication
+  // checks (monitoring/price-twins.ts) recompute every stored twin from the rollup by year.
+  it("stores the sums of the marts without years also at the base year's prices, and the publication check catches a wrong twin", async () => {
+    const prefix = `price_twins_fixture_${process.pid}_${Date.now()}`;
+    const rollback = Error("rollback price twins fixture");
+    // The numeric factor a query applies to a year; 1 for the base year, the year in progress and no year.
+    const f = (year: number) => Number((PRICE_FACTORS.find(([y]) => y === year)?.[1] ?? 1).toFixed(6));
+    const lei = (n: number) => Math.round(n * 100) / 100;
+    const pending = PRICE_BASE_YEAR + 1;
+    await expect(sql.begin(async tx => {
+      await tx`select set_config('TimeZone', 'UTC', true)`;
+      for (const [schema, names] of Object.entries(tables)) {
+        await tx.unsafe(`create schema ${prefix}_${schema}`);
+        for (const table of [...names, ...(schema === "marts" ? ["entity_flags", "flag_instances"] : [])])
+          await tx.unsafe(`create table ${prefix}_${schema}.${table} as table ${schema}.${table} with no data`);
+      }
+      const [view] = await tx`select pg_get_viewdef('marts.signal_lookup'::regclass, true) definition`;
+      await tx.unsafe(`create materialized view ${prefix}_marts.signal_lookup as ${String(view!.definition).replace(/;\s*$/, "").replace(/\b(core|marts|reference|raw)\./g, `${prefix}_$1.`)} with no data`);
+      const q = isolatedSql(tx as unknown as DbSql, prefix);
+      for (const threshold of DA_CEILING_SEED_ROWS) {
+        await q`insert into core.risk_thresholds (key,valid_from,valid_to,value_num,note)
+          values (${threshold.key},${threshold.validFrom + "T00:00:00Z"},${threshold.validTo ? threshold.validTo + "T00:00:00Z" : null},${threshold.valueNum},'fixture')`;
+      }
+      await q`insert into core.entities(id,name_display) values(1,'Autoritate'),(2,'Furnizor'),(3,'Alt furnizor')`;
+      // 1: an old year. 2: 31 December 2024 22:30 UTC is 1 January 2025 in Romania, so it is a sum of 2025.
+      // 3: the year in progress, unadjusted. 4: no date, unadjusted. 5: over 2 mil. lei, in no total.
+      // 6: the authority recorded as its own supplier (the inventory's sum; in the authority's total only).
+      await q`insert into core.direct_acquisitions(id,sicap_da_id,authority_entity_id,supplier_entity_id,state,closing_value,publication_date,finalization_date) values
+        (1,100060401,1,2,'Oferta acceptata',1000,'2019-03-01T08:00:00Z','2019-03-05T08:00:00Z'),
+        (2,100060402,1,2,'Oferta acceptata',200.5,'2024-12-30T08:00:00Z','2024-12-31T22:30:00Z'),
+        (3,100060403,1,3,'Oferta acceptata',300,${`${pending}-06-10T08:00:00Z`},${`${pending}-06-15T08:00:00Z`}),
+        (4,100060404,1,2,'Oferta acceptata',50,'2023-05-01T08:00:00Z',null),
+        (5,100060405,1,2,'Oferta acceptata',3000000,'2019-04-01T08:00:00Z','2019-04-05T08:00:00Z'),
+        (6,100060406,1,1,'Oferta acceptata',400,'2019-05-01T08:00:00Z','2019-05-05T08:00:00Z')`;
+      await q`insert into core.awards(id,ca_notice_id,notice_no,authority_entity_id,state_date) values(1,100,'CAN-REAL',1,'2019-01-10')`;
+      await q`insert into core.contracts(id,ca_notice_contract_id,ca_notice_id,contract_no,contract_date,contract_value,currency,title) values
+        (1,104222221,100,'1','2019-06-01T10:00:00Z',10000,'RON','Furnizare motorină'),
+        (2,104222222,100,'2','2024-06-01T10:00:00Z',500,'RON','Servicii de pază')`;
+      await q`insert into core.contract_winners(contract_id,entity_id) values(1,2),(2,3)`;
+      await runMarts(q);
+      await runFlags(q);
+      await runFlagMarts(q);
+      await runRadiografieMarts(q);
+      await q`alter table marts.data_coverage add primary key (dataset)`;
+      await runCoverage(q);
+
+      // The risk profiles: the same acquisitions as total_ron, each by its own year.
+      expect((await q`select entity_id::int e, role, total_ron::float8 v, total_ron_real::float8 r, price_base_year y from marts.entity_flags order by 1, 2`)
+        .map(r => [r.e, r.role, r.v, r.r, r.y])).toEqual([
+          [1, "authority", 1950.5, lei(1000 * f(2019) + 200.5 * f(2025) + 300 * f(pending) + 50 + 400 * f(2019)), PRICE_BASE_YEAR],
+          [2, "supplier", 1250.5, lei(1000 * f(2019) + 200.5 * f(2025) + 50), PRICE_BASE_YEAR],
+          [3, "supplier", 300, lei(300 * f(pending)), PRICE_BASE_YEAR],
+        ]);
+      // The relation: contracts and direct acquisitions, the pair's and the firm's.
+      expect((await q`select supplier_id::int s, v_here::float8 vh, v_here_real::float8 vhr, da_here::float8 dh, da_here_real::float8 dhr,
+          v_all_real::float8 var, v_total_real::float8 vtr, v_da_real::float8 vdr, (c_frame_real + c_plain_real)::float8 window_real,
+          (c_frame + c_plain)::float8 window_sum, win_from, win_to, price_base_year y
+        from marts.supplier_dependency where authority_id = 1 order by 1`).map(r => ({ ...r }))).toEqual([2, 3].map(s => {
+          const contract = s === 2 ? 10000 * f(2019) : 500 * f(2024), nominal = s === 2 ? 10000 : 500;
+          const direct = s === 2 ? 1000 * f(2019) + 200.5 * f(2025) + 50 : 300 * f(pending);
+          return expect.objectContaining({ s, vh: nominal, vhr: lei(contract), dh: s === 2 ? 1250.5 : 300, dhr: lei(direct),
+            var: lei(lei(contract) + lei(direct)), vtr: lei(contract + direct), vdr: lei(direct), y: PRICE_BASE_YEAR });
+        }));
+      // The window's sums follow the same rule: whatever the window holds of the pair's contracts, at their years' factors.
+      for (const row of await q`select supplier_id::int s, (c_frame + c_plain)::float8 w, (c_frame_real + c_plain_real)::float8 wr, win_from, win_to
+        from marts.supplier_dependency where authority_id = 1`) {
+        const year = row.s === 2 ? 2019 : 2024, inside = year >= row.win_from && year <= row.win_to;
+        expect([row.s, row.w, row.wr]).toEqual([row.s, inside ? (row.s === 2 ? 10000 : 500) : 0, inside ? lei((row.s === 2 ? 10000 : 500) * f(year)) : 0]);
+      }
+      // The inventory: twins beside the sums, as exact strings of at most 2 decimals, and the base year.
+      const inventory = Object.fromEntries((await q`select dataset, observation from marts.data_coverage where dataset in ('da','contracts')`).map(r => [r.dataset, r.observation]));
+      expect(inventory["da"]).toMatchObject({ price_base_year: String(PRICE_BASE_YEAR), supplier_is_authority_value: "400",
+        supplier_is_authority_value_real: String(lei(400 * f(2019))) });
+      expect(inventory["contracts"]).toMatchObject({ price_base_year: String(PRICE_BASE_YEAR),
+        title_classified_value: "10500", title_classified_value_real: String(lei(10000 * f(2019) + 500 * f(2024))),
+        title_classified_included_value: "10500", title_classified_included_value_real: String(lei(10000 * f(2019) + 500 * f(2024))),
+        above_value_cap_value: "0", above_value_cap_value_real: "0", above_value_cap_counted_value_real: "0",
+        value_held_under_cap_value_real: "0", winner_is_authority_value_real: "0" });
+
+      // The publication checks: every twin agrees with the rollup by year.
+      const verdicts = async (flagMartsRebuilt: boolean) => Object.fromEntries((await validatePriceTwins(q, { flagMartsRebuilt })).map(c => [c.check, c.passed]));
+      const allPass = { price_twins_supplier_dependency: true, price_twins_entity_flags: true, price_twins_coverage: true };
+      expect(await verdicts(true)).toEqual(allPass);
+      expect(await verdicts(false)).toEqual(allPass);
+      // One ban off is caught, on the pair's sum, on the firm's sum and on a profile.
+      await q`update marts.supplier_dependency set da_here_real = da_here_real + 0.01, v_all_real = v_all_real + 0.01 where supplier_id = 2`;
+      expect(await verdicts(true)).toMatchObject({ price_twins_supplier_dependency: false });
+      await q`update marts.supplier_dependency set da_here_real = da_here_real - 0.01, v_all_real = v_all_real - 0.01 where supplier_id = 2`;
+      await q`update marts.supplier_dependency set v_total_real = v_total_real - 0.01 where supplier_id = 3`;
+      expect(await verdicts(true)).toMatchObject({ price_twins_supplier_dependency: false });
+      await q`update marts.supplier_dependency set v_total_real = v_total_real + 0.01 where supplier_id = 3`;
+      expect(await verdicts(true)).toEqual(allPass);
+      await q`update marts.entity_flags set total_ron_real = total_ron_real + 0.01 where entity_id = 2`;
+      expect(await verdicts(true)).toMatchObject({ price_twins_entity_flags: false });
+      // A run that did not rebuild the profiles cannot recompute them: there only the factor bounds hold.
+      expect(await verdicts(false)).toMatchObject({ price_twins_entity_flags: true });
+      await q`update marts.entity_flags set total_ron_real = total_ron * 3 where entity_id = 2`;
+      expect(await verdicts(false)).toMatchObject({ price_twins_entity_flags: false });
+      // Profiles kept from a build with another base year (the index gained a year since): a daily run passes and
+      // reports them as not trusted; a run that rebuilt them must have stamped the code's base year.
+      await q`update marts.entity_flags set price_base_year = ${PRICE_BASE_YEAR - 1}`;
+      const [retained] = (await validatePriceTwins(q, { flagMartsRebuilt: false })).filter(c => c.check === "price_twins_entity_flags");
+      expect(retained).toMatchObject({ passed: true, details: { trusted: false } });
+      expect(await verdicts(true)).toMatchObject({ price_twins_entity_flags: false });
+      // Two base years among the profiles is never a state a build leaves.
+      await q`update marts.entity_flags set price_base_year = ${PRICE_BASE_YEAR} where entity_id = 1`;
+      expect(await verdicts(false)).toMatchObject({ price_twins_entity_flags: false });
+      await q`update marts.data_coverage set observation = observation || '{"supplier_is_authority_value_real":"1"}' where dataset = 'da'`;
+      expect(await verdicts(false)).toMatchObject({ price_twins_coverage: false });
+      throw rollback;
+    })).rejects.toBe(rollback);
+    expect(await sql`select nspname from pg_namespace where nspname like ${`${prefix}_%`}`).toHaveLength(0);
+  }, 60_000);
   // Regression (audit F08, 21 Oct 2026): contracts without an archived SEAP type are
   // typed by their title, which misses about a third of known frameworks; the
   // inventory did not say how many contracts or how much value rested on that rule.

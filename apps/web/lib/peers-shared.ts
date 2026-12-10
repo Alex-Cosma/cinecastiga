@@ -10,6 +10,8 @@ export interface PeerInput {
   entityId: string; role: ConnectionRole; dataset: Dataset; year?: PeerYear; cpv?: string; county?: string; page: number;
   identity?: string; checkpointId?: string;
   method?: PeerMethod; populationVersion?: string; members?: PeerSelectionMember[];
+  /** Sums at the base year's prices (lib/price-index.ts): totals, means, medians and ranks read the adjusted value. Not part of a saved comparison. */
+  sume?: "ajustat";
 }
 export type PeerMethod = "population" | "activity" | "manual";
 export interface PeerSelectionMember { id: string; identity: string }

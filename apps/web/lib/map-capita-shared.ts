@@ -9,6 +9,7 @@
  * its town hall. Values are contracted values (Ask's population: accepted DAs up to 2,000,000 lei and contract
  * allocations), never payments.
  */
+import { priceFactor, priceYearPending } from "./price-index";
 
 export type MapLevel = "county" | "uat";
 export type MapDataset = "all" | "da" | "contracts";
@@ -75,6 +76,11 @@ export interface MapSelection {
    * other kind.
    */
   withInstitutions: boolean;
+  /**
+   * The sums at the base year's prices (owner, 10 December 2026; lib/price-index.ts; `adj=1`): each year's value by its
+   * factor, the year in progress and the undated records as they are. Absent: the sums as SEAP states them.
+   */
+  adjusted?: boolean;
 }
 
 /** Why an area has no value per inhabitant. */
@@ -153,6 +159,12 @@ export interface MapResponse {
   /** What each area's figure is (mapMetric): the tint, the bars and the order read it. */
   metric: MapMetric;
   notes: { population: string; geometry: string; kind: string; beds?: string; pupils?: string; institutions?: string };
+  /**
+   * With `both=1`: the same answer at the base year's prices (lib/price-index.ts), beside the one as SEAP states the
+   * sums. The page holds both (owner, 10 December 2026: turning the adjustment must not move the page, and needs no
+   * new request).
+   */
+  real?: MapResponse;
 }
 
 export interface MapOptions {
@@ -163,6 +175,8 @@ export interface MapOptions {
   /** CPV divisions with records of the kind, by value: the code, a short name and the official one. */
   cpv: { code: string; name: string; official: string | null; value: number; records: number }[];
   datasets: MapDataset[];
+  /** With `both=1`: the years' and the divisions' totals at the base year's prices. */
+  real?: Pick<MapOptions, "years" | "undated" | "cpv">;
 }
 
 /** How many institutions each layer of the map holds (/api/map/counts; UX audit Z4-30). */
@@ -199,10 +213,13 @@ export function parseMapSelection(params: URLSearchParams): MapSelection {
   if (!(MAP_KINDS as readonly string[]).includes(kind)) throw new MapError("Tipul de instituție nu e disponibil pe hartă.");
   const sub = params.get("sub") ?? "0";
   if (sub !== "0" && sub !== "1") throw new MapError("Parametrul sub e 0 sau 1.");
+  const adj = params.get("adj") ?? "0";
+  if (adj !== "0" && adj !== "1") throw new MapError("Parametrul adj e 0 sau 1.");
   return {
     level, county: level === "uat" ? county : null,
     years: list(params.get("years"), YEAR, "years", 30), cpv: list(params.get("cpv"), DIVISION, "cpv", 100),
     dataset, kind: kind as MapKind, withInstitutions: kind === "local_admin" && sub === "1",
+    ...(adj === "1" ? { adjusted: true } : {}),
   };
 }
 
@@ -215,11 +232,34 @@ export function mapSelectionQuery(s: MapSelection): string {
   p.set("dataset", s.dataset);
   p.set("kind", s.kind);
   if (s.withInstitutions) p.set("sub", "1");
+  if (s.adjusted) p.set("adj", "1");
   return p.toString();
 }
 
 /** One grouped row: an institution (index into the administrations), its year, channel and division. */
 export interface MapRow { a: number; y: string | null; src: "da" | "contracts"; c: string | null; v: number; n: number }
+
+/**
+ * The rows with their values at the base year's prices (lib/price-index.ts): each by its own year's factor. A row of
+ * the base year, of the year in progress or without a year is kept as it is (the same object).
+ */
+export function rowsAtBasePrices(rows: readonly MapRow[]): MapRow[] {
+  return rows.map((row) => { const factor = priceFactor(row.y); return factor === 1 ? row : { ...row, v: row.v * factor }; });
+}
+
+/**
+ * How many rows a UAT's panel lists under „Printre vecini”: three above and three under its place in the county's
+ * ranking, fewer at an end. The panel keeps room for the larger count of its two readings (as SEAP states the sums and
+ * adjusted), so turning the adjustment never changes its height.
+ */
+export function nearRows(panel: { place: number | null; neighbours: readonly { perCapita: number | null }[] }): number {
+  if (!panel.place) return 0;
+  const at = panel.place - 1;
+  return Math.max(0, Math.min(panel.neighbours.filter((n) => n.perCapita !== null).length, at + 4) - Math.max(0, at - 3));
+}
+
+/** Whether every year of a selection stays unadjusted: only years whose annual index is not published yet. */
+export const yearsPending = (years: "all" | readonly string[]): boolean => years !== "all" && years.length > 0 && years.every((y) => priceYearPending(y));
 /**
  * One institution of the kind: where it sits on the map. An institution of a local administration (withInstitutions)
  * has its administration's index as `parent` and sits where it does: a county council's at the county, a town hall's
@@ -376,4 +416,6 @@ export interface MapUatResponse {
   channels: { da: number; contracts: number };
   suppliers: { id: string; name: string; value: number; records: number }[];
   neighbours: { key: string; name: string; perCapita: number | null }[];
+  /** With `both=1`: the same panel at the base year's prices (its own places, its own largest suppliers). */
+  real?: MapUatResponse;
 }

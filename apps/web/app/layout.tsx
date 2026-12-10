@@ -14,6 +14,7 @@ import "@/components/motion/disclosures.css";
 import "@/components/motion/outline.css";
 import "@/components/themed-select/themed-select.css";
 import "@/components/mode/mode.css";
+import "@/components/sums/sums.css";
 import "@/components/mode/esential-acasa-harta.css";
 import "@/components/mode/esential-cauta-domenii.css";
 import "@/components/mode/esential-intreaba.css";
@@ -32,9 +33,10 @@ import FooterMessagesLink from "@/components/feedback/FooterMessagesLink";
 import FooterAuthLink from "./FooterAuthLink";
 import HeaderUserNav from "./HeaderUserNav";
 import SiteNav from "./SiteNav";
-import ThemeToggle from "./ThemeToggle";
-import ModeSwitch from "./ModeSwitch";
+import DisplayPanel from "./DisplayPanel";
+import SumTab from "@/components/sums/SumTab";
 import { viewModeScript } from "@/lib/view-mode";
+import { sumModeScript } from "@/lib/sum-mode";
 import GlobalSearch from "./GlobalSearch";
 import Reveal from "./Reveal";
 import MotionKit from "@/components/motion/MotionKit";
@@ -66,6 +68,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <InlineScript html={themeScript} />
         {/* Esențial or Complet (lib/view-mode.ts): stamped before paint, like the theme. */}
         <InlineScript html={viewModeScript} />
+        {/* Sums as in SEAP or adjusted for inflation (lib/sum-mode.ts): the same kind of mark. */}
+        <InlineScript html={sumModeScript} />
         <a className="d-skip-link" href="#main-content">Mergi la conținut</a>
         <header className="site-header" style={{ viewTransitionName: "site-header" }}>
           <div className="wrap">
@@ -77,12 +81,14 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             <SiteNav sessionHint={sessionHint} />
             <div className="hdr-right">
               <GlobalSearch />
-              <ModeSwitch sessionHint={sessionHint} />
-              <ThemeToggle />
+              {/* Esențial/Complet, the inflation adjustment and the theme, in one panel (owner, 10 December 2026). */}
+              <DisplayPanel sessionHint={sessionHint} />
               <HeaderUserNav sessionHint={sessionHint} />
             </div>
           </div>
         </header>
+        {/* The sign that sums are adjusted for inflation: outside the page's flow, so nothing moves (owner, 10 December 2026). */}
+        <SumTab />
         <main id="main-content" tabIndex={-1}>
           <div className="wrap">{children}</div>
         </main>

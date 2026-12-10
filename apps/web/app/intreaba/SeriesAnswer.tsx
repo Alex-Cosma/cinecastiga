@@ -18,6 +18,8 @@ import { TotalMark } from "./answer/TotalLine";
 import { useAnswerFact } from "./answer/use-answer-fact";
 import { useChartMotion } from "./answer/chart-motion";
 import HelpTip from "./builder/HelpTip";
+import { pendingYears } from "@/lib/ask/real-shared";
+import { PRICE_BASE_YEAR, priceFactor, priceYearPending } from "@/lib/price-index";
 import { CHART_FIRST_YEAR, seriesLabels } from "./series-labels";
 import {
   aboveTotal, aboveWords, barFacts, barKey, barLinks, barName, barParts, barSources, largestWords, monthTick, partSources, partTone, seriesBars,
@@ -39,11 +41,23 @@ export type Sources = (spec: AskSpec, scope?: EvidenceScope, title?: string, opt
 const DA_CAP_YEAR = 2022;
 const DA_CAP_TIP = { title: "Plafonul achizițiilor directe", text: "Din 10.09.2022 plafonul legal e mai mare (270.120 lei produse și servicii, 900.400 lei lucrări); o mutare între directe și proceduri poate veni din lege." };
 const YEAR_TIP = { title: "Lei ai fiecărui an", text: "Neajustați la inflație. Un contract pe mai mulți ani intră întreg în anul atribuirii." };
+/** The same (i) while the sums are at the base year's prices (lib/sum-mode.ts). */
+const yearTipAdjusted = (pending: readonly number[]) => ({
+  title: `Lei ${PRICE_BASE_YEAR}`,
+  text: `Aduși la prețurile din ${PRICE_BASE_YEAR} cu indicele prețurilor de consum (INS, medie anuală).${pending.length ? ` ${pending.join(", ")}: neajustat, indicele anual nu e publicat încă.` : ""} Un contract pe mai mulți ani intră întreg în anul atribuirii.`,
+});
 // Owner, 26 November 2026: a contract of any size can be held as a probable error of its value, not only one above 1 mld. lei.
 const ABOVE_TIP = { title: "Contracte ținute în afara totalurilor", text: "Valoarea lor din SEAP e contrazisă de propriul anunț sau e, cel mai probabil, o greșeală de redactare. Le listăm separat; valoarea lor nu intră în bare." };
 
-export default function SeriesAnswer({ data, spec, partial, onSources }: { data: SeriesData; spec: AskSpec; partial: readonly PartialYear[]; onSources: Sources }) {
+/**
+ * `adjusted`: `data` holds the sums at the base year's prices (lib/ask/real-shared.ts). The chart adds no line for it
+ * (nothing may move when the switch turns): the year in progress, which stays as it is, says „neajustat” in its own
+ * tip and card.
+ */
+export default function SeriesAnswer({ data, spec, partial, onSources, adjusted = false }: { data: SeriesData; spec: AskSpec; partial: readonly PartialYear[]; onSources: Sources; adjusted?: boolean }) {
   const t = useTip();
+  const pending = adjusted ? pendingYears(data.series) : [];
+  const yearTip = adjusted ? yearTipAdjusted(pending) : YEAR_TIP;
   const facts = useAnswerFact(spec, "bars");
   const [picked, setPicked] = useState<string | null>(null);
   // The columns grow as whole stacks, year by year, when the chart first shows; the same years asked again tween their
@@ -121,7 +135,7 @@ export default function SeriesAnswer({ data, spec, partial, onSources }: { data:
                 {...t.bind(
                   barName(p),
                   asCount ? countWords(p.count, "înregistrare", "înregistrări") : formatRonFull(p.value),
-                  `${countWords(p.count, "înregistrare", "înregistrări")}${part ? ` · ${part.provisional ? "date parțiale sau provizorii" : "an acoperit parțial"}` : ""} · click → detaliul barei`,
+                  `${countWords(p.count, "înregistrare", "înregistrări")}${part ? ` · ${part.provisional ? "date parțiale sau provizorii" : "an acoperit parțial"}` : ""}${pending.includes(p.year) ? " · neajustat" : ""} · click → detaliul barei`,
                 )}
               >
                 <div className={`cv${off(labels.value.has(i), "ts-off")}${off(labels.valuePhone.has(i), "ts-off-sm")}`}>{display(p)}</div>
@@ -140,7 +154,7 @@ export default function SeriesAnswer({ data, spec, partial, onSources }: { data:
           })}
         </div>
         {/* In the kit's scope (.qb): its buttons and type, as the trend's card. */}
-        {card && <div className="qb ts-card cm-in"><BarCard data={data} spec={spec} point={card} partial={partial} facts={facts} onSources={onSources} onClose={() => setPicked(null)} /></div>}
+        {card && <div className="qb ts-card cm-in"><BarCard data={data} spec={spec} point={card} partial={partial} facts={facts} onSources={onSources} onClose={() => setPicked(null)} adjusted={adjusted} /></div>}
       </div>
       {/* One-line notes, the details in their (?) (final timeseries §4; owner: terse copy). */}
       <div className="qb ask-ts-notes">
@@ -157,7 +171,7 @@ export default function SeriesAnswer({ data, spec, partial, onSources }: { data:
           return <p className="ask-fine ask-partial-note qb-tipwrap">
             * {[...new Set(shown.map((x) => x.year))].join(", ").replace(/, (\d+)$/, " și $1")} {shown.length === 1 ? "e incomplet" : "sunt incomplete"}{" "}
             <HelpTip tip={{ title: shown.length === 1 ? "An incomplet" : "Ani incompleți", text: `${shown.map((x) => `${x.year}: ${x.note}`).join("; ")}. Nu se compară direct cu un an întreg.` }} />{" "}
-            <TotalMark more={YEAR_TIP} />
+            <TotalMark more={yearTip} />
           </p>;
         })()}
         {above.n > 0 && <p className="ask-fine qb-tipwrap">{countWords(above.n, "contract", "contracte")} cu valoare probabil greșită nu intră în bare <HelpTip tip={ABOVE_TIP} />{" "}
@@ -166,14 +180,16 @@ export default function SeriesAnswer({ data, spec, partial, onSources }: { data:
         {(f.adminPersonKey || f.adminName) && <p className="ask-fine">Administratorul e cel de azi; în anii trecuți putea fi altul.</p>}
         {/* „valoare înregistrată, nu plăți” and „lei ai fiecărui an” are in one (i): at the end of the incomplete years' line,
             or alone (owner, 17 November 2026: less small print). */}
-        {!partial.some((x) => drawn.some((p) => p.year === x.year)) && <p className="ask-fine"><TotalMark more={YEAR_TIP} /></p>}
+        {!partial.some((x) => drawn.some((p) => p.year === x.year)) && <p className="ask-fine"><TotalMark more={yearTip} /></p>}
       </div>
     </div>
   );
 }
 
 /** The sheet of a bar (component 19, final §3.10): its facts and the answers about its period. */
-function BarCard({ data, spec, point, partial, facts, onSources, onClose }: {
+function BarCard({ data, spec, point, partial, facts, onSources, onClose, adjusted = false }: {
+  /** `point` is at the base year's prices; a record keeps its SEAP value, so its share is of the bar as the source states it. */
+  adjusted?: boolean;
   data: SeriesData; spec: AskSpec; point: SeriesPoint; partial: readonly PartialYear[];
   facts: ReturnType<typeof useAnswerFact<"bars">>; onSources: Sources; onClose: () => void;
 }) {
@@ -190,6 +206,8 @@ function BarCard({ data, spec, point, partial, facts, onSources, onClose }: {
     {...(partial.some((p) => p.year === point.year) && !point.month ? { meta: "An incomplet: nu se compară direct cu un an întreg." } : {})}
     facts={rows}
     lines={[
+      // The year in progress keeps its own lei while the other years are adjusted for inflation.
+      ...(adjusted && priceYearPending(point.year) ? [{ text: `${point.year} · neajustat` }] : []),
       ...lines.map((text) => ({ text })),
       ...(data.parts ? barParts(data, point).filter((x) => x.count > 0).map(({ part }) => ({
         text: `Înregistrările părții „${part.label}”`,
@@ -199,7 +217,7 @@ function BarCard({ data, spec, point, partial, facts, onSources, onClose }: {
         } },
       })) : []),
       ...(facts.status === "loading" ? [{ text: "Cea mai mare înregistrare: …" }] : largest ? [{
-        text: largestWords(point, largest),
+        text: largestWords(adjusted ? { ...point, value: point.value / priceFactor(point.year) } : point, largest),
         records: { label: "vezi", glyph: "›" as const, onClick: () => onSources(records.spec, records.scope, `${name} · după valoare`, { sort: "value" }) },
       }] : []),
       ...(above?.n ? [{ text: aboveWords(above.n), tag: { text: "în afara totalului", tone: "caveat" as const, tip: ABOVE_TIP } }] : []),

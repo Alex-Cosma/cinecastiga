@@ -2,7 +2,9 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import Term from "./Term";
 import CollectionHistory from "./CollectionHistory";
-import { coverageDate, getCoverage, type Dataset } from "@/lib/coverage";
+import BothReadings from "./discover/BothReadings";
+import { coverageDate, getCoverage, type Dataset, type Observation } from "@/lib/coverage";
+import { coverageRealSum, coverageSumsReading, type CoverageSum } from "@/lib/coverage-real";
 import { formatExactDecimal, formatInt, formatRon } from "@/lib/format";
 import { takesDe } from "@/lib/ro-count";
 import {getProcessingFreshness} from '@/lib/processing-freshness';
@@ -58,11 +60,23 @@ export default async function DataCoverage() {
   const data = await getCoverage();
   if (!data?.observations.length) return <p className="note">Inventarul datelor nu a fost încă recalculat. Nu putem confirma perioada sau completitudinea surselor din acest instantaneu.</p>;
   const years = [...new Set(data.years.map(row => row.year))].sort((a, b) => b - a);
+  // The inventory's sums in both readings (lib/coverage-real.ts): each as SEAP states it and, where processing stored
+  // its twin for the current base year, at that year's prices; without a twin it is written once, as it is.
+  // Turning the adjustment must not move the page (owner, 10 December 2026): a row with sums is laid out in both
+  // readings, one over the other (BothReadings), so a sum with fewer digits or decimals never changes the row's lines.
+  const both = (o: Observation, row: (sum: (key: CoverageSum) => string) => ReactNode) => {
+    const stated = (key: CoverageSum) => `${formatExactDecimal(o[key])} lei`;
+    if (coverageSumsReading(o) !== "ajustat") return row(stated);
+    return <BothReadings nominal={row(stated)} real={row((key) => `${formatExactDecimal(coverageRealSum(o, key))} lei`)} />;
+  };
   return <div className="coverage-data">
     <p>Inventarul de mai jos descrie înregistrările disponibile în aplicație. Capetele intervalului arată cele mai vechi și cele mai recente date observate; ele nu confirmă că fiecare zi sau fiecare autoritate este acoperită.</p>
     <p>„Complet până la” este ultima zi pe care o considerăm completă pentru fiecare sursă, recalculată la fiecare actualizare nocturnă. Înregistrările de după ea sunt provizorii. În Întreabă, graficele pe ani și comparațiile dintre ani marchează cu „*” un an cu contracte provizorii.</p>
     <div className="coverage-grid">
-      {data.observations.map(({ dataset, observation: o, calculated_at }) => <article key={dataset} className="coverage-source">
+      {data.observations.map(({ dataset, observation: o, calculated_at }) => <article key={dataset} className="coverage-source" style={{ position: "relative" }}>
+        {/* While sums are adjusted (lib/sum-mode.ts): a card whose sums have no twin it can trust says „neajustat”, in
+            its corner and out of the flow, so it adds no line and wraps none. */}
+        {coverageSumsReading(o) === "neajustat" && <span className="sum-kept sum-kept-corner" data-sum="ajustat">neajustat</span>}
         <h3>{LABELS[dataset]}</h3>
         <p className="coverage-number">{n(o.available)} <span>{dataset === "ted" ? "publicații" : "înregistrări sursă"}</span></p>
         <dl>
@@ -82,14 +96,14 @@ export default async function DataCoverage() {
           {o.unverified_contract_type !== undefined && <div><dt>Tip contrazis de titlu, în afara totalurilor</dt><dd>{n(o.unverified_contract_type)}</dd></div>}
           {/* Audit F08: how much rests on the legacy title rule, in all and inside the totals.
               The sum covers only the rows with a verifiable value in lei; the others are counted apart. */}
-          {o.title_classified !== undefined && <div><dt>Contracte fără tip SEAP arhivat, încadrate după titlu ca contract, subsecventă sau acord-cadru</dt><dd>{n(o.title_classified)}{o.title_classified_valued !== undefined && o.title_classified_value !== undefined && Number(o.title_classified_valued) > 0 ? ` · ${n(o.title_classified_valued)} cu sumă verificabilă în lei: ${formatExactDecimal(o.title_classified_value)} lei` : ""}{o.title_classified_without_ron_value !== undefined && Number(o.title_classified_without_ron_value) > 0 ? ` · ${n(o.title_classified_without_ron_value)} fără sumă verificabilă în lei` : ""}{o.title_classified_included !== undefined && Number(o.title_classified) > 0 ? ` · în totaluri: ${n(o.title_classified_included)}${o.title_classified_included_value !== undefined && Number(o.title_classified_included) > 0 ? ` · ${formatExactDecimal(o.title_classified_included_value)} lei` : ""}` : ""}</dd></div>}
+          {o.title_classified !== undefined && <div><dt>Contracte fără tip SEAP arhivat, încadrate după titlu ca contract, subsecventă sau acord-cadru</dt><dd>{both(o, (sum) => <>{n(o.title_classified)}{o.title_classified_valued !== undefined && o.title_classified_value !== undefined && Number(o.title_classified_valued) > 0 ? <>{` · ${n(o.title_classified_valued)} cu sumă verificabilă în lei: `}{sum("title_classified_value")}</> : ""}{o.title_classified_without_ron_value !== undefined && Number(o.title_classified_without_ron_value) > 0 ? ` · ${n(o.title_classified_without_ron_value)} fără sumă verificabilă în lei` : ""}{o.title_classified_included !== undefined && Number(o.title_classified) > 0 ? <>{` · în totaluri: ${n(o.title_classified_included)}`}{o.title_classified_included_value !== undefined && Number(o.title_classified_included) > 0 ? <>{" · "}{sum("title_classified_included_value")}</> : ""}</> : ""}</>)}</dd></div>}
           {o.framework_publications !== undefined && <div><dt>Publicații de plafoane, separate de totaluri</dt><dd>{n(o.framework_publications)}</dd></div>}
           {o.frameworks_without_identified_calloffs !== undefined && <div><dt>Publicații de plafoane fără comenzi identificate pentru același lot</dt><dd>{n(o.frameworks_without_identified_calloffs)}</dd></div>}
-          {o.above_value_cap_counted !== undefined && <div><dt>Contracte peste {o.value_cap ? formatRon(Number(o.value_cap)) : "1 mld. lei"} incluse în totaluri</dt><dd>{n(o.above_value_cap_counted)}{o.above_value_cap_counted_value !== undefined && Number(o.above_value_cap_counted) > 0 ? ` · ${formatExactDecimal(o.above_value_cap_counted_value)} lei` : ""}</dd></div>}
-          {o.above_value_cap !== undefined && <div><dt>Contracte peste {o.value_cap ? formatRon(Number(o.value_cap)) : "1 mld. lei"}, altfel eligibile, ținute în afara totalurilor (valoare contrazisă de anunț sau semnalată ca greșită)</dt><dd>{n(o.above_value_cap)}{o.above_value_cap_value !== undefined && Number(o.above_value_cap) > 0 ? ` · ${formatExactDecimal(o.above_value_cap_value)} lei` : ""}</dd></div>}
-          {o.value_held_under_cap !== undefined && Number(o.value_held_under_cap) > 0 && <div><dt>Contracte sub {o.value_cap ? formatRon(Number(o.value_cap)) : "1 mld. lei"} ținute în afara totalurilor ca eroare probabilă a valorii din sursă (rămân în liste, marcate)</dt><dd>{n(o.value_held_under_cap)}{o.value_held_under_cap_value !== undefined ? ` · ${formatExactDecimal(o.value_held_under_cap_value)} lei` : ""}</dd></div>}
-          {o.winner_is_authority !== undefined && <div><dt>Contracte în care singurul câștigător înregistrat este chiar autoritatea, fără furnizor cunoscut, separate de totaluri</dt><dd>{n(o.winner_is_authority)}{o.winner_is_authority_value !== undefined && Number(o.winner_is_authority) > 0 ? ` · ${formatExactDecimal(o.winner_is_authority_value)} lei` : ""}</dd></div>}
-          {o.supplier_is_authority !== undefined && <div><dt>Achiziții directe în care furnizorul înregistrat este chiar autoritatea, incluse doar în totalul autorității</dt><dd>{n(o.supplier_is_authority)}{o.supplier_is_authority_value !== undefined && Number(o.supplier_is_authority) > 0 ? ` · ${formatExactDecimal(o.supplier_is_authority_value)} lei` : ""}</dd></div>}
+          {o.above_value_cap_counted !== undefined && <div><dt>Contracte peste {o.value_cap ? formatRon(Number(o.value_cap)) : "1 mld. lei"} incluse în totaluri</dt><dd>{both(o, (sum) => <>{n(o.above_value_cap_counted)}{o.above_value_cap_counted_value !== undefined && Number(o.above_value_cap_counted) > 0 ? <>{" · "}{sum("above_value_cap_counted_value")}</> : ""}</>)}</dd></div>}
+          {o.above_value_cap !== undefined && <div><dt>Contracte peste {o.value_cap ? formatRon(Number(o.value_cap)) : "1 mld. lei"}, altfel eligibile, ținute în afara totalurilor (valoare contrazisă de anunț sau semnalată ca greșită)</dt><dd>{both(o, (sum) => <>{n(o.above_value_cap)}{o.above_value_cap_value !== undefined && Number(o.above_value_cap) > 0 ? <>{" · "}{sum("above_value_cap_value")}</> : ""}</>)}</dd></div>}
+          {o.value_held_under_cap !== undefined && Number(o.value_held_under_cap) > 0 && <div><dt>Contracte sub {o.value_cap ? formatRon(Number(o.value_cap)) : "1 mld. lei"} ținute în afara totalurilor ca eroare probabilă a valorii din sursă (rămân în liste, marcate)</dt><dd>{both(o, (sum) => <>{n(o.value_held_under_cap)}{o.value_held_under_cap_value !== undefined ? <>{" · "}{sum("value_held_under_cap_value")}</> : ""}</>)}</dd></div>}
+          {o.winner_is_authority !== undefined && <div><dt>Contracte în care singurul câștigător înregistrat este chiar autoritatea, fără furnizor cunoscut, separate de totaluri</dt><dd>{both(o, (sum) => <>{n(o.winner_is_authority)}{o.winner_is_authority_value !== undefined && Number(o.winner_is_authority) > 0 ? <>{" · "}{sum("winner_is_authority_value")}</> : ""}</>)}</dd></div>}
+          {o.supplier_is_authority !== undefined && <div><dt>Achiziții directe în care furnizorul înregistrat este chiar autoritatea, incluse doar în totalul autorității</dt><dd>{both(o, (sum) => <>{n(o.supplier_is_authority)}{o.supplier_is_authority_value !== undefined && Number(o.supplier_is_authority) > 0 ? <>{" · "}{sum("supplier_is_authority_value")}</> : ""}</>)}</dd></div>}
           {o.temporarily_excluded_groups !== undefined && <div><dt><Link href="/metodologie/excluderi">Grupuri excluse temporar · motive și surse</Link></dt><dd>{n(o.temporarily_excluded_groups)}</dd></div>}
           {o.temporarily_excluded_financial_groups !== undefined && <div><dt>Dintre acestea, cu sume altfel eligibile</dt><dd>{n(o.temporarily_excluded_financial_groups)}</dd></div>}
           {o.temporarily_excluded_publications !== undefined && <div><dt>Înregistrări sursă din aceste grupuri</dt><dd>{n(o.temporarily_excluded_publications)}</dd></div>}

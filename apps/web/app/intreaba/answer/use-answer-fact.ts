@@ -27,8 +27,9 @@ const kept = new Map<string, { value: MixResult | BarsResult | NetworkFacts | Ma
 /** Tests: forget the facts kept in the page. */
 export function forgetPageAnswerFacts(): void { kept.clear(); }
 
-export function useAnswerFact<P extends Part>(spec: AskSpec | null, part: P, ids?: readonly string[]): AnswerFact<Value<P>> {
-  const key = spec ? `${part}|${ids?.join(",") ?? ""}|${questionKey(spec as unknown as QuestionSpec)}` : null;
+/** `adjusted`: the fact at the base year's prices, as the answer it belongs to is drawn (lib/sum-mode.ts); kept apart. */
+export function useAnswerFact<P extends Part>(spec: AskSpec | null, part: P, ids?: readonly string[], adjusted = false): AnswerFact<Value<P>> {
+  const key = spec ? `${part}|${adjusted ? "ajustat" : ""}|${ids?.join(",") ?? ""}|${questionKey(spec as unknown as QuestionSpec)}` : null;
   const known = (): AnswerFact<Value<P>> => {
     const hit = key ? kept.get(key) : undefined;
     return hit && Date.now() - hit.at <= KEPT_MS ? { status: "ready", value: hit.value as Value<P> } : key ? { status: "loading" } : { status: "none" };
@@ -42,7 +43,7 @@ export function useAnswerFact<P extends Part>(spec: AskSpec | null, part: P, ids
     void fetch("/api/ask/facets", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ spec, part, ...(ids ? { ids } : {}) }),
+      body: JSON.stringify({ spec, part, ...(ids ? { ids } : {}), ...(adjusted ? { real: true } : {}) }),
       signal: controller.signal,
     }).then(async (r) => (await r.json().catch(() => null)) as ({ ok: boolean; precompute?: string } & Value<P>) | null).then((answer) => {
       if (controller.signal.aborted) return;

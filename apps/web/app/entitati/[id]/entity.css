@@ -138,6 +138,10 @@
 .ent-years-bar>i{display:block;flex:none;border-radius:2px}
 .ent-years-da{background:var(--accent)}
 .ent-years-ct{background:var(--slate)}
+/* Both readings of a bar (lib/sum-mode.ts): as in SEAP and at the base year's prices; the mark on <html> picks one. */
+.ent-years-bar.is-dual>i{height:var(--hn);transition:height var(--med,240ms) var(--ease,ease)}
+html[data-sume="ajustat"] .ent-years-bar.is-dual>i{height:var(--hr,var(--hn))}
+@media (prefers-reduced-motion:reduce){.ent-years-bar.is-dual>i{transition:none}}
 /* the year in progress is hatched, not paled (a pale accent read as the contracts' colour) */
 .ent-years-col.is-partial .ent-years-bar>i{background-image:repeating-linear-gradient(135deg,transparent 0 3px,color-mix(in srgb,var(--surface) 55%,transparent) 3px 6px)}
 .ent-years-turnover{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}

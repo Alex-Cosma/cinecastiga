@@ -1,5 +1,14 @@
 import { canonicalContract, contractValueAdmittedAboveCap, contractValueHeld, contractDatePlausible, contractHasSupplier, contractWinnerIsAuthority, contractKind, contractKindFromTitle, contractReportable, contractRonValue, CONTRACT_VALUE_CAP_RON, frameworkHasCalloffs, type DbSql } from "@seap/db";
+import { PRICE_BASE_YEAR } from "@seap/domain";
+import { realRoundSql, realValueSql, yearTextSql } from "./price-real.js";
 import { TED_NORMALIZATION_VERSION } from "./ted.js";
+
+/** The inventory's sums stored also at the base year's prices, by dataset: `<key>_real` beside `<key>`. */
+export const COVERAGE_REAL_SUMS = {
+  da: ["supplier_is_authority_value"],
+  contracts: ["above_value_cap_value", "value_held_under_cap_value", "above_value_cap_counted_value",
+    "winner_is_authority_value", "title_classified_value", "title_classified_included_value"],
+} as const;
 
 /** Collector tasks at or above this priority are background backfill (`BACKGROUND_PRIORITY`). */
 const BACKGROUND_PRIORITY = 50;
@@ -75,6 +84,16 @@ export async function runCoverage(sql: DbSql): Promise<void> {
     const until = await completeUntil(q as unknown as DbSql);
     const selfSupplied = q`state = 'Oferta acceptata' and closing_value > 0 and closing_value <= 2000000
       and supplier_entity_id = authority_entity_id`;
+    // The `<sum>_real` twins (owner, 10 December 2026; price-real.ts): every sum of the inventory the site shows, at
+    // the base year's prices, over the same records, each by its own year. A direct acquisition by its finalization;
+    // a contract by its contract date, as its rows in the totals are (a date before the archive or a missing one
+    // gives no year, so the value stays as it is); an allocated row by the year the transactions mart gave it.
+    // `price_base_year` beside them is the base they were computed for. Exact strings, like the sums.
+    const realText = (sum: ReturnType<DbSql>) => q`coalesce(trim_scale(${realRoundSql(q, sum)}), 0)::text`;
+    const daReal = realValueSql(q, q`closing_value`, yearTextSql(q, q`finalization_date`));
+    const contractReal = realValueSql(q, q`(${contractRonValue(q)})`,
+      q`case when ${contractDatePlausible(q)} then ${yearTextSql(q, q`c.contract_date`)} end`);
+    const baseYear = q`jsonb_build_object('price_base_year', ${String(PRICE_BASE_YEAR)}::text)`;
     await q`
       insert into marts.data_coverage (dataset, observation, calculated_at)
       with da as (
@@ -86,12 +105,13 @@ export async function runCoverage(sql: DbSql): Promise<void> {
           -- in the authority's total, never a supplier's.
           count(*) filter (where ${selfSupplied})::text supplier_is_authority,
           coalesce(trim_scale(sum(closing_value) filter (where ${selfSupplied})), 0)::text supplier_is_authority_value,
+          ${realText(q`sum(${daReal}) filter (where ${selfSupplied})`)} supplier_is_authority_value_real,
           min(finalization_date)::date::text date_from, max(finalization_date)::date::text date_to
         from core.direct_acquisitions
       ), included as (
         select count(*)::text included from marts.da_transactions
         where closing_value > 0 and closing_value <= 2000000
-      ) select 'da', to_jsonb(da) || jsonb_build_object('included', included.included, 'complete_until', ${until.da}::text), now() from da cross join included
+      ) select 'da', to_jsonb(da) || jsonb_build_object('included', included.included, 'complete_until', ${until.da}::text) || ${baseYear}, now() from da cross join included
       on conflict (dataset) do update set observation = excluded.observation, calculated_at = excluded.calculated_at
     `;
     await q`
@@ -125,24 +145,29 @@ export async function runCoverage(sql: DbSql): Promise<void> {
         -- empty, so contract rows take the CPV of their award notice.
         || (select jsonb_build_object('missing_notice_cpv',count(*)::text)
             from core.contracts c left join core.awards a using(ca_notice_id) where a.cpv_code is null)
+        || ${baseYear}
         -- Contracts above the value cap (owner, 19 November 2026): the otherwise-included ones this run held out of
         -- every total (the guard or an administrator's exclusion; above_value_cap kept its name), and the ones it counts.
         || (select jsonb_build_object('above_value_cap',count(*)::text,
               'above_value_cap_value',coalesce(trim_scale(sum(${contractRonValue(q)})),0)::text,
+              'above_value_cap_value_real',${realText(q`sum(${contractReal})`)},
               'value_cap',${String(CONTRACT_VALUE_CAP_RON)}::text)
             from core.contracts c join core.awards a using(ca_notice_id) where ${contractValueHeld(q)} and ${contractRonValue(q)} > ${CONTRACT_VALUE_CAP_RON})
         -- Contracts at or under the cap that an administrator excluded as a probable error of the value (owner,
         -- 26 November 2026): held out of every total, still listed, marked.
         || (select jsonb_build_object('value_held_under_cap',count(*)::text,
-              'value_held_under_cap_value',coalesce(trim_scale(sum(${contractRonValue(q)})),0)::text)
+              'value_held_under_cap_value',coalesce(trim_scale(sum(${contractRonValue(q)})),0)::text,
+              'value_held_under_cap_value_real',${realText(q`sum(${contractReal})`)})
             from core.contracts c join core.awards a using(ca_notice_id) where ${contractValueHeld(q)} and ${contractRonValue(q)} <= ${CONTRACT_VALUE_CAP_RON})
         || (select jsonb_build_object('above_value_cap_counted',count(*)::text,
-              'above_value_cap_counted_value',coalesce(trim_scale(sum(${contractRonValue(q)})),0)::text)
+              'above_value_cap_counted_value',coalesce(trim_scale(sum(${contractRonValue(q)})),0)::text,
+              'above_value_cap_counted_value_real',${realText(q`sum(${contractReal})`)})
             from core.contracts c join core.awards a using(ca_notice_id) where ${contractValueAdmittedAboveCap(q)})
         -- Otherwise-included contracts whose only recorded winner is their own
         -- authority (audit F12): no known supplier, so outside every total.
         || (select jsonb_build_object('winner_is_authority',count(*)::text,
-              'winner_is_authority_value',coalesce(trim_scale(sum(${contractRonValue(q)})),0)::text)
+              'winner_is_authority_value',coalesce(trim_scale(sum(${contractRonValue(q)})),0)::text,
+              'winner_is_authority_value_real',${realText(q`sum(${contractReal})`)})
             from core.contracts c join core.awards a using(ca_notice_id)
             where ${contractWinnerIsAuthority(q)} and ${canonicalContract(q)} and (${contractReportable(q)})
               and ${contractRonValue(q)}>0 and ${contractRonValue(q)}<=${CONTRACT_VALUE_CAP_RON} and c.contract_date is not null)
@@ -153,10 +178,12 @@ export async function runCoverage(sql: DbSql): Promise<void> {
         || (select jsonb_build_object('title_classified',count(*)::text,
               'title_classified_valued',count(*) filter (where ${contractRonValue(q)}>0)::text,
               'title_classified_value',coalesce(trim_scale(sum(${contractRonValue(q)}) filter (where ${contractRonValue(q)}>0)),0)::text,
+              'title_classified_value_real',${realText(q`sum(${contractReal}) filter (where ${contractRonValue(q)}>0)`)},
               'title_classified_without_ron_value',count(*) filter (where coalesce(${contractRonValue(q)},0)<=0)::text)
             from core.contracts c where ${contractKindFromTitle(q)} and ${canonicalContract(q)})
         || (select jsonb_build_object('title_classified_included',count(distinct t.contract_id)::text,
-              'title_classified_included_value',coalesce(trim_scale(sum(t.closing_value)),0)::text)
+              'title_classified_included_value',coalesce(trim_scale(sum(t.closing_value)),0)::text,
+              'title_classified_included_value_real',${realText(q`sum(${realValueSql(q, q`t.closing_value`, q`left(t.finalization_date, 4)`)})`)})
             from marts.contract_transactions t join core.contracts c on c.id=t.contract_id
             where t.closing_value>0 and ${contractKindFromTitle(q)}), now() from ct cross join included
       on conflict (dataset) do update set observation = excluded.observation, calculated_at = excluded.calculated_at

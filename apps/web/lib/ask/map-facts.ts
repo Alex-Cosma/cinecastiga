@@ -1,3 +1,5 @@
+// An adjusted run reads the marts through their twins and conditions on the source's value (adjusted.ts).
+import { adjusting, mart, recordValue } from "./adjusted";
 import type { DbSql } from "@seap/db";
 import { txAggFragment } from "./compile";
 import { andAll, fullValueUnion, groupPredicates, rowPredicates, seatOf, type PredicateCtx } from "./predicates";
@@ -144,9 +146,9 @@ export function mapRows(sql: DbSql, o: {
     const seat = o.seat ? sql`p.seat` : sql`'unknown'::text`;
     return {
       rows: local
-        ? sql`select la.county c, p.authority_id a, ${seat} s, p.src, p.v, p.n, p.mx
-            from marts.agg_map_year p join ${administered(sql, local)} on la.id = p.authority_id where ${where}`
-        : sql`select p.county c, p.authority_id a, ${seat} s, p.src, p.v, p.n, p.mx from marts.agg_map_year p where ${where}`,
+        ? sql`select la.county c, p.authority_id a, ${seat} s, p.src, p.v, p.n, ${adjusting() ? sql`p.mx_src` : sql`p.mx`} mx
+            from ${mart(sql, "agg_map_year")} p join ${administered(sql, local)} on la.id = p.authority_id where ${where}`
+        : sql`select p.county c, p.authority_id a, ${seat} s, p.src, p.v, p.n, ${adjusting() ? sql`p.mx_src` : sql`p.mx`} mx from ${mart(sql, "agg_map_year")} p where ${where}`,
       grouped: false,
     };
   }
@@ -159,7 +161,7 @@ export function mapRows(sql: DbSql, o: {
   return {
     rows: sql`
       select ${county} c, d.authority_id a, ${seatClassSql(sql, o.seat, sql`d.county`)} s, ${src} src,
-             sum(d.closing_value) v, count(*) n, max(d.closing_value) mx
+             sum(d.closing_value) v, count(*) n, max(${recordValue(sql)}) mx
       from ${source} d ${join}
       left join marts.entity_profile ep on ep.entity_id = d.supplier_id and ep.role = 'supplier'
       where ${where}

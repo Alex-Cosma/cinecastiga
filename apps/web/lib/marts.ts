@@ -1,3 +1,4 @@
+import { priceFactorSql } from "./price-index";
 import { noticeLotsSource } from "./notice-lots";
 import { channelWhere } from "./table-filters/server/query";
 import type { FilterState } from "./table-filters/types";
@@ -636,8 +637,11 @@ export async function getEntityPartnersPaged(
   role: Role,
   page = 1,
   pageSize = 10,
+  /** Sums at the base year's prices (lib/price-index.ts): the list is then ranked by the adjusted value. */
+  adjusted = false,
 ): Promise<{ rows: Partner[]; total: number }> {
   const sql = db();
+  const value = adjusted ? sql`closing_value * ${priceFactorSql(sql, sql`left(finalization_date, 4)`)}` : sql`closing_value`;
   const id = await canonicalEntityId(sql, /^\d+$/.test(entityId) ? entityId : "0");
   const isAuth = role === "authority";
   const partyCol = isAuth ? sql`authority_id` : sql`supplier_id`;
@@ -646,11 +650,11 @@ export async function getEntityPartnersPaged(
   const offset = (Math.max(1, page) - 1) * pageSize;
   const rows = (await sql`
     with u as (
-      select ${cpId} pid, ${cpName} pname, closing_value cv, false cons
+      select ${cpId} pid, ${cpName} pname, ${value} cv, false cons
       from marts.da_transactions
       where ${partyCol} = ${id} and closing_value > 0 and closing_value <= 2000000
       union all
-      select ${cpId}, ${cpName}, closing_value, n_winners > 1
+      select ${cpId}, ${cpName}, ${value}, n_winners > 1
       from marts.contract_transactions
       where ${partyCol} = ${id} and closing_value > 0
     ),
@@ -723,17 +727,19 @@ export interface EntitySubjects {
  * aggregated once and never materialized; the consortium count reads only the
  * multi-winner contract rows (no sort of every DA row, no spill to disk).
  */
-export async function getEntitySubjects(entityId: string, role: Role, limit = 3, sql: DbSql = db()): Promise<EntitySubjects> {
+export async function getEntitySubjects(entityId: string, role: Role, limit = 3, sql: DbSql = db(), adjusted = false): Promise<EntitySubjects> {
+  // Sums at the base year's prices (lib/price-index.ts): the divisions are then ranked by the adjusted value.
+  const value = adjusted ? sql`closing_value * ${priceFactorSql(sql, sql`left(finalization_date, 4)`)}` : sql`closing_value`;
   const id = await canonicalEntityId(sql, /^\d+$/.test(entityId) ? entityId : "0");
   const partyCol = role === "authority" ? sql`authority_id` : sql`supplier_id`;
   const rows = (await sql`
     with agg as (
       select d, count(*)::int n, sum(v) v from (
-        select left(cpv_code, 2) d, closing_value v
+        select left(cpv_code, 2) d, ${value} v
         from marts.da_transactions
         where ${partyCol} = ${id} and closing_value > 0 and closing_value <= 2000000
         union all
-        select left(cpv_code, 2), closing_value
+        select left(cpv_code, 2), ${value}
         from marts.contract_transactions
         where ${partyCol} = ${id} and closing_value > 0
       ) u group by d
@@ -1372,7 +1378,9 @@ export interface AwardNoticeDetail {
   flags: { code: string; severity: number | null; evidence: Record<string, unknown> | null }[];
   exact: { total: string | null; frameworks: string | null; award: string | null; lowestOffer: string | null; highestOffer: string | null;
     /** Every record's lei value, counted or not: equal to `total` when nothing of the notice stays out of the totals. */
-    everyValue: string | null };
+    everyValue: string | null;
+    /** `total` at the base year's prices (lib/price-index.ts) and the number of records it adds up. */
+    totalReal?: string | null; nTotal?: number };
   lots: NoticeLot[];
   page: number;
   pageSize: number;
@@ -1440,9 +1448,16 @@ export async function getAwardNoticeDetail(
       sum(${contractRonValue(sql)}) filter(where (${contractReportable(sql)}) and not ${contractTemporarilyExcluded(sql)}
         and not exists (select 1 from marts.contract_transactions_held h where h.contract_id = c.id)) total,
       sum(${contractRonValue(sql)}) filter(where ${contractKind(sql)}='framework') frameworks,
-      sum(${contractRonValue(sql)}) every_value
+      sum(${contractRonValue(sql)}) every_value,
+      -- The counted sum at the base year's prices (lib/price-index.ts), each contract by the year of its plausible date,
+      -- and how many records it adds up: one record alone keeps its value.
+      sum(${contractRonValue(sql)} * ${priceFactorSql(sql, sql`(case when ${contractDatePlausible(sql)} then to_char(c.contract_date at time zone 'Europe/Bucharest', 'YYYY') end)`)})
+        filter(where (${contractReportable(sql)}) and not ${contractTemporarilyExcluded(sql)}
+        and not exists (select 1 from marts.contract_transactions_held h where h.contract_id = c.id)) total_real,
+      count(${contractRonValue(sql)}) filter(where (${contractReportable(sql)}) and not ${contractTemporarilyExcluded(sql)}
+        and not exists (select 1 from marts.contract_transactions_held h where h.contract_id = c.id))::int n_total
     from core.contracts c where ca_notice_id = ${cid}
-  `) as unknown as { n: number; total: string | null; frameworks: string | null; every_value: string | null }[];
+  `) as unknown as { n: number; total: string | null; frameworks: string | null; every_value: string | null; total_real: string | null; n_total: number }[];
   const nLots = Number(agg[0]?.n ?? 0);
   const offset = (Math.max(1, page) - 1) * pageSize;
   // The records under the table's column funnels (owner, 4 November 2026); the notice's totals above stay whole.
@@ -1522,6 +1537,8 @@ export async function getAwardNoticeDetail(
       lowestOffer: h["lowest_offer_value"] != null ? String(h["lowest_offer_value"]) : null,
       highestOffer: h["highest_offer_value"] != null ? String(h["highest_offer_value"]) : null,
       everyValue: agg[0]?.every_value != null ? String(agg[0].every_value) : null,
+      totalReal: agg[0]?.total_real != null ? String(agg[0].total_real) : null,
+      nTotal: Number(agg[0]?.n_total ?? 0),
     },
     lots: lots.map((l) => ({
       natId: String(l["nat_id"]),

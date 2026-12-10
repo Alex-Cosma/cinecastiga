@@ -1,3 +1,5 @@
+// An adjusted run reads the marts through their twins and conditions on the source's value (adjusted.ts).
+import { mart } from "./adjusted";
 import type { DbSql } from "@seap/db";
 import { readAuthorityKinds } from "./authority-kind";
 import { riskActive } from "./entity-card";
@@ -82,9 +84,9 @@ async function bands(s: DbSql, where: Fragment, x: Fragment, minLog: number, max
   const rows = (await s`
     select width_bucket(${x}, ${minLog}, ${maxLog + 1e-9}, ${SCATTER_FINE_NX}) bx,
            case when ${score} < ${SCATTER_FIELD_MIN} then -1 else (least(${score}, 99) - ${SCATTER_FIELD_MIN}) / ${SCATTER_FINE_ROW} end::int k, count(*)::int n
-    from marts.entity_flags ef where ${where} and ${x} >= ${minLog} group by 1, 2
+    from ${mart(s, "entity_flags")} ef where ${where} and ${x} >= ${minLog} group by 1, 2
   `) as unknown as { bx: number; k: number; n: number }[];
-  const [left] = (await s`select count(*)::int n from marts.entity_flags ef where ${where} and ${x} < ${minLog}`) as unknown as { n: number }[];
+  const [left] = (await s`select count(*)::int n from ${mart(s, "entity_flags")} ef where ${where} and ${x} < ${minLog}`) as unknown as { n: number }[];
   // In a stable order (a stored answer, a golden run): by column, then row.
   const ordered = [...rows].sort((a, b) => Number(a.bx) - Number(b.bx) || Number(a.k) - Number(b.k));
   const cells = ordered.filter((r) => Number(r.k) >= 0), none = ordered.filter((r) => Number(r.k) < 0);
@@ -107,7 +109,7 @@ export async function scatterAnswer(s: DbSql, input: ScatterInput): Promise<Scat
     select count(*)::int n, count(*) filter (where ef.n_das >= ${SCATTER_LIST_MIN_DAS})::int n_list,
            percentile_cont(0.9) within group (order by ef.total_ron) p90, min(${x}) mn, max(${x}) mx,
            percentile_cont(${SCATTER_VALUE_FLOOR_PCT}) within group (order by ${x}) lo, ${per.reduce((a, b) => s`${a}, ${b}`)}${chosenList}
-    from marts.entity_flags ef where ${group}
+    from ${mart(s, "entity_flags")} ef where ${group}
   `) as unknown as ({ n: number; n_list: number; p90: string | null; mn: string | null; mx: string | null; lo: string | null; chosen_list?: number } & Record<string, number>)[];
   const n = Number(count?.n ?? 0);
   const criteria: ScatterData["criteria"] = {};
@@ -123,7 +125,7 @@ export async function scatterAnswer(s: DbSql, input: ScatterInput): Promise<Scat
   };
   // A group under 10 (or empty) offers the whole country of the same kind, with its number (final §4.4).
   if (small && input.wider) {
-    const [wide] = (await s`select count(*)::int n from marts.entity_flags ef where ${input.wider} and ef.cri is not null`) as unknown as { n: number }[];
+    const [wide] = (await s`select count(*)::int n from ${mart(s, "entity_flags")} ef where ${input.wider} and ef.cri is not null`) as unknown as { n: number }[];
     data.wider = Number(wide?.n ?? 0);
   }
   if (n === 0) return data;
@@ -133,13 +135,13 @@ export async function scatterAnswer(s: DbSql, input: ScatterInput): Promise<Scat
   const out = leavesHistoric(spec);
   const listCond = frag(s`${group} and ef.n_das >= ${listMin} and ${hasFlag(s, flag)}`);
   if (out) {
-    const [old] = (await s`select count(*)::int n from marts.entity_flags ef where ${listCond} and not ${riskActive(s, "ef")}`) as unknown as { n: number }[];
+    const [old] = (await s`select count(*)::int n from ${mart(s, "entity_flags")} ef where ${listCond} and not ${riskActive(s, "ef")}`) as unknown as { n: number }[];
     if (Number(old?.n ?? 0) > 0) data.historic = Number(old!.n);
   }
   const listed = (await s`
     select ef.entity_id::text id, ef.name_display name, ${input.county} county, ef.total_ron, ef.n_das,
            coalesce(ef.score, 0)::int score, coalesce(ef.score_raw, 0) score_raw, ef.n_flags, ef.flags, ${historicDay(s)} historic
-    from marts.entity_flags ef
+    from ${mart(s, "entity_flags")} ef
     where ${listCond}${out ? s` and ${riskActive(s, "ef")}` : s``}
     order by ${scatterOrder(s, rank)} limit ${SCATTER_LIST_MAX}
   `) as unknown as ScoredRow[];
@@ -156,7 +158,7 @@ export async function scatterAnswer(s: DbSql, input: ScatterInput): Promise<Scat
     const rows = (await s`
       select ef.entity_id::text id, ef.name_display name, ${input.county} county, ef.total_ron, coalesce(ef.score, 0)::int score, coalesce(ef.score_raw, 0) score_raw,
              ef.n_flags, ef.n_das, ef.flags${out ? s`, ${historicDay(s)} historic` : s``}
-      from marts.entity_flags ef where ${group} order by ef.entity_id
+      from ${mart(s, "entity_flags")} ef where ${group} order by ef.entity_id
     `) as unknown as ScoredRow[];
     data.cloud = { points: rows.map((r) => ({
       id: r.id, name: r.name ?? "?", value: Number(r.total_ron ?? 0), score: Number(r.score), scoreRaw: Number(r.score_raw), nFlags: Number(r.n_flags), nDas: Number(r.n_das),
@@ -224,7 +226,7 @@ export async function scatterProfileFacts(s: DbSql, role: ScatterRole, ids: read
   const asked = [...new Set(ids)].slice(0, SCATTER_LIST_MAX).filter((id) => /^[1-9]\d{0,17}$/.test(id));
   if (!asked.length) return [];
   const rows = (await s`
-    select ef.entity_id::text id, ef.n_das, ef.flags from marts.entity_flags ef where ef.role = ${role} and ef.entity_id = any(${s.array(asked)}::bigint[])
+    select ef.entity_id::text id, ef.n_das, ef.flags from ${mart(s, "entity_flags")} ef where ef.role = ${role} and ef.entity_id = any(${s.array(asked)}::bigint[])
   `) as unknown as { id: string; n_das: number; flags: string[] | null }[];
   const have = new Map(rows.map((r) => [r.id, (Array.isArray(r.flags) ? r.flags : []) as string[]]));
   const nDas = new Map(rows.map((r) => [r.id, Number(r.n_das)]));
@@ -265,16 +267,16 @@ export async function scatterLocate(s: DbSql, input: ScatterInput, q: string, li
   const { spec, role } = input;
   const rank = scatterRank(spec), flag = activeScatterFlag(spec);
   const group = frag(s`${input.where} and ef.cri is not null`);
-  const [size] = (await s`select count(*)::int n from marts.entity_flags ef where ${group}`) as unknown as { n: number }[];
+  const [size] = (await s`select count(*)::int n from ${mart(s, "entity_flags")} ef where ${group}`) as unknown as { n: number }[];
   const listMin = Number(size?.n ?? 0) < SCATTER_CLOUD_MIN_PROFILES ? SCATTER_CLOUD_MIN_DAS : SCATTER_LIST_MIN_DAS;
   // The list's profiles, as the answer lists them: in the order of risk without the historic (leavesHistoric).
   const out = leavesHistoric(spec);
   const listCond = frag(s`${group} and ef.n_das >= ${listMin} and ${hasFlag(s, flag)}${out ? s` and ${riskActive(s, "ef")}` : s``}`);
-  const [total] = (await s`select count(*)::int n from marts.entity_flags ef where ${listCond}`) as unknown as { n: number }[];
+  const [total] = (await s`select count(*)::int n from ${mart(s, "entity_flags")} ef where ${listCond}`) as unknown as { n: number }[];
   const found = (await s`
     select ef.entity_id::text id, ef.name_display name, ${input.county} county, ef.total_ron, ef.n_das,
            coalesce(ef.score, 0)::int score, coalesce(ef.score_raw, 0) score_raw, ef.n_flags, ef.flags, ${historicDay(s)} historic
-    from marts.entity_flags ef
+    from ${mart(s, "entity_flags")} ef
     where ${group} and lower(unaccent(ef.name_display)) like ${namePattern(q)}
     order by ${scatterOrder(s, rank)}
     limit ${limit * 5}
@@ -285,7 +287,7 @@ export async function scatterLocate(s: DbSql, input: ScatterInput, q: string, li
   if (eligible.length) {
     const places = (await s`
       with m as (select * from unnest(${s.array(eligible.map((r) => r.id))}::bigint[], ${s.array(eligible.map((r) => String(Number(r.score))))}::int[], ${s.array(eligible.map((r) => String(Number(r.total_ron ?? 0))))}::numeric[]) t(id, score, total_ron))
-      select m.id::text id, (select count(*) from marts.entity_flags ef where ${listCond} and ${rank === "risk"
+      select m.id::text id, (select count(*) from ${mart(s, "entity_flags")} ef where ${listCond} and ${rank === "risk"
         ? s`(coalesce(ef.score, 0) > m.score or (coalesce(ef.score, 0) = m.score and (coalesce(ef.total_ron, 0) > m.total_ron or (coalesce(ef.total_ron, 0) = m.total_ron and ef.entity_id < m.id))))`
         : s`(coalesce(ef.total_ron, 0) > m.total_ron or (coalesce(ef.total_ron, 0) = m.total_ron and ef.entity_id < m.id))`})::int + 1 place
       from m

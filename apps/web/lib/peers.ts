@@ -1,6 +1,7 @@
 import { canonicalConnectionSelection } from "./canonical-connections";
 import { createDb, withMonitoringSnapshot, MonitoringRefreshUnavailableError, type DbSql } from "@seap/db";
 import { DA_PLAFOND_RON } from "./ask/compile";
+import { adjustedValueSql } from "./price-adjusted-sql";
 import { readConnectionEntity, readConnectionEntities, assertConnectionIdentity } from "./connections";
 import { peerSourceSpec, peerScopeDescriptions, type PeerInput, type PeerFilters, type PeersResult, type PeerMember, type PeerPopulation, type PeerCandidatesResult, type PeerYear } from "./peers-shared";
 import type { ConnectionEntity, ConnectionsResult } from "./connections-shared";
@@ -41,9 +42,12 @@ function source(q: DbSql,input: PeerInput,ids: string[],year?: PeerYear,cpv?: st
   const column=q(input.role==="authority"?"authority_id":"supplier_id");
   const condition=q`${column}=any(${ids}::bigint[]) and ${year===undefined||year==="all"?q`true`:q`finalization_date>=${`${year}-01-01`} and finalization_date<${`${year+1}-01-01`}`}
     and ${cpv===undefined||cpv==="all"?q`true`:q`cpv_code like ${`${cpv}%`}`}`;
-  const da=q`select ${column} entity_id,closing_value,nullif(finalization_date,'') finalization_date,cpv_code,'da'::text src,null::bigint contract_id from marts.da_transactions
+  // With `sume=ajustat` each record's value is brought to the base year's prices by its own year (lib/price-index.ts);
+  // which records count is decided on the source's value.
+  const value=input.sume==="ajustat"?q`${adjustedValueSql(q,q`closing_value`,q`substr(finalization_date,1,4)`)} closing_value`:q`closing_value`;
+  const da=q`select ${column} entity_id,${value},nullif(finalization_date,'') finalization_date,cpv_code,'da'::text src,null::bigint contract_id from marts.da_transactions
     where closing_value>0 and closing_value<=${DA_PLAFOND_RON} and ${condition}`;
-  const contracts=q`select ${column} entity_id,closing_value,nullif(finalization_date,'') finalization_date,cpv_code,'contracts'::text src,contract_id from marts.contract_transactions
+  const contracts=q`select ${column} entity_id,${value},nullif(finalization_date,'') finalization_date,cpv_code,'contracts'::text src,contract_id from marts.contract_transactions
     where closing_value>0 and ${condition}`;
   return input.dataset==="da"?da:input.dataset==="contracts"?contracts:q`${da} union all ${contracts}`;
 }

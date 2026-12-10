@@ -2,6 +2,7 @@ import { canonicalConnectionSelection } from "./canonical-connections";
 import { createHash } from "node:crypto";
 import { createDb, withMonitoringSnapshot, MonitoringRefreshUnavailableError, type DbSql } from "@seap/db";
 import { DA_PLAFOND_RON } from "./ask/compile";
+import { adjustedValueSql } from "./price-adjusted-sql";
 import { connectionPairSpec, type ConnectionEntity, type ConnectionInput, type ConnectionRole, type ConnectionTotals, type ConnectionsResult } from "./connections-shared";
 
 export class ConnectionError extends Error {
@@ -13,7 +14,7 @@ const connectionDatabase = () => database.__connectionSql ??= createDb().sql;
 export const CONNECTION_PAGE_SIZE = 10;
 const idIsValid = (value: string) => /^[1-9]\d{0,15}$/.test(value) && Number.isSafeInteger(Number(value));
 export function parseConnectionInput(params: URLSearchParams): ConnectionInput {
-  const allowed = new Set(["entityId", "role", "dataset", "yearFrom", "yearTo", "search", "page", "identity", "checkpointId", "excludeEntityId", "partnerId"]);
+  const allowed = new Set(["entityId", "role", "dataset", "yearFrom", "yearTo", "search", "page", "identity", "checkpointId", "excludeEntityId", "partnerId", "sume"]);
   for (const [key] of params) if (!allowed.has(key) || params.getAll(key).length > 1) throw new ConnectionError("Filtru necunoscut sau repetat. Selecția nu a fost extinsă.");
   const entityId = params.get("entityId") ?? "", role = params.get("role"), dataset = params.get("dataset") ?? "all";
   if (!idIsValid(entityId)) throw new ConnectionError("Alege o instituție sau o firmă validă.");
@@ -36,7 +37,9 @@ export function parseConnectionInput(params: URLSearchParams): ConnectionInput {
   if (checkpointId !== undefined && !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(checkpointId)) throw new ConnectionError("Versiune de date invalidă.");
   if (excludeEntityId !== undefined && !idIsValid(excludeEntityId)) throw new ConnectionError("Entitate exclusă invalidă.");
   if (partnerId !== undefined && !idIsValid(partnerId)) throw new ConnectionError("Partener invalid.");
-  return { entityId, role, dataset, search, page: Number(pageText),
+  const sume = params.get("sume") ?? undefined;
+  if (sume !== undefined && sume !== "ajustat") throw new ConnectionError("Filtru necunoscut sau repetat. Selecția nu a fost extinsă.");
+  return { entityId, role, dataset, search, page: Number(pageText), ...(sume ? { sume } : {}),
     ...(yearFrom !== undefined ? { yearFrom } : {}), ...(yearTo !== undefined ? { yearTo } : {}),
     ...(identity !== undefined ? { identity } : {}), ...(checkpointId !== undefined ? { checkpointId } : {}),
     ...(excludeEntityId !== undefined ? { excludeEntityId } : {}), ...(partnerId !== undefined ? { partnerId } : {}) };
@@ -98,10 +101,16 @@ export async function getConnections(input: ConnectionInput, sql = connectionDat
       const partnerColumn = q(input.role === "authority" ? "supplier_id" : "authority_id");
       const bounds = q`${input.yearFrom !== undefined ? q`substr(finalization_date,1,4) >= ${String(input.yearFrom)}` : q`true`}
         and ${input.yearTo !== undefined ? q`substr(finalization_date,1,4) <= ${String(input.yearTo)}` : q`true`}`;
-      const da = q`select ${partnerColumn} partner_id, closing_value, nullif(finalization_date,'') finalization_date,
+      // With `sume=ajustat` each record's value is brought to the base year's prices by its own year (lib/price-index.ts),
+      // so every sum below, and the partners' order, reads the adjusted value; which records count is decided on the source's value.
+      // `other_value` is the same record in the other reading: the summary's total is given in both, so the page can lay
+      // out its headline sum once for the two (owner, 10 December 2026: the page must not move when the reading turns).
+      const seapValue = q`closing_value`, realValue = adjustedValueSql(q, q`closing_value`, q`substr(finalization_date,1,4)`);
+      const value = input.sume === "ajustat" ? q`${realValue} closing_value, ${seapValue} other_value` : q`closing_value, ${realValue} other_value`;
+      const da = q`select ${partnerColumn} partner_id, ${value}, nullif(finalization_date,'') finalization_date,
           'da'::text src, null::bigint contract_id from marts.da_transactions
         where ${focalColumn}=${input.entityId} and closing_value>0 and closing_value<=${DA_PLAFOND_RON} and ${bounds}`;
-      const contracts = q`select ${partnerColumn} partner_id, closing_value, nullif(finalization_date,'') finalization_date,
+      const contracts = q`select ${partnerColumn} partner_id, ${value}, nullif(finalization_date,'') finalization_date,
           'contracts'::text src, contract_id from marts.contract_transactions
         where ${focalColumn}=${input.entityId} and closing_value>0 and ${bounds}`;
       const source = input.dataset === "da" ? da : input.dataset === "contracts" ? contracts : q`${da} union all ${contracts}`;
@@ -112,7 +121,8 @@ export async function getConnections(input: ConnectionInput, sql = connectionDat
           and ${input.partnerId ? q`e.id=${input.partnerId}` : q`true`}
           and ${search ? q`(position(${search} in lower(unaccent(e.name_display)))>0 or position(${search} in lower(coalesce(e.cui_canonical,'')))>0)` : q`true`}
       )`;
-      const [summaryRow] = await q`${population} select ${aggregate(q)},count(distinct partner_id)::int partner_count from eligible`;
+      const [summaryRow] = await q`${population} select ${aggregate(q)},count(distinct partner_id)::int partner_count,
+        trim_scale(coalesce(sum(other_value),0))::text other_exact from eligible`;
       const [excludedRow] = await q`with sources as (${source}) select count(*)::int row_count,trim_scale(coalesce(sum(s.closing_value),0))::text total_exact,
           count(*) filter(where s.partner_id=${input.entityId})::int self_rows
         from sources s left join core.entities e on e.id=s.partner_id and e.id<=9007199254740991
@@ -124,7 +134,9 @@ export async function getConnections(input: ConnectionInput, sql = connectionDat
       const { dataset, yearFrom, yearTo, search: searchText, page, excludeEntityId, partnerId } = input;
       const filters = { dataset, search: searchText, page, ...(yearFrom !== undefined ? { yearFrom } : {}),
         ...(yearTo !== undefined ? { yearTo } : {}), ...(excludeEntityId ? { excludeEntityId } : {}), ...(partnerId ? { partnerId } : {}) };
+      const asked = String(summaryRow?.total_exact ?? "0"), other = String(summaryRow?.other_exact ?? asked);
       return { entity, filters, summary: { ...totals(summaryRow ?? {}), partnerCount: totalPartners },
+        totals: input.sume === "ajustat" ? { seapExact: other, realExact: asked } : { seapExact: asked, realExact: other },
         excluded: { rowCount: Number(excludedRow?.row_count ?? 0), totalExact: String(excludedRow?.total_exact ?? "0"), selfRows: Number(excludedRow?.self_rows ?? 0) },
         items: partners.map(row => {
           const partner = identities.find(candidate => candidate.id === String(row.partner_id))!;

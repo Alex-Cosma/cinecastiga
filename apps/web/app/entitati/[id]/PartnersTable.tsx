@@ -9,6 +9,7 @@ import type { Partner } from "@/lib/marts";
 import { useEntityTable } from "./useEntityTable";
 import { consortiumRankingNote } from "@/lib/consortium";
 import Term from "@/components/Term";
+import { StillStack } from "@/components/still/Still";
 import { G, Ghost, rankWidth } from "@/components/ghost/Ghost";
 import { FloatStatus } from "@/components/ghost/client";
 import Pager from "./Pager";
@@ -35,6 +36,9 @@ export default function PartnersTable({
   role,
   isAuth,
   initial,
+  adjusted = false,
+  page: sharedPage,
+  onPage,
 }: {
   entityId: string;
   /** Kept for the callers; the rows no longer build Întreabă links. */
@@ -43,14 +47,20 @@ export default function PartnersTable({
   isAuth: boolean;
   /** Page 1 as rendered by the server (also feeds "Pe scurt"), so it is not fetched twice. */
   initial?: { rows: Partner[]; total: number };
+  /** The list at the base year's prices (lib/sum-mode.ts): ranked by the adjusted value. */
+  adjusted?: boolean;
+  /** The page, when two readings of the list turn together (PartnersPair); its own otherwise. */
+  page?: number;
+  onPage?: (page: number) => void;
 }) {
-  const [page, setPage] = useState(1);
+  const [ownPage, setOwnPage] = useState(1);
+  const page = sharedPage ?? ownPage, setPage = onPage ?? setOwnPage;
   // Another page's rows are new: they enter shorter and together (owner, 6 November 2026); the first page's bars grow
   // top to bottom when the list first comes into view.
   const [paged, setPaged] = useState(false);
   const turn = (to: number) => { setPaged(true); setPage(to); };
   const tip = useTip();
-  const urlFor = (n: number) => `/api/entity-partners?${new URLSearchParams({ id: entityId, rol: role, page: String(n) }).toString()}`;
+  const urlFor = (n: number) => `/api/entity-partners?${new URLSearchParams({ id: entityId, rol: role, page: String(n), ...(adjusted ? { sume: "ajustat" } : {}) }).toString()}`;
   const [first] = useState(() => (initial ? { url: urlFor(1), data: { ok: true, rows: initial.rows, total: initial.total } as Resp } : undefined));
   const { data, loading, error, retry } = useEntityTable<Resp>(urlFor(page), first);
 
@@ -116,4 +126,20 @@ function PartnersGhost() {
       </>} />
     </Ghost>
   );
+}
+
+/**
+ * The list in both readings (lib/sum-mode.ts): as in SEAP and ranked again by the adjusted value. Both are laid out in
+ * the same place and turn their pages together, so the list is the same height whichever is shown and the page does not
+ * move when the inflation adjustment is turned (owner, 10 December 2026). Without the adjusted first page, one list.
+ */
+export function PartnersPair({ initial, initialReal, ...list }: {
+  entityId: string; entityName?: string; role: "furnizor" | "autoritate"; isAuth: boolean;
+  initial?: { rows: Partner[]; total: number }; initialReal?: { rows: Partner[]; total: number } | null;
+}) {
+  const [page, setPage] = useState(1);
+  if (!initialReal) return <PartnersTable {...list} {...(initial ? { initial } : {})} />;
+  return <StillStack
+    nominal={<PartnersTable {...list} {...(initial ? { initial } : {})} page={page} onPage={setPage} />}
+    real={<PartnersTable {...list} initial={initialReal} adjusted page={page} onPage={setPage} />} />;
 }

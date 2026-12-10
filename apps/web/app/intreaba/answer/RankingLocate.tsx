@@ -7,6 +7,7 @@ import { LOCATE_DEBOUNCE_MS, LOCATE_MIN_CHARS, type LocateMatch, type LocateResu
 import type { AskSpec } from "../../../lib/ask/spec";
 import type { SearchResult } from "../builder/EntitySearch";
 import Locate, { placeWords } from "./Locate";
+import { useAdjustedReading } from "./reading";
 
 /*
  * F5, "Unde e o firmă?" / "Unde e o instituție?" above a ranking (plan §4.2 P6,
@@ -33,6 +34,8 @@ export interface RankingLocateProps {
 
 export default function RankingLocate({ spec, shown, onWhole, end, onFound, only }: RankingLocateProps) {
   const firms = spec.dim === "supplier";
+  // The place and the sum are of the ranking as it is drawn (lib/sum-mode.ts).
+  const adjusted = useAdjustedReading();
   const [results, setResults] = useState<(SearchResult & { match: LocateMatch })[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -40,7 +43,7 @@ export default function RankingLocate({ spec, shown, onWhole, end, onFound, only
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
   // A new question forgets the last search's place.
-  const key = JSON.stringify(spec);
+  const key = `${JSON.stringify(spec)}${adjusted ? "|ajustat" : ""}`;
   useEffect(() => { setFound(null); setResults([]); onFound?.(null); }, [key]);
 
   const search = (q: string) => {
@@ -50,7 +53,7 @@ export default function RankingLocate({ spec, shown, onWhole, end, onFound, only
     setLoading(true);
     void fetch("/api/ask/facets", {
       method: "POST", headers: { "content-type": "application/json" }, signal: own.signal,
-      body: JSON.stringify({ spec, part: "locate", q }),
+      body: JSON.stringify({ spec, part: "locate", q, ...(adjusted ? { real: true } : {}) }),
     }).then(async (r) => (await r.json().catch(() => null)) as ({ ok: boolean } & LocateResult) | null).then((answer) => {
       if (own.signal.aborted) return;
       setLoading(false);

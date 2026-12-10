@@ -6,7 +6,10 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ENTITY_TABLE_EVENT, ENTITY_YEAR_EVENT } from "./entity-top";
-import { formatRonFull, formatExactDecimal, formatCalendarDate, cleanName } from "@/lib/format";
+import { formatRon, formatRonFull, formatExactDecimal, formatCalendarDate, cleanName } from "@/lib/format";
+import { recordRealWords } from "@/components/record/record-real";
+import RecordReal from "@/components/record/RecordReal";
+import { useSumMode } from "@/components/sums/sum-engine";
 import { titleName } from "../../../lib/tidy-name";
 import { FLAG_META, flagRecordLabel } from "@/lib/flags";
 import { daUrl, awardUrl } from "@/lib/elicitatie";
@@ -22,7 +25,7 @@ import { useTableFilters } from "@/components/table-filters/useTableFilters";
 import { useEntityTable } from "./useEntityTable";
 import { consortiumGroups, contractKindLabel, republishedContractKeys, txRowKey } from "./tx-rows";
 import { emptyState, statusLine } from "./tx-filters";
-import { consortiumExplanation, consortiumPhrase, consortiumPhraseParts, consortiumShareParts, isConsortium } from "@/lib/consortium";
+import { consortiumExplanation, consortiumPhrase, consortiumPhraseParts, consortiumShareLines, isConsortium } from "@/lib/consortium";
 import EntityName from "@/components/EntityName";
 import ValueHeldMark from "@/components/ValueHeldMark";
 import Term from "@/components/Term";
@@ -108,6 +111,8 @@ export default function TxTable({
   const [sort, setSort] = useState<"value" | "date">("value");
   const [dir, setDir] = useState<"asc" | "desc">("desc");
   const tip = useTip();
+  // Whether the inflation adjustment is on: a suspect value's warning then also says its amount at the base year's prices.
+  const sumOn = useSumMode() === "ajustat";
   const status = useRef<HTMLDivElement>(null);
   const facetUrl = (key: string, state: FilterState, term = "") => {
     const p = filterParams(columns, state, new URLSearchParams({ id: entityId, rol: role, optiuni: key }));
@@ -273,6 +278,7 @@ export default function TxTable({
               // The table rounds to the leu (owner, 2 November 2026); the exact value, to the ban, on hover.
               const exact = t.closingValueExact && /\.\d*[1-9]/.test(t.closingValueExact) ? `${formatExactDecimal(t.closingValueExact)} lei` : undefined;
               const flagged = t.daFlags.length > 0 || t.singleBidder === true;
+              const realWords = t.valueHeld ? null : recordRealWords(t.closingValue, t.finalizationDate);
               // A consortium contract's member records on one row, every member named (UX audit Z5-11); a lone member
               // record keeps „consorțiu cu …”.
               const members = group.length > 1 ? group : null;
@@ -323,7 +329,13 @@ export default function TxTable({
                   <span className="c-val-main">
                   {/* A contract held out of the totals (owner, 26 November 2026): the icon, and the source's value struck through. */}
                   {t.valueHeld && <ValueHeldMark />}
-                  <span title={exact} className={t.valueHeld ? "value-held-figure" : undefined}>{formatRonFull(t.closingValue)}</span>
+                  {/* One record keeps its SEAP value. With the inflation adjustment on, the figure opens its own
+                      explanation, on hover, focus or a tap: „Ajustat la inflație: ≈ … lei 2025”, with the exact sum where
+                      it has bani (owner, 10 December 2026: one way everywhere, lib/sum-mode.ts). A value with a warning
+                      of its own says it in that warning's explanation instead: never two triggers on one figure. */}
+                  {realWords && !t.valueSuspect
+                    ? <RecordReal value={t.closingValue} date={t.finalizationDate} seap={<span title={exact}>{formatRonFull(t.closingValue)}</span>} shown={formatRonFull(t.closingValue)} exact={exact ?? null} />
+                    : <span title={exact} className={t.valueHeld ? "value-held-figure" : undefined}>{formatRonFull(t.closingValue)}</span>}
                   {t.valueSuspect && (
                     <>{" "}<Term
                       tip
@@ -332,14 +344,14 @@ export default function TxTable({
                       title="Valoare de verificat"
                       text={`${t.estimatedValueRon ? `Estimat: ${formatRonFull(t.estimatedValueRon)}. ` : ""}${t.closingValue != null && t.closingValue > 2000000
                         ? "Depășește plafonul analitic de 2 milioane lei și este exclusă din total. Verifică valoarea și unitatea de măsură în sursă."
-                        : "Valoarea diferă de estimare de cel puțin 100 de ori. Dacă este pozitivă și de cel mult 2 milioane lei, rămâne inclusă în total. Verifică valoarea și unitatea de măsură în sursă."}`}
+                        : "Valoarea diferă de estimare de cel puțin 100 de ori. Dacă este pozitivă și de cel mult 2 milioane lei, rămâne inclusă în total. Verifică valoarea și unitatea de măsură în sursă."}${sumOn && realWords ? ` Ajustat la inflație: ${realWords}.` : ""}`}
                     ><span aria-hidden="true">⚠</span><span className="d-sr-only">valoare de verificat</span></Term></>
                   )}
                   </span>
                   {isConsortium(t.nWinners) && (
-                    <Term tip hold="line" className="cons-line" title="Consorțiu" text={consortiumExplanation(t.nWinners)}>
+                    <Term tip hold="line" className="cons-line" title="Consorțiu" text={consortiumExplanation(t.nWinners, t.contractValueFull != null ? formatRonFull(t.contractValueFull) : null)}>
                       {/* two lines in the narrow value column, never broken inside a piece (polish H3) */}
-                      {consortiumShareParts(t.nWinners, t.contractValueFull != null ? formatRonFull(t.contractValueFull) : null)?.map((piece) => <span key={piece} className="cons-piece">{piece}</span>)}
+                      {consortiumShareLines(t.nWinners, t.contractValueFull != null ? formatRon(t.contractValueFull) : null)?.map((piece) => <span key={piece} className="cons-piece">{piece}</span>)}
                     </Term>
                   )}
                   {(() => {

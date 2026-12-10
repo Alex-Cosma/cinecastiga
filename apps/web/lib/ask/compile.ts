@@ -62,6 +62,8 @@ import {
 } from "./source-search";
 import { COMPETITION_PROCEDURES, type FactCheckData } from "./fact-check-shared";
 import { bareNational, hasRiskScore, nationalTotals, podiumOf, riskActive, riskRankingOf, riskRankingOrder } from "./entity-card";
+// The relations and the record value of an adjusted run (sums at the base year's prices).
+import { adjusting, mart, martAs, recordValue, sourceMart, sourceMartAs, sourceValueColumn } from "./adjusted";
 import { blankCard, PODIUM_PLACES, podiumPlaceIds, RISK_LISTED, type LegacyTies, type Podium, type RiskRanking } from "./entity-card-shared";
 
 /**
@@ -722,30 +724,36 @@ function txFragment(sql: DbSql, dataset: "all" | "da" | "contracts") {
  * size of the whole purchase, only when a question asks for it (F3,
  * fullValueUnion: plan §4.1, "a third variant").
  */
-export function txAggFragment(sql: DbSql, dataset: "all" | "da" | "contracts", withNames: boolean, full = false) {
-  if (dataset === "contracts") return sql`marts.contract_transactions`;
-  if (dataset === "da") return sql`marts.da_transactions`;
+export function txAggFragment(sql: DbSql, dataset: "all" | "da" | "contracts", withNames: boolean, full = false, reading: "sums" | "selection" = "sums") {
+  // In an adjusted run (adjusted.ts) the marts are their twins: closing_value at the base year's prices, the source's
+  // value beside it for the conditions. Outside one, the statements are the ones they always were. `selection`: for
+  // what decides which entities are counted (the ranked winners, a minimum of records), the source's values in both readings.
+  const table = (name: "da_transactions" | "contract_transactions") => reading === "selection" ? sourceMart(sql, name) : mart(sql, name);
+  const tableAs = (name: "da_transactions" | "contract_transactions") => reading === "selection" ? sourceMartAs(sql, name) : martAs(sql, name);
+  if (dataset === "contracts") return table("contract_transactions");
+  if (dataset === "da") return table("da_transactions");
+  const src = sourceValueColumn(sql);
   const fullDa = full ? sql`, null::numeric as contract_value_full` : sql``;
   const fullContracts = full ? sql`, contract_value_full` : sql``;
   if (withNames)
     return sql`(
     select authority_id, authority_name, supplier_id, supplier_name, county,
            cpv_code, closing_value, finalization_date,
-           null::boolean as is_single_bidder, 'da'::text as src${fullDa}
-    from marts.da_transactions
+           null::boolean as is_single_bidder, 'da'::text as src${fullDa}${src}
+    from ${tableAs("da_transactions")}
     union all
     select authority_id, authority_name, supplier_id, supplier_name, county,
-           cpv_code, closing_value, finalization_date, is_single_bidder, 'contracts'::text${fullContracts}
-    from marts.contract_transactions
+           cpv_code, closing_value, finalization_date, is_single_bidder, 'contracts'::text${fullContracts}${src}
+    from ${tableAs("contract_transactions")}
   )`;
   return sql`(
     select authority_id, supplier_id, county, cpv_code, closing_value,
-           finalization_date, null::boolean as is_single_bidder, 'da'::text as src${fullDa}
-    from marts.da_transactions
+           finalization_date, null::boolean as is_single_bidder, 'da'::text as src${fullDa}${src}
+    from ${tableAs("da_transactions")}
     union all
     select authority_id, supplier_id, county, cpv_code, closing_value,
-           finalization_date, is_single_bidder, 'contracts'::text${fullContracts}
-    from marts.contract_transactions
+           finalization_date, is_single_bidder, 'contracts'::text${fullContracts}${src}
+    from ${tableAs("contract_transactions")}
   )`;
 }
 
@@ -896,7 +904,7 @@ function trendGroupedInput(s: DbSql, o: {
   // The buyer's kind on its ids (D1, authority_id): the slim union, no names, on the id indexes.
   const selection = andAll(s, [...rowPredicates(o.ctx, { years: false }), trendYearsPredicate(s, o.yearA, o.yearB, o.ctx.trendMonths), ...fixed]);
   return s`
-    select ${key} id, ${va} va, ${vb} vb, ${liveTrendChannels(s, o.dataset)}
+    select ${key} id, ${va} va, ${vb} vb${adjusting() ? s`, coalesce(sum(d.closing_value_src) filter (where substr(d.finalization_date,1,4) = ${String(o.yearA)}), 0) va_src` : s``}, ${liveTrendChannels(s, o.dataset)}
     from ${txAggFragment(s, o.dataset, false, fullValueUnion(o.ctx))} d
     where ${selection} and ${key} is not null
     group by ${key}
@@ -1292,13 +1300,15 @@ async function runSpecData(
   // the record conditions, then the record threshold counted over the same rows.
   const whereFrag = (opts?: { years?: boolean }): ReturnType<DbSql> => {
     const base = andAll(sql, rowPredicates(wSel, opts));
-    return andAll(sql, [base, ...groupPredicates(wSel, txAggFragment(sql, dataset, false, fullValueUnion(wSel)) as unknown as ReturnType<DbSql>, base)]);
+    return andAll(sql, [base, ...groupPredicates(wSel, txAggFragment(sql, dataset, false, fullValueUnion(wSel), "selection") as unknown as ReturnType<DbSql>, base)]);
   };
 
   // aggregate fragments (see txAggFragment): slim (the kind is a list of
   // authority ids, D1); the named variant serves entity-grouped blocks
   const txtAggNames = txAggFragment(sql, dataset, true, fullValueUnion(w));
   const txtAgg = txAggFragment(sql, dataset, false, fullValueUnion(w));
+  // What decides which entities are counted reads the source's values in both readings (adjusted.ts).
+  const txtSel = txAggFragment(sql, dataset, false, fullValueUnion(w), "selection");
   // The homepage states the DA bound explicitly in its population: reuse the
   // matching mart only for this exact predicate, never discard a more specific
   // selection.
@@ -1440,7 +1450,7 @@ async function runSpecData(
   // single bidder is the channel itself, as the breakdown's).
   const relation = (): RelationQuery => ({
     ctx: w, dataset, focalRole, focalId: String(focalId),
-    threshold: groupPredicates(w, txtAgg as unknown as ReturnType<DbSql>, andAll(sql, rowPredicates(w))),
+    threshold: groupPredicates(w, txtSel as unknown as ReturnType<DbSql>, andAll(sql, rowPredicates(w))),
     every: spec.filters.procedure || spec.filters.singleBidder ? null : dataset === "all" ? w
       : predicateContext(sql, { ...spec, dataset: "all" }, grounding, { dataset: "all", yearFrom, yearTo, kindIds, seat }),
   });
@@ -1459,13 +1469,13 @@ async function runSpecData(
       await tx.unsafe(`set local statement_timeout = '${STATEMENT_TIMEOUT}'`);
       const s = tx as unknown as DbSql;
       // F5: the relation keys of the ranked winners, resolved once into lists before any query reads them.
-      if (asksWinners(w)) await resolveWinners(s, w, { source: txtAgg as unknown as ReturnType<DbSql>, rollups: winnersRollups });
+      if (asksWinners(w)) await resolveWinners(s, w, { source: txtSel as unknown as ReturnType<DbSql>, rollups: winnersRollups });
 
       switch (spec.block) {
         case "stat": {
           if (unfiltered) {
             const r = (await s`
-              select src, ${aggV} v, ${aggN} n from marts.agg_national
+              select src, ${aggV} v, ${aggN} n from ${martAs(s, "agg_national")}
               where ${dataset === "all" ? s`true` : s`src = ${dataset}`}
             `) as unknown as { src: "da" | "contracts"; v: string; n: string }[];
             const byStream = r.map((x) => ({ src: x.src, value: Number(x.v), count: Number(x.n) }));
@@ -1481,7 +1491,7 @@ async function runSpecData(
           const mixed = statMix && "where" in statMix ? statMix.where : null;
           if (dataset === "all") {
             const r = rollup ? (await rollupStat(s, rollup)).rows as { src: "da" | "contracts"; v: string; n: string }[] : mixed ? (await s`
-              select p.src, coalesce(sum(p.v), 0) v, coalesce(sum(p.n), 0) n from marts.agg_national_mix p where ${mixed} group by p.src order by p.src
+              select p.src, coalesce(sum(p.v), 0) v, coalesce(sum(p.n), 0) n from ${mart(s, "agg_national_mix")} p where ${mixed} group by p.src order by p.src
             `) as unknown as { src: "da" | "contracts"; v: string; n: string }[] : (await s`
               select d.src, coalesce(sum(d.closing_value), 0) v, count(*) n
               from ${txtAgg} d
@@ -1503,7 +1513,7 @@ async function runSpecData(
             };
           }
           const r = rollup ? (await rollupStat(s, rollup)).rows : mixed ? (await s`
-            select coalesce(sum(p.v), 0) v, coalesce(sum(p.n), 0) n from marts.agg_national_mix p where ${mixed}
+            select coalesce(sum(p.v), 0) v, coalesce(sum(p.n), 0) n from ${mart(s, "agg_national_mix")} p where ${mixed}
           `) as unknown as { v: string; n: string }[] : (await s`
             select coalesce(sum(d.closing_value), 0) v, count(*) n
             from ${txtAgg} d
@@ -1523,7 +1533,7 @@ async function runSpecData(
           // Today's question (no option of F3): the same paths as before; the marker apart, from agg_months.
           if (grain === "year" && !split && !t.months && (bare || rollup || !refCut)) {
             const r = bare ? (await s`
-              select y, ${aggV} v, ${aggN} n from marts.agg_years order by y limit 60
+              select y, ${aggV} v, ${aggN} n from ${martAs(s, "agg_years")} order by y limit 60
             `) as unknown as { y: string; v: string; n: string }[] : rollup ? (await rollupTimeseries(s, rollup)).rows : (await s`
               select substr(d.finalization_date, 1, 4) y,
                      coalesce(sum(d.closing_value), 0) v, count(*) n
@@ -1534,7 +1544,7 @@ async function runSpecData(
             `) as unknown as { y: string | null; v: string; n: string }[];
             const ref = refCut && seriesRollup && "where" in seriesRollup ? assembleSeries((await s`
               select p.y k, null::text part, 0 v, 0 n, coalesce(sum(p.v), 0) vm, coalesce(sum(p.n), 0) nm
-              from marts.agg_months p
+              from ${mart(s, "agg_months")} p
               where ${seriesRollup.where} and p.y in (${String(seriesRef!.year - 1)}, ${String(seriesRef!.year)}) and p.m <= ${refCut}
               group by 1
             `) as unknown as SeriesRow[], { grain, split: null, ref: seriesRef }).ref : undefined;
@@ -1554,7 +1564,7 @@ async function runSpecData(
             const same = refCut ? s`, coalesce(sum(p.v) filter (where p.m <= ${refCut}), 0) vm, coalesce(sum(p.n) filter (where p.m <= ${refCut}), 0) nm` : s``;
             rows = (await s`
               select ${key} k, ${part} part, coalesce(sum(p.v), 0) v, sum(p.n) n ${same}
-              from marts.agg_months p where ${seriesRollup.where}
+              from ${mart(s, "agg_months")} p where ${seriesRollup.where}
               group by 1, 2 order by 1, 2 limit 4000
             `) as unknown as SeriesRow[];
           } else {
@@ -1598,14 +1608,14 @@ async function runSpecData(
           }
           if (bare) {
             const r = (await s`
-              select county c, ${aggV} v, ${aggN} n from marts.agg_map_county order by 2 desc limit 200
+              select county c, ${aggV} v, ${aggN} n from ${martAs(s, "agg_map_county")} order by 2 desc limit 200
             `) as unknown as { c: string; v: string; n: string }[];
             // Same population as the national total, minus what the map places.
             const [rest] = (await s`
-              select (select coalesce(sum(${aggV}), 0) from marts.agg_national)
-                     - (select coalesce(sum(${aggV}), 0) from marts.agg_map_county) v,
-                     (select coalesce(sum(${aggN}), 0) from marts.agg_national)
-                     - (select coalesce(sum(${aggN}), 0) from marts.agg_map_county) n
+              select (select coalesce(sum(${aggV}), 0) from ${martAs(s, "agg_national")})
+                     - (select coalesce(sum(${aggV}), 0) from ${martAs(s, "agg_map_county")}) v,
+                     (select coalesce(sum(${aggN}), 0) from ${martAs(s, "agg_national")})
+                     - (select coalesce(sum(${aggN}), 0) from ${martAs(s, "agg_map_county")}) n
             `) as unknown as { v: string; n: string }[];
             return {
               block: "map",
@@ -1656,7 +1666,7 @@ async function runSpecData(
             // institution's is the one agg_top_entities keeps.
             const r = (await s`
               select t.eid id, t.nm, ${dim === "supplier" ? ownCountySql(s, "supplier", seat) : s`t.county`} co, t.v, t.n
-              from (select eid, nm, county, ${aggV} v, ${aggN} n from marts.agg_top_entities where role = ${dim} order by ${ord} limit ${topN}) t
+              from (select eid, nm, county, ${aggV} v, ${aggN} n from ${martAs(s, "agg_top_entities")} where role = ${dim} order by ${ord} limit ${topN}) t
               left join marts.entity_profile ep on ep.entity_id = t.eid and ep.role = ${dim}
               order by ${spec.measure === "count" ? s`t.n desc, t.eid` : s`t.v desc, t.eid`}
             `) as unknown as { id: string; nm: string; co: string | null; v: string; n: string }[];
@@ -1708,11 +1718,11 @@ async function runSpecData(
               ...(w.minEmployees !== null || w.maxEmployees !== null ? [employeesBounds(s, w.minEmployees, w.maxEmployees)] : []),
               ...(w.newFirms && w.newFirms.scope !== "buyer" ? [newFirmCond(s, w.newFirms.scope, w.newFirms.since, s`ep.entity_id`)] : [])]);
             const r = (await s`
-              with sel as (select sum(ep.total_ron_split) tv, sum(ep.n_das + ep.n_contracts) tn, count(*) te from marts.entity_profile ep where ${every})
+              with sel as (select sum(ep.total_ron_split) tv, sum(ep.n_das + ep.n_contracts) tn, count(*) te from ${mart(s, "entity_profile")} ep where ${every})
               select ep.entity_id id, coalesce(ep.name_display, '(fără nume)') nm, ${ownCountySql(s, "supplier", seat)} co,
                      ep.total_ron_split v, ep.n_das + ep.n_contracts n, sel.tv, sel.tn, sel.te,
                      sum(ep.total_ron_split) over () gv, sum(ep.n_das + ep.n_contracts) over () gn, count(*) over () ge
-              from marts.entity_profile ep cross join sel
+              from ${mart(s, "entity_profile")} ep cross join sel
               where ${size}
               order by ${sizeSort === "count" ? s`ep.n_das + ep.n_contracts` : s`ep.total_ron_split`} ${tableOpts.sort ? dir : s`desc`}, ep.entity_id
               ${limitFrag}
@@ -1720,7 +1730,7 @@ async function runSpecData(
             return {
               block: "table",
               rows: r.map((p) => ({ entityId: String(p.id), name: p.nm, county: p.co, value: Number(p.v), count: Number(p.n), population: null })),
-              ...(await pagedMeta(r.map((p) => ({ te: p.ge })), () => s`select count(*) t from marts.entity_profile ep where ${size}` as unknown as Promise<{ t: string }[]>)),
+              ...(await pagedMeta(r.map((p) => ({ te: p.ge })), () => s`select count(*) t from ${mart(s, "entity_profile")} ep where ${size}` as unknown as Promise<{ t: string }[]>)),
               ...bandTotals(r[0]),
             };
           }
@@ -2002,8 +2012,8 @@ async function runSpecData(
           const contractRows = dataset === "da" ? null
             : s`(select c.authority_id, c.authority_name, c.supplier_id, c.supplier_name, c.county, c.cpv_code,
                         c.closing_value, c.finalization_date, c.is_single_bidder, 'contracts'::text src, c.contract_id,
-                        c.procedure_type, c.contract_value_full
-                 from marts.contract_transactions c)`;
+                        c.procedure_type, c.contract_value_full${adjusting() ? s`, c.closing_value_src` : s``}
+                 from ${mart(s, "contract_transactions")} c)`;
           // Two institutions: their partners and their suppliers' seat from one grouping (rollups.ts compareInstitutionParties).
           const seatCols = seatOf(s, seat);
           const institutions = focalRole === "authority" ? compareInstitutionParties(s, partners, seatCols) : null;
@@ -2023,11 +2033,11 @@ async function runSpecData(
             // Firms only: contracts both won, with the public page key of each.
             focalRole === "supplier" && contractRows
               ? s`select k.ca_notice_contract_id::text nid, max(d.authority_name) authority, max(d.authority_id)::text authority_id, min(d.finalization_date) date,
-                         sum(d.closing_value)::text value, count(*) over ()::int total
+                         sum(${recordValue(s)})::text value, count(*) over ()::int total
                   from ${contractRows} d join core.contracts k on k.id = d.contract_id
                   where ${where} and k.ca_notice_contract_id is not null
                   group by k.ca_notice_contract_id having count(distinct d.supplier_id) = 2
-                  order by sum(d.closing_value) desc limit 5`
+                  order by sum(${recordValue(s)}) desc limit 5`
               : Promise.resolve([]),
             s`select ep.entity_id::text id, ep.first_activity, ep.last_activity, ep.employees, ep.employees_year, ep.net_turnover::text turnover,
                      ${ownCountySql(s, focalRole, seat)} county
@@ -2049,7 +2059,7 @@ async function runSpecData(
           const above = w.cpvPrefixes.length ? generalCodes(w.cpvPrefixes) : [];
           const wAbove: PredicateCtx = { ...w, cpvPrefixes: [], cpvExclude: [] };
           const aboveBase = andAll(s, rowPredicates(wAbove));
-          const aboveWhere = andAll(s, [aboveBase, ...groupPredicates(wAbove, txtAgg as unknown as ReturnType<DbSql>, aboveBase), s`substr(d.cpv_code, 1, 8) = any(${s.array(above)}::text[])`]);
+          const aboveWhere = andAll(s, [aboveBase, ...groupPredicates(wAbove, txtSel as unknown as ReturnType<DbSql>, aboveBase), s`substr(d.cpv_code, 1, 8) = any(${s.array(above)}::text[])`]);
           // - An institution's suppliers by their seat against its county (firmSeatCond's classes: with its partners, above),
           //   and its distinct contracts.
           // - Between firms, with P: each one's value from the contracts both won, per institution.
@@ -2162,7 +2172,7 @@ async function runSpecData(
             ? (dataset === "all" ? seriesRollup : breakdownShares ? monthsWhere(sql, breakdownEvery(), "p") : seriesRollup) : null;
           const divisions = months && "where" in months ? (await s`
             select p.cpv2 stem, p.src, coalesce(sum(p.v), 0) v, sum(p.n) n, max(p.mx) mx
-            from marts.agg_months p where ${months.where} and p.cpv2 is not null
+            from ${mart(s, "agg_months")} p where ${months.where} and p.cpv2 is not null
             group by 1, 2
           `) as unknown as (ByChannel & { mx: string })[] : null;
           // Deeper, agg_cpv_year by stem and channel too, once: on one channel over every channel, the channel's rows kept.

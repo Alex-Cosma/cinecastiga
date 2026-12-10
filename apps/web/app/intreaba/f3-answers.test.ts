@@ -126,6 +126,12 @@ describe("the breakdown (final breakdown §3.5–§3.10)", () => {
   it("tags a group made by one record: at least a tenth of the level, its largest record at least half of it", () => {
     expect(largestTag(group("45", 500, 10, { max: 300, maxSrc: "contracts" }), 1000)?.text).toBe("1 contract: 60,0%");
     expect(largestTag(group("45", 500, 10, { max: 200, maxSrc: "contracts" }), 1000)).toBeNull();
+    // Drawn adjusted for inflation: the caller gives the group and the level as SEAP states them, so the same groups
+    // carry the tag in both readings; the tip says the record's SEAP value without the share of the (adjusted) domain.
+    const tipText = (adjusted?: boolean) => { const tip = largestTag(group("45", 500, 10, { max: 300, maxSrc: "contracts" }), 1000, adjusted)!.tip; return tip && "text" in tip ? tip.text : null; };
+    expect(largestTag(group("45", 500, 10, { max: 300, maxSrc: "contracts" }), 1000, true)!.text).toBe("1 contract: 60,0%");
+    expect(tipText(true)).toBe("Cea mai mare înregistrare: 300 lei. Un contract intră întreg în anul atribuirii.");
+    expect(tipText()).toBe("Cea mai mare înregistrare: 300 lei, 60,0% din domeniu. Un contract intră întreg în anul atribuirii.");
     expect(largestTag(group("09", 50, 10, { max: 50, maxSrc: "da" }), 1000)).toBeNull();
   });
 

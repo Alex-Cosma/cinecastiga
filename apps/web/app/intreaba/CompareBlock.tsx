@@ -21,6 +21,8 @@ import {
 import { useChartMotion, type ChartMotion } from "./answer/chart-motion";
 import { completIf } from "./esential";
 import "./compare.css";
+import { useAdjustedReading } from "./answer/reading";
+import { priceYearPending } from "../../lib/price-index";
 
 /*
  * Esențial (lib/view-mode.ts, owner 18 November 2026): the two cards keep who, the period, the amount, the signals in words
@@ -315,6 +317,8 @@ function Years({ a, b, partial }: { a: CompareEntity; b: CompareEntity; partial:
   const [chosen, setChosen] = useState<string | null>(null);
   // A year's two columns grow together, the years left to right; the same years asked again tween their heights.
   const motion = useChartMotion();
+  // With the sums adjusted for inflation the year in progress stays as it is: its own tip says so (nothing is added to the layout).
+  const adjusted = useAdjustedReading();
   const columns = yearColumns(a, b);
   if (columns.length === 0) return null;
   const max = Math.max(...columns.flatMap((c) => [c.a.value, c.b.value]), 1);
@@ -333,7 +337,7 @@ function Years({ a, b, partial }: { a: CompareEntity; b: CompareEntity; partial:
           return (
             <button key={column.key} ref={motion.join} type="button" className={`cmp-year${column.older ? " cmp-year-old" : ""}`} aria-pressed={chosen === column.key}
               aria-label={`${column.label}: ${one}; ${two}`} onClick={() => setChosen((current) => current === column.key ? null : column.key)}
-              {...t.bind(column.label, one, two)}>
+              {...t.bind(adjusted && priceYearPending(column.key) ? `${column.label} · neajustat` : column.label, one, two)}>
               <span className="cmp-bars" aria-hidden="true">
                 <i className={`cmp-bar-a${part} cm-tw ${motion.enter("cm-y")}`} style={{ height: `${(column.a.value / max) * 100}%`, "--i": i } as CSSProperties} />
                 <i className={`cmp-bar-b${part} cm-tw ${motion.enter("cm-y")}`} style={{ height: `${(column.b.value / max) * 100}%`, "--i": i } as CSSProperties} />

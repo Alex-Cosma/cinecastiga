@@ -1,3 +1,5 @@
+// An adjusted run reads the marts through their twins and conditions on the source's value (adjusted.ts).
+import { adjusting, martAs, recordValue, sourceValueColumn } from "./adjusted";
 import {
   canonicalContract, CONTRACT_VALUE_CAP_RON, contractDatePlausible, contractKind, contractOriginalCurrency, contractRonValue, contractTemporarilyExcluded, type DbSql,
 } from "@seap/db";
@@ -49,12 +51,12 @@ export function pairTx(s: DbSql): Fragment {
   return s`(
     select 'da'::text src, sicap_da_id ref_id, da_code, authority_id, supplier_id, county, cpv_code, cpv_name, closing_value, finalization_date,
            estimated_value_ron, null::integer n_winners, null::numeric contract_value_full, null::text procedure_type,
-           null::integer tenders_received, null::boolean is_single_bidder
-    from marts.da_transactions
+           null::integer tenders_received, null::boolean is_single_bidder${sourceValueColumn(s)}
+    from ${martAs(s, "da_transactions")}
     union all
     select 'contracts'::text, contract_id, contract_no, authority_id, supplier_id, county, cpv_code, cpv_name, closing_value, finalization_date,
-           null::numeric, n_winners, contract_value_full, procedure_type, tenders_received, is_single_bidder
-    from marts.contract_transactions
+           null::numeric, n_winners, contract_value_full, procedure_type, tenders_received, is_single_bidder${sourceValueColumn(s)}
+    from ${martAs(s, "contract_transactions")}
   )`;
 }
 
@@ -86,7 +88,7 @@ function coreContracts(s: DbSql, authorityId: string, supplierId: string): Fragm
              ae.county, aw.cpv_code, cpv.name_ro cpv_name, c.contract_no da_code, aw.procedure_type, 'contracts'::text src,
              ${contractOriginalCurrency(s)} currency,
              case when ${contractDatePlausible(s)} then to_char(c.contract_date at time zone 'Europe/Bucharest', 'YYYY-MM-DD') end finalization_date,
-             v.full_value, v.full_value contract_value_full, v.full_value / w.n closing_value, null::boolean is_single_bidder,
+             v.full_value, v.full_value contract_value_full, v.full_value / w.n closing_value${adjusting() ? s`, v.full_value / w.n closing_value_src` : s``}, null::boolean is_single_bidder,
              v.kind, v.canonical, v.identity_excluded, v.in_sums
       from core.contract_winners cw
       join core.contracts c on c.id = cw.contract_id
@@ -172,12 +174,12 @@ export async function factCheckData(s: DbSql, input: FactCheckInput): Promise<Fa
   // The direct acquisitions the sums leave out (> 2 mil. lei, ≤ 0), and the contracts the contract mart leaves out.
   const outsideDa = (await s`
     select coalesce((${selectionWhere(s, ctx, input, false)}), false) sel, d.ref_id::text ref, d.da_code code, substr(d.finalization_date, 1, 10) date,
-           d.cpv_name what, d.closing_value::text v, d.estimated_value_ron::text est,
-           case when d.closing_value > ${DA_PLAFOND_RON} then 'da_above' else 'da_nonpositive' end category
+           d.cpv_name what, ${recordValue(s)}::text v, d.estimated_value_ron::text est,
+           case when ${recordValue(s)} > ${DA_PLAFOND_RON} then 'da_above' else 'da_nonpositive' end category
     from ${tx} d
     where d.src = 'da' and ${andAll(s, rowPredicates(bare, { values: false }))}
-      and not (coalesce(d.closing_value, 0) > 0 and d.closing_value <= ${DA_PLAFOND_RON})
-    order by d.closing_value desc nulls last, d.ref_id desc
+      and not (coalesce(${recordValue(s)}, 0) > 0 and ${recordValue(s)} <= ${DA_PLAFOND_RON})
+    order by ${recordValue(s)} desc nulls last, d.ref_id desc
     limit ${OUTSIDE_READ_LIMIT}
   `) as unknown as OutsideRow[];
   const outsideContracts = (await s`
@@ -288,11 +290,11 @@ const outsideRow = (r: OutsideRow): FactOutsideRow => ({
 async function readSamples(s: DbSql, tx: Fragment, sel: Fragment): Promise<FactSample[]> {
   const rows = (await s`
     select x.*, k.nid, k.kind from (
-      (select 'top' k, d.src, d.ref_id::text ref, d.da_code, substr(d.finalization_date, 1, 10) date, d.cpv_name, d.closing_value::text v,
+      (select 'top' k, d.src, d.ref_id::text ref, d.da_code, substr(d.finalization_date, 1, 10) date, d.cpv_name, ${recordValue(s)}::text v,
               d.procedure_type, d.n_winners, d.contract_value_full::text full_value, d.tenders_received
-       from ${tx} d where ${sel} order by d.closing_value desc, d.ref_id desc limit 5)
+       from ${tx} d where ${sel} order by ${recordValue(s)} desc, d.ref_id desc limit 5)
       union all
-      (select 'recent', d.src, d.ref_id::text, d.da_code, substr(d.finalization_date, 1, 10), d.cpv_name, d.closing_value::text,
+      (select 'recent', d.src, d.ref_id::text, d.da_code, substr(d.finalization_date, 1, 10), d.cpv_name, ${recordValue(s)}::text,
               d.procedure_type, d.n_winners, d.contract_value_full::text, d.tenders_received
        from ${tx} d where ${sel} order by d.finalization_date desc nulls last, d.ref_id desc limit 1)
     ) x
@@ -354,7 +356,7 @@ async function readShare(s: DbSql, tx: Fragment, input: FactCheckInput): Promise
 
 /** "Nu" in the whole archive (final §5.4): how many firms the buyer bought from, how many buyers the firm sold to. */
 async function readPartners(s: DbSql, tx: Fragment, A: string, S: string): Promise<{ authoritySuppliers: number; supplierAuthorities: number }> {
-  const sums = s`d.closing_value > 0 and (d.src = 'contracts' or d.closing_value <= ${DA_PLAFOND_RON})`;
+  const sums = s`${recordValue(s)} > 0 and (d.src = 'contracts' or ${recordValue(s)} <= ${DA_PLAFOND_RON})`;
   const [r] = (await s`
     select (select count(distinct d.supplier_id) from ${tx} d where d.authority_id = ${A} and d.supplier_id is not null and ${sums})::int a,
            (select count(distinct d.authority_id) from ${tx} d where d.supplier_id = ${S} and d.authority_id is not null and ${sums})::int s
@@ -376,7 +378,7 @@ async function readTwins(s: DbSql, tx: Fragment, A: string, S: string): Promise<
   `) as unknown as { id: string; name: string; cui: string | null; county: string | null; role: "authority" | "supplier" }[];
   if (!twins.length) return [];
   const authorities = twins.filter((t) => t.role === "authority").map((t) => t.id), suppliers = twins.filter((t) => t.role === "supplier").map((t) => t.id);
-  const sums = s`d.closing_value > 0 and (d.src = 'contracts' or d.closing_value <= ${DA_PLAFOND_RON})`;
+  const sums = s`${recordValue(s)} > 0 and (d.src = 'contracts' or ${recordValue(s)} <= ${DA_PLAFOND_RON})`;
   const records = (await s`
     select d.authority_id::text a, d.supplier_id::text s, count(*)::int n, min(substr(d.finalization_date, 1, 4)) y1, max(substr(d.finalization_date, 1, 4)) y2
     from ${tx} d

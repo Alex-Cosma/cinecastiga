@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { cleanName, formatCalendarDate, formatRonFull } from "@/lib/format";
+import RecordReal from "@/components/record/RecordReal";
 import { awardUrl } from "@/lib/elicitatie";
 import { countWords } from "@/lib/ask/answer-text";
 import { procedureLabel } from "@/lib/record-labels";
@@ -89,7 +90,9 @@ export default function OutsideTable({ entityId, role, isAuth, initial }: {
                     </span>
                   </td>
                   <td className="num c-val">
-                    {formatRonFull(r.valueRon)}
+                    {/* One record keeps its SEAP value; with the inflation adjustment on, the figure opens its
+                        explanation, „Ajustat la inflație: ≈ … lei 2025”, on hover, focus or a tap (lib/sum-mode.ts). */}
+                    <RecordReal value={r.valueRon} date={r.date} seap={formatRonFull(r.valueRon)} shown={formatRonFull(r.valueRon)} />
                     <span className="out-sub">{r.nWinners > 1 ? `nenumărați · plafon pentru ${r.nWinners} firme` : "nenumărați"}</span>
                   </td>
                   <td className="c-links">

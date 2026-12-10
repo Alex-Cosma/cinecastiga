@@ -10,6 +10,8 @@ import {
   type TableSort,
 } from "@/lib/ask/compile";
 import { buildPills } from "@/lib/ask/pills";
+import { withAdjusted } from "../../../lib/ask/adjusted";
+import { twinAgrees } from "../../../lib/ask/real-shared";
 import { answerLabels } from "../../../lib/ask/filters/title";
 import { trendListSpec, type TrendList } from "@/lib/ask/trend-shared";
 import { interpret } from "@/lib/ask/llm";
@@ -46,6 +48,8 @@ export async function POST(req: Request) {
     tablePage?: unknown;
     tableSort?: unknown;
     tableDir?: unknown;
+    /** The same answer once more with its sums at the base year's prices (lib/ask/adjusted.ts), beside it. */
+    real?: unknown;
   };
   try {
     body = (await req.json()) as typeof body;
@@ -114,7 +118,15 @@ export async function POST(req: Request) {
   const spelling = cpvTerm && !isCpvCodeTerm(cpvTerm) ? cachedSpelling(sql).then((map) => termSpelling(cpvTerm, map)).catch(() => null) : Promise.resolve(null);
   try {
     const grounding = await ground(sql, spec.filters, spec.population);
+    // The adjusted reading (owner, 10 December 2026): the same question, the same records, every sum at the base
+    // year's prices. Run beside the answer and never instead of it; a failure or a disagreement leaves it out.
+    // The risk profiles' sums are processing's stored twins (adjusted.ts): without them at this base year the run
+    // fails and the page says „neajustat”. A profile's place among its peers states no sum: nothing to run.
+    const adjustedRun = body.real === true && spec.block !== "distribution"
+      ? withAdjusted(sql, () => runSpec(sql, spec, grounding, tableOpts)).catch((e: unknown) => { devlog("ask", { spec, adjusted: false, error: errorMessage(e) }); return { error: errorMessage(e), caveats: [] }; })
+      : null;
     const result = await runSpec(sql, spec, grounding, tableOpts);
+    const twin = adjustedRun ? await adjustedRun : null;
     if ("error" in result) {
       devlog("ask", { question, spec, ok: false, error: result.error });
       return NextResponse.json(
@@ -156,6 +168,8 @@ export async function POST(req: Request) {
       pills: buildPills(spec, grounding, { executedMonths: result.executed?.months, ...answerLabels(result) }),
       caveats: result.caveats,
       data: result.data,
+      // The sums at the base year's prices, beside the answer (lib/ask/real-shared.ts); asked for and not there, the page says „neajustat”.
+      ...(body.real === true && spec.block !== "distribution" ? twin && !("error" in twin) && twinAgrees(result.data, twin.data) ? { real: twin.data } : { realMissing: true, ...(process.env.NODE_ENV !== "production" ? { realWhy: !twin ? "no adjusted reading for this block" : "error" in twin ? twin.error : "the adjusted answer counts other records" } : {}) } : {}),
       ...(result.partialYears ? { partialYears: result.partialYears } : {}),
       // A trend's months as executed; `spec` keeps `auto` (plan §2.8).
       ...(result.executed ? { executed: result.executed } : {}),

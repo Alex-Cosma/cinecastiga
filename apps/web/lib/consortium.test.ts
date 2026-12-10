@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   consortiumExplanation, consortiumFraction, consortiumMembersLabel, consortiumPhrase, consortiumPhraseParts,
-  consortiumRankingNote, consortiumShareLabel, consortiumShareParts, isConsortium,
+  consortiumRankingNote, consortiumShareLabel, consortiumShareLines, consortiumShareParts, isConsortium,
 } from "./consortium";
 import { roCount } from "./ro-count";
 
@@ -25,6 +25,21 @@ describe("consortium share labels", () => {
     // the narrow column's two lines: neither breaks inside itself (polish H3)
     expect(consortiumShareParts(4, "9.059.483.352 lei")).toEqual(["¼ din 9.059.483.352\u00a0lei", "consorțiu\u00a0de\u00a04"]);
     expect(consortiumShareParts(1, "1.000 lei")).toBeNull();
+  });
+  it("writes the narrow column's share in two lines that never break: the whole contract short, then the consortium", () => {
+    const nb = (text: string) => text.replace(/ /g, "\u00a0");
+    // Cluj-Napoca's metro: 4.729.755.332 lei among three; the column is 140 px wide (owner, 10 December 2026, variant A).
+    expect(consortiumShareLines(3, "4,7 mld. lei")).toEqual([nb("⅓ din 4,7 mld. lei"), nb("consorțiu de 3")]);
+    expect(consortiumShareLines(2, "200 mil. lei")).toEqual([nb("½ din 200 mil. lei"), nb("consorțiu de 2")]);
+    expect(consortiumShareLines(4, "812.400 lei")).toEqual([nb("¼ din 812.400 lei"), nb("consorțiu de 4")]);
+    // No glyph for a large consortium: a plain fraction, short enough for the column.
+    expect(consortiumShareLines(8, "473,9 mil. lei")).toEqual([nb("1/8 din 473,9 mil. lei"), nb("consorțiu de 8")]);
+    expect(consortiumShareLines(3, null)).toEqual([nb("⅓ din contract"), nb("consorțiu de 3")]);
+    expect(consortiumShareLines(1, "1.000 lei")).toBeNull();
+    for (const line of consortiumShareLines(3, "4,7 mld. lei")!) expect(line).not.toContain(" ");
+    // The exact sum moves to the explanation, on a first line of its own.
+    expect(consortiumExplanation(3, "4.729.755.332 lei")).toMatch(/^Contractul întreg: 4\.729\.755\.332 lei\.\nContractul are 3 câștigători în consorțiu\./);
+    expect(consortiumExplanation(3)).toMatch(/^Contractul are 3 câștigători/);
     expect(isConsortium(2)).toBe(true);
     expect(isConsortium(1.5)).toBe(false);
   });

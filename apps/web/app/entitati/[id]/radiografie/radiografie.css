@@ -150,3 +150,9 @@
 .radiografie-view .ent-crumb p{margin:0}
 /* polish L3: the chosen dot's name keeps a paper halo where it crosses other dots */
 .rv-point-label{paint-order:stroke;stroke:var(--surface);stroke-width:4px;stroke-linejoin:round}
+
+/* The page does not move when the inflation adjustment is turned (owner, 10 December 2026): the supplier table is
+   ranked again by the adjusted value, so a row is as tall whoever it names: the name on one line. */
+.rv-rank .c-name a{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;overflow-wrap:normal}
+/* On a phone's card the value has a column of one width, so a longer figure never narrows the name beside it. */
+@media(max-width:760px){.rv-rank tbody tr{grid-template-columns:minmax(0,1fr) 116px}.rv-rank td.c-val{text-align:right}}

@@ -3,6 +3,9 @@ import { SelectRing } from "../../../../components/motion/Selection";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import Link from "next/link";
 import Term from "@/components/Term";
+import { glossaryEntry } from "@/lib/glossary";
+import { StillSum } from "@/components/still/Still";
+import { useSumMode } from "@/components/sums/sum-engine";
 import { chartPace } from "../../../../components/motion/pace";
 import type { DepRow } from "@/lib/radiografie";
 import { shortName } from "@/lib/radiografie-fmt";
@@ -84,8 +87,10 @@ function DotLabel({ first, x, y, children }: { first: boolean; x: number; y: num
  * procedure contracts and direct acquisitions, with no threshold. The chart draws the 12 or 25 largest; the table
  * under it (SupplierTable) holds every one, and a row selects its supplier here, in the chart when it is drawn.
  */
-export default function DependencyScatter({ rows, win, authorityName, authorityId, suppliers }: {
+export default function DependencyScatter({ rows: seapRows, rowsReal = null, win, authorityName, authorityId, suppliers }: {
     rows: DepRow[];
+    /** The same chart at the base year's prices, ranked by the adjusted value; null while the stored twins cannot be read. */
+    rowsReal?: DepRow[] | null;
     win: {
         from: number;
         to: number;
@@ -97,6 +102,11 @@ export default function DependencyScatter({ rows, win, authorityName, authorityI
 }) {
     // Each dot answers on hover with the site's cursor tip (owner, 19 November 2026: the chart used the browser's own).
     const tip = useTip();
+    // Sums as SEAP states them or at the base year's prices (lib/sum-mode.ts): the pair's sums, the firm's totals, the two
+    // shares and the order by value follow the header's switch on the stored twins. Without them the relation stays on
+    // SEAP's sums and says „neajustat”. The contracts set against the turnover („Context financiar”) are never adjusted.
+    const adjusted = useSumMode() === "ajustat" && !!rowsReal;
+    const rows = adjusted ? rowsReal! : seapRows;
     const [limit, setLimit] = useState(12), [selected, setSelected] = useState(rows[0]?.id ?? ""), [picked, setPicked] = useState<DepRow | null>(null), [sources, setSources] = useState(false);
     // The reader's own choice (not the first supplier shown at load): its dot's ring draws once (M-03).
     const [chose, setChose] = useState(false);
@@ -143,7 +153,11 @@ export default function DependencyScatter({ rows, win, authorityName, authorityI
     } | null>(null), suppressClick = useRef(0);
     const shown = useMemo(() => rows.slice(0, limit), [rows, limit]);
     // The selected supplier: one of the chart's, or one the table picked beyond them.
-    const p = shown.find(s => s.id === selected) ?? (picked?.id === selected ? picked : null) ?? shown[0], inChart = !!p && shown.some(s => s.id === p.id);
+    // The reader's choice survives the inflation switch: a row carries the same supplier in the other reading (`other`),
+    // so the panel shows it in the reading on screen at once, wherever the new ranking puts it (owner, 10 December 2026).
+    const inReading = (row: DepRow | null | undefined) => !row ? null : (row.real ?? false) === adjusted ? row : row.other ?? null;
+    const kept = picked?.id === selected ? inReading(picked) : null;
+    const p = shown.find(s => s.id === selected) ?? kept ?? inReading((adjusted ? seapRows : rowsReal ?? []).find(s => s.id === selected)) ?? shown[0], inChart = !!p && shown.some(s => s.id === p.id);
     // The x axis ends on a round share, so its five ticks read 0% · 5% · 10% · 15% · 20% (polish L3, 20 November 2026).
     const maxX = useMemo(() => { const raw = Math.max(.02, ...shown.map(s => s.shareHere)) * 1.14; const step = [.005, .01, .02, .025, .05, .1, .2, .25].find(st => st * 4 >= raw); return step ? step * 4 : raw; }, [shown]);
     const at = (z: Zoom) => ({ X: (v: number) => 62 + (v / maxX - z.x) * z.k * 613, Y: (v: number) => 68 + (1 - v - z.y) * z.k * 250 });
@@ -156,7 +170,7 @@ export default function DependencyScatter({ rows, win, authorityName, authorityI
         return; const wheel = (event: WheelEvent) => { if (!event.ctrlKey && !event.metaKey)
         return; event.preventDefault(); const b = el.getBoundingClientRect(); jump(zoomAt(viewRef.current, Math.exp(-event.deltaY * .003), Math.max(0, Math.min(1, ((event.clientX - b.left) / b.width * 700 - 62) / 613)), Math.max(0, Math.min(1, ((event.clientY - b.top) / b.height * 370 - 68) / 250)))); }; el.addEventListener("wheel", wheel, { passive: false }); return () => el.removeEventListener("wheel", wheel); }, [shown.length]); // eslint-disable-line react-hooks/exhaustive-deps -- jump reads refs and setters only
     function select(row: DepRow) { if (Date.now() < suppressClick.current)
-        return; setSelected(row.id); setChose(true); if (!rows.some(s => s.id === row.id)) setPicked(row); else if (!shown.some(s => s.id === row.id)) showTop(rows.length);
+        return; setSelected(row.id); setChose(true); setPicked(row); if (rows.some(s => s.id === row.id) && !shown.some(s => s.id === row.id)) showTop(rows.length);
         // The details sit above the table: bring them into view when they are off screen.
         const box = detail.current?.getBoundingClientRect();
         if (box && (box.bottom < 80 || box.top > innerHeight - 80 || matchMedia("(max-width:760px)").matches)) {
@@ -168,7 +182,8 @@ export default function DependencyScatter({ rows, win, authorityName, authorityI
         e.currentTarget.releasePointerCapture(e.pointerId); drag.current = null; }
     return <>
  {!p ? <div className="rv-empty"><h2>Niciun furnizor</h2><p>Autoritatea nu are furnizori identificați în contracte sau achiziții directe.</p></div> : <>
- <section className="rv-workspace"><div className="rv-workspace-heading rv-tip"><h2>Cât de strânsă este relația? <Term tip id="grafic-dependenta" /></h2></div><div className="rv-split"><div><div className="rv-dependency-chart">
+ <section className="rv-workspace"><div className="rv-workspace-heading rv-tip"><h2>Cât de strânsă este relația? {/* Without the stored twins the relation, chart and table, stays on SEAP's sums: while the inflation adjustment is on, the title's explanation says so (inside the tip: nothing is added to the page; owner, 10 December 2026). */}{rowsReal ? <Term tip id="grafic-dependenta" />
+  : <StillSum nominal={<Term tip id="grafic-dependenta" />} real={<Term tip title={glossaryEntry("grafic-dependenta").title} text={`${glossaryEntry("grafic-dependenta").text} Sumele din grafic și din tabel sunt cele din SEAP: neajustat.`} />} />}</h2></div><div className="rv-split"><div><div className="rv-dependency-chart">
  <div className="rv-zoom">{/* Which suppliers the chart draws, in its own corner beside the zoom (owner, 4 November 2026). */}
  <span className="rv-limit rv-tip"><select aria-label="Furnizori în grafic" value={limit} onChange={e => { showTop(Number(e.target.value)); jump(INITIAL_ZOOM); }}><option value={12}>Primii 12 după valoare</option>{rows.length > 12 && <option value={25}>Primii {Math.min(25, rows.length)} după valoare</option>}</select><Term tip title="Furnizorii din grafic" text="Cei mai mari 12 sau 25 de furnizori ai autorității după valoare, contracte prin proceduri și achiziții directe. Tabelul de dedesubt îi are pe toți. Datele pot avea lacune." /></span>
  <div><button aria-label="Micșorează graficul" disabled={zoom.k <= 1} onClick={() => magnify(1 / 1.6)}>−</button><output aria-live="polite">{zoom.k.toLocaleString("ro-RO", { maximumFractionDigits: 1 })}×</output><button aria-label="Mărește graficul" disabled={zoom.k >= 12} onClick={() => magnify(1.6)}>+</button><button onClick={() => glide(INITIAL_ZOOM)}>Resetează</button></div></div>
@@ -201,10 +216,13 @@ export default function DependencyScatter({ rows, win, authorityName, authorityI
  {/* A tag whose explanation opens over the page after a resting mouse, at once on a tap or from the keyboard
      (owner, 19 November 2026): it no longer pushes the panel down. */}
  {p.n > 0 && <p className="rv-details"><Term tip hold="box" className="rv-fin" title="Context financiar și concurență" text={<>
+   {/* Contracts beside turnover, which has no adjusted reading: SEAP's sums in both readings, said while the rest of
+       the panel is adjusted (owner, 10 December 2026). */}
+   {adjusted && <span className="rv-fin-p"><span className="sum-unit">neajustat</span></span>}
    <span className="rv-fin-p">În {win.from}–{win.to}: {formatRon(p.cFrame + p.cPlain)} valoare alocată din contracte. Cifra de afaceri cumulată pentru anii acoperiți: {p.turnWin == null ? "necunoscută" : formatRon(p.turnWin)}; bilanț disponibil în {p.nyWin} din {countWords(p.yrs.length, "an", "ani")}.</span>
    <span className="rv-fin-p">Contractele simple sunt comparate cu anul semnării; acordurile-cadru ({formatRon(p.cFrame)}) cu până la patru ani. Execuția și recunoașterea veniturilor pot avea alte perioade.</span>
    <span className="rv-fin-p">O singură ofertă: {p.ns} din {countWords(p.nk, "contract", "contracte")} cu date cunoscute; {Math.max(0, p.n - p.nk)} fără date. Câștiguri publice de la {countWords(p.nAuth, "autoritate", "autorități")}.</span></>}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 11.5v5M12 7.8h.01" /></svg>Context financiar și concurență</Term></p>}</aside></div></section>
- <SupplierTable authorityId={authorityId} suppliers={suppliers} maxValue={rows[0]?.all ?? 0} selectedId={p.id} onSelect={select}/></>}
+ <SupplierTable authorityId={authorityId} suppliers={suppliers} maxValue={rows[0]?.all ?? 0} selectedId={p.id} onSelect={select} adjusted={adjusted}/></>}
  {tip.el}
  {sources && p && <EvidenceDrawer title={`Relația · ${p.name}`} spec={pairSpec({ id: authorityId, name: authorityName }, { id: p.id, name: p.name })} onClose={() => setSources(false)}/>}</>;
 }

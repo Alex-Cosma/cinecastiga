@@ -11,6 +11,7 @@ import { RISK_CRITERIA } from "@/lib/risk-score";
 import { ROADS_RANKING_SPEC } from "@/lib/ask/site-links";
 import { askHref, countyBreakdownHref } from "@/lib/discovery-links";
 import { BRIEF_TERMS, GLOSSARY } from "@/lib/glossary";
+import { CPI_ANNUAL, PRICE_BASE_YEAR, PRICE_FACTORS, REAL_UNIT } from "@/lib/price-index";
 import TipText from "@/components/TipText";
 import { EXAMPLE_TOWN, type BandCounts, type KindKey, type MethodologyFigures } from "@/lib/methodology-figures";
 import type { CorrectionsData } from "@/lib/seap-corrections-data";
@@ -40,6 +41,11 @@ function scoreRoles(code: string): string | null {
 /** The version in force and its day; both change together with FLAGS_METHODOLOGY_VERSION (packages/db). */
 const VERSION = FLAGS_METHODOLOGY_VERSION;
 const VERSION_SINCE = "3 decembrie 2026";
+
+/** The table of annual price indices (#inflatie) starts with the archive's first year; rendered from lib/price-index.ts. */
+const PRICE_TABLE_FROM = 2018;
+const priceNumber = (value: number | undefined, digits: number) =>
+  value === undefined ? "—" : value.toLocaleString("ro-RO", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 
 const longDate = (iso: string | null | undefined) =>
   iso ? new Intl.DateTimeFormat("ro-RO", { timeZone: "Europe/Bucharest", day: "numeric", month: "long", year: "numeric" }).format(new Date(iso)) : null;
@@ -1716,7 +1722,7 @@ export default function MethodologyStory({ figures, corrections = null }: { figu
                 <p id="eroare-probabila">Din 26 noiembrie 2026, un contract de orice mărime poate fi ținut în afara totalurilor când valoarea lui din SEAP e, cel mai probabil, o greșeală de redactare: de pildă lucrări de 814.778.046 lei la o procedură estimată la 9.178.703 lei. Nu o hotărăște o regulă automată: fiecare caz e citit și decis de mână, cu motivul scris pe pagina contractului. Contractul rămâne în liste, cu un semn de avertizare și valoarea din SEAP tăiată, iar pagina lui scrie „Eroare probabilă”. Valoarea afișată e mereu cea din SEAP; nu o corectăm. Lista deciziilor e la <a href="#corecturi-contracte">Corecturi</a>.</p>
                 <p>Profilurile entităților, partenerii, harta și căutările obișnuite după valoare folosesc aceleași înregistrări. Valorile nule, nepozitive sau peste limită rămân accesibile în lista achizițiilor unei entități, prin opțiunea „Arată achizițiile directe excluse din total”; contractele de peste 1 miliard lei ținute afară sunt numărate și însumate în <a href="#acoperire">inventar</a>, listate cu motivul pe pagina instituției și a furnizorului, iar pagina contractului arată că nu e inclus în totaluri.</p>
                 <p>Când singurul câștigător înregistrat este chiar autoritatea, furnizorul nu este cunoscut: contractul rămâne vizibil, marcat, dar nu intră în totaluri. O achiziție directă al cărei furnizor înregistrat este chiar autoritatea rămâne în totalul autorității, ca o achiziție fără furnizor cunoscut, dar nu apare ca venit de furnizor, partener sau dependență. Fără monedă ori conversie verificabilă, suma nu intră în totaluri. Inventarul arată lipsurile din înregistrările sursă înainte de aplicarea celorlalte filtre.</p>
-                <p>Sumele sunt nominale, în lei din anul fiecărei achiziții: adunăm ani cu plafoane și prețuri diferite, fără ajustare pentru inflație. O ofertă acceptată sau un contract semnat nu dovedește că banii au fost plătiți.</p>
+                <p>Sumele sunt în lei din anul fiecărei achiziții, cum apar în SEAP: adunăm ani cu plafoane și prețuri diferite. Din „Afișare” pot fi citite <a href="#inflatie">ajustate la inflație</a>. O ofertă acceptată sau un contract semnat nu dovedește că banii au fost plătiți.</p>
                 <h4>Consorții</h4>
                 <p>Pe profilul entității, fiecare contract apare o singură dată în numărul de contracte distincte. Căutările și lista surselor numără rânduri contract–furnizor: câte unul pentru fiecare câștigător. În lipsa cotelor reale, valoarea unui consorțiu este împărțită egal între membri. Cotele însumate refac valoarea contractului, dar nu dovedesc banii primiți de fiecare firmă.</p>
                 <h4>Acorduri-cadru</h4>
@@ -1731,6 +1737,45 @@ export default function MethodologyStory({ figures, corrections = null }: { figu
                 <p>Publicațiile cu identitate incertă sunt excluse temporar din calcule, fără ștergerea surselor. <a href="/metodologie/excluderi">Lista cazurilor, motivele și sursele comparate</a> este publică. Le reverificăm la procesarea datelor; reintră în totaluri numai după verificarea identității. Această excludere nu este o constatare de neregulă.</p>
                 <h4>Întrebări și scorul de risc</h4>
                 <p>Întrebările care numără înregistrări pot include valori pozitive peste filtrul de plauzibilitate; rezultatul și lista surselor menționează această selecție. Răspunsurile despre risc folosesc tot istoricul achizițiilor directe acceptate, cu valori pozitive de cel mult 2 milioane lei: subiectul și perioada unei întrebări nu restrâng scorul și semnalele, iar răspunsul spune asta când întrebarea le are. Scorul arată tipare de verificat, nu probabilitatea unei ilegalități (<a href="#indice">cum se calculează</a>).</p>
+              </div>
+            </details>
+            <details suppressHydrationWarning id="inflatie">
+              <summary>Sume ajustate la inflație („{REAL_UNIT}”)</summary>
+              <div className="mt-body">
+                <p>{GLOSSARY["ajustare-inflatie"].text}</p>
+                <ul>
+                  <li>Cu ajustarea pornită, „lei” înseamnă lei din {PRICE_BASE_YEAR}.</li>
+                  <li>Indicele: indicele prețurilor de consum al INS, medie anuală, același pentru toate domeniile.</li>
+                  <li>Calculul: suma unui an se înmulțește cu indicii tuturor anilor de după el, până în {PRICE_BASE_YEAR}. Anul e cel al achiziției.</li>
+                  <li>Anul de bază e ultimul cu indice anual publicat de INS: se mută în fiecare ianuarie. Până atunci anul în curs rămâne cum e în SEAP, ca înregistrările fără dată.</li>
+                  <li>Ajustarea e calculul nostru, nu o valoare din sursă.</li>
+                  <li>Nu ajustăm niciodată plafoanele legale și ce se compară cu ele, semnalele, scorurile, prețurile pe unitate, exporturile și API-ul.</li>
+                </ul>
+                <div className="mt-tw">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>An</th>
+                        <th className="mt-n">Indice INS (anul dinainte = 100)</th>
+                        <th className="mt-n">1 leu din an, în {REAL_UNIT}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {PRICE_FACTORS.filter(([year]) => year >= PRICE_TABLE_FROM).map(([year, factor]) => (
+                        <tr key={year}>
+                          <td>{year}</td>
+                          <td className="mt-n">{priceNumber(CPI_ANNUAL[year], 2)}</td>
+                          <td className="mt-n">{priceNumber(factor, 4)}</td>
+                        </tr>
+                      ))}
+                      <tr>
+                        <td>{PRICE_BASE_YEAR} · an de bază</td>
+                        <td className="mt-n">{priceNumber(CPI_ANNUAL[PRICE_BASE_YEAR], 2)}</td>
+                        <td className="mt-n">{priceNumber(1, 4)}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </details>
             <details suppressHydrationWarning>

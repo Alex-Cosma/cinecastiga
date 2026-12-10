@@ -1,6 +1,7 @@
 import { CALLOFF_OVER_CEILING, contractKind, contractRonValue, corroboratedCui, createDb, type DbSql } from "@seap/db";
 import { daPurchaseType } from "@seap/domain";
 import type { ContractDetail } from "./marts";
+import { priceFactorSql } from "./price-index";
 import type { CnscMention, ContractContext, FrameworkLink, PairContext, PairHistory, TedContext } from "./record-types";
 import { contractNotice } from "./documents/store";
 import { awardDocumentsKey } from "./documents/shared";
@@ -135,7 +136,7 @@ export async function getPairContexts(
   const finYear = year != null && Number.isInteger(year) ? year : null;
   type Dep = { sid: string; v_all: string | null; v_total: string | null; n_here: number; n_da_here: number; n_auth: number | null; y0: number | null; y1: number | null };
   type Fin = { sid: string; year: number; employees: number | null; turnover: string | null };
-  type Hist = { sid: string; n_da: number; n_ct: number; total: string };
+  type Hist = { sid: string; n_da: number; n_ct: number; total: string; total_real: string };
   const [deps, fins, hist] = await Promise.all([
     settle("supplier_dependency", q<Dep[]>`
       select supplier_id::text sid, v_all::text, v_total::text, n_here::int, n_da_here::int, n_auth::int, y0, y1
@@ -154,13 +155,13 @@ export async function getPairContexts(
     settle("pair history", q<Hist[]>`
       select supplier_id::text sid,
         count(*) filter (where src = 'da')::int n_da, count(*) filter (where src = 'ct')::int n_ct,
-        coalesce(sum(cv), 0)::text total
+        coalesce(sum(cv), 0)::text total, coalesce(sum(cv * ${priceFactorSql(q, q`y`)}), 0)::text total_real
       from (
-        select supplier_id, 'da' src, closing_value cv from marts.da_transactions
+        select supplier_id, 'da' src, closing_value cv, left(finalization_date, 4) y from marts.da_transactions
         where authority_id = ${authorityId} and supplier_id = any(${q.array(ids)}::bigint[])
           and closing_value > 0 and closing_value <= ${DA_LIMIT_RON} and sicap_da_id <> ${daId}
         union all
-        select supplier_id, 'ct', closing_value from marts.contract_transactions
+        select supplier_id, 'ct', closing_value, left(finalization_date, 4) from marts.contract_transactions
         where authority_id = ${authorityId} and supplier_id = any(${q.array(ids)}::bigint[])
           and closing_value > 0 and contract_id <> all(${q.array(contractIds.length ? contractIds : ["0"])}::bigint[])
       ) u group by supplier_id`, [] as Hist[]),
@@ -171,7 +172,7 @@ export async function getPairContexts(
   return ids.map((sid): PairContext => {
     const d = depBy.get(sid), f = finBy.get(sid), h = histBy.get(sid);
     const all = num(d?.v_all), total = num(d?.v_total);
-    const history: PairHistory = { nDa: h?.n_da ?? 0, nCt: h?.n_ct ?? 0, totalRon: Number(h?.total ?? 0), totalRonExact: h?.total ?? "0" };
+    const history: PairHistory = { nDa: h?.n_da ?? 0, nCt: h?.n_ct ?? 0, totalRon: Number(h?.total ?? 0), totalRonExact: h?.total ?? "0", totalRonReal: Number(h?.total_real ?? h?.total ?? 0) };
     return {
       supplierId: sid,
       dependence: d ? {

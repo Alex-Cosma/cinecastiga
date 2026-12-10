@@ -101,7 +101,9 @@ export function SupplierTableGhost() {
   );
 }
 
-export default function SupplierTable({ authorityId, suppliers, maxValue, selectedId, onSelect }: {
+export default function SupplierTable({ authorityId, suppliers, maxValue, selectedId, onSelect, adjusted = false }: {
+  /** The sums and the order by value at the base year's prices (lib/sum-mode.ts), as the chart above shows them. */
+  adjusted?: boolean;
   authorityId: string;
   /** every supplier of the authority */
   suppliers: number;
@@ -123,7 +125,8 @@ export default function SupplierTable({ authorityId, suppliers, maxValue, select
   const filters = useTableFilters(RADIOGRAFIE_COLUMNS, initial, facetUrl);
   const filtered = Object.values(filters.state).some(isActive);
   const update = (next: FilterState) => { filters.replace(next); setPage(1); };
-  const params = filterParams(RADIOGRAFIE_COLUMNS, filters.state, new URLSearchParams({ id: authorityId, sort, dir, page: String(page) }));
+  // The filters, a value typed by the reader among them, select on SEAP's values in both readings.
+  const params = filterParams(RADIOGRAFIE_COLUMNS, filters.state, new URLSearchParams({ id: authorityId, sort, dir, page: String(page), ...(adjusted ? { sume: "ajustat" } : {}) }));
   const { data, loading, error, retry } = useEntityTable<Resp>(`/api/radiografie/furnizori?${params.toString()}`);
   const funnel = (key: string, align: "start" | "end" = "start") => (
     <ColumnFilter

@@ -1,6 +1,7 @@
 import { contractKind, corroboratedCui, cuiCorroborated, isOnrcIdentityBirthDate, onrcIdentityBirthDate } from '@seap/db';
 import type { DbSql } from "@seap/db";
 import { DA_CPV_TYPE_PATTERN } from "@seap/domain";
+import { PRICE_BASE_YEAR_COMMENT, REAL_TWIN_COMMENT, priceBaseYearSql, realRoundSql, realValueSql } from "../normalize/price-real.js";
 import { assertCeilingEras, daThresholdDateSql, daThresholdKeySql } from "./thresholds.js";
 import { METHODOLOGY_VERSION } from "./methodology.js";
 
@@ -78,7 +79,13 @@ async function buildNoticeMeta(sql: DbSql): Promise<number> {
 
 // ── marts.supplier_dependency ───────────────────────────────────────────────
 
-async function buildSupplierDependency(sql: DbSql): Promise<number> {
+/** The sums of supplier_dependency stored also at the base year's prices: `<name>_real` beside `<name>`. */
+export const SUPPLIER_DEPENDENCY_REAL_COLUMNS = [
+  "v_here_real", "da_here_real", "v_all_real", "v_total_real", "v_da_real", "c_frame_real", "c_plain_real",
+] as const;
+
+/** Exported so one mart can be built alone (a local rebuild, a timing); the stage builds it with the other lenses. */
+export async function buildSupplierDependency(sql: DbSql): Promise<number> {
   const [fy] = (await sql`
     select max(year)::int y from reference.company_financials where net_turnover is not null
   `) as unknown as { y: number | null }[];
@@ -86,11 +93,18 @@ async function buildSupplierDependency(sql: DbSql): Promise<number> {
   const winTo = lastFin - 1; // last full year with balance sheets
   const winFrom = winTo - RULES.dependencyYears + 1;
 
+  // The `_real` twins (owner, 10 December 2026; price-real.ts): each sum of this table at the base year's prices, over
+  // the same records, each by the year of its own date (a contract row's `vr` beside its `v`; a direct acquisition
+  // through its pair-year); an undated record keeps its value. Rounded once per sum, in the last select; v_all_real
+  // is the sum of its two rounded parts, as v_all is of its two.
+  const real = (value: ReturnType<DbSql>, date: ReturnType<DbSql>) => realValueSql(sql, value, sql`left(${date}, 4)`);
+  const rounded = (sum: ReturnType<DbSql>) => realRoundSql(sql, sql`coalesce(${sum}, 0)`);
   await sql`drop table if exists marts.supplier_dependency`;
   await sql`
     create table marts.supplier_dependency as
     with c as (
       select ct.authority_id a, ct.supplier_id s, ct.closing_value v,
+             ${real(sql`ct.closing_value`, sql`ct.finalization_date`)} vr,
              left(ct.finalization_date, 4)::int y,
              (${contractKind(sql, 'source_contract')}='framework') fr,
              ct.is_single_bidder sb, ct.tenders_received tr
@@ -105,7 +119,10 @@ async function buildSupplierDependency(sql: DbSql): Promise<number> {
              sum(sb::int) ns_here, count(tr) nk_here,
              min(y) y0, max(y) y1,
              sum(v) filter (where y between ${winFrom} and ${winTo} and fr) c_frame,
-             sum(v) filter (where y between ${winFrom} and ${winTo} and not fr) c_plain
+             sum(v) filter (where y between ${winFrom} and ${winTo} and not fr) c_plain,
+             sum(vr) v_here_real,
+             sum(vr) filter (where y between ${winFrom} and ${winTo} and fr) c_frame_real,
+             sum(vr) filter (where y between ${winFrom} and ${winTo} and not fr) c_plain_real
       from c group by a, s
     ),
     yrs as (
@@ -119,24 +136,32 @@ async function buildSupplierDependency(sql: DbSql): Promise<number> {
     -- whole public portfolio counts both too: a firm whose only procedure contracts are with one authority is not
     -- "100%" dependent on it when dozens of others buy from it directly. Direct acquisitions as on the entity page:
     -- 0 < value ≤ 2 mil. lei.
+    -- Summed by pair and year first (10 December 2026): the 20 million rows are grouped once, and the pair's and the
+    -- firm's sums below read the few million pair-years. The same sums and counts as from the rows (numeric sums are
+    -- exact), with the year at hand for the twins: one factor per pair-year instead of one per acquisition.
     da as (
-      select authority_id a, supplier_id s, closing_value v, left(finalization_date, 4)::int y
+      select authority_id a, supplier_id s, left(finalization_date, 4)::int y, sum(closing_value) v, count(*) n
       from marts.da_transactions
       where closing_value > 0 and closing_value <= 2000000 and authority_id is not null and supplier_id is not null
+      group by 1, 2, 3
     ),
     da_pair as (
-      select a, s, sum(v) da_here, count(*) n_da, min(y) y0, max(y) y1 from da group by a, s
+      select a, s, sum(v) da_here, sum(n)::bigint n_da, min(y) y0, max(y) y1,
+             sum(${realValueSql(sql, sql`v`, sql`y::text`)}) da_here_real
+      from da group by a, s
     ),
     pairs as (
       select a, s from pair union select a, s from da_pair
     ),
     sup as (
-      select s, sum(v) v_total, coalesce(sum(v) filter (where is_da), 0) v_da, count(distinct a) n_auth
+      select s, sum(v) v_total, coalesce(sum(v) filter (where is_da), 0) v_da, count(distinct a) n_auth,
+             sum(vr) v_total_real, sum(vr) filter (where is_da) v_da_real
       from (
-        select supplier_id s, authority_id a, closing_value v, false is_da
+        select supplier_id s, authority_id a, closing_value v, false is_da,
+               ${real(sql`closing_value`, sql`finalization_date`)} vr
         from marts.contract_transactions where closing_value > 0 and supplier_id is not null
         union all
-        select s, a, v, true from da
+        select s, a, v, true, ${realValueSql(sql, sql`v`, sql`y::text`)} from da
       ) u
       group by s
     ),
@@ -159,7 +184,12 @@ async function buildSupplierDependency(sql: DbSql): Promise<number> {
            least(p.y0, dp.y0) y0, greatest(p.y1, dp.y1) y1,
            coalesce(p.c_frame, 0) c_frame, coalesce(p.c_plain, 0) c_plain,
            y.yrs, w.turn_win, coalesce(w.ny_win, 0) ny_win, fl.turn_last, fl.emp_last,
-           ${winFrom}::int win_from, ${winTo}::int win_to
+           ${winFrom}::int win_from, ${winTo}::int win_to,
+           ${rounded(sql`p.v_here_real`)} v_here_real, ${rounded(sql`dp.da_here_real`)} da_here_real,
+           ${rounded(sql`p.v_here_real`)} + ${rounded(sql`dp.da_here_real`)} v_all_real,
+           ${rounded(sql`sup.v_total_real`)} v_total_real, ${rounded(sql`sup.v_da_real`)} v_da_real,
+           ${rounded(sql`p.c_frame_real`)} c_frame_real, ${rounded(sql`p.c_plain_real`)} c_plain_real,
+           ${priceBaseYearSql(sql)} price_base_year
     from pairs ap
     join sup on sup.s = ap.s
     join firm f on f.s = ap.s
@@ -176,6 +206,10 @@ async function buildSupplierDependency(sql: DbSql): Promise<number> {
   `;
   await sql`alter table marts.supplier_dependency add primary key (authority_id, supplier_id)`;
   await sql`create index supplier_dependency_auth_v_idx on marts.supplier_dependency (authority_id, v_all desc)`;
+  // The table is created again by every build, so its comments are written again too.
+  for (const column of SUPPLIER_DEPENDENCY_REAL_COLUMNS)
+    await sql.unsafe(`comment on column marts.supplier_dependency.${column} is '${REAL_TWIN_COMMENT}'`);
+  await sql.unsafe(`comment on column marts.supplier_dependency.price_base_year is '${PRICE_BASE_YEAR_COMMENT}'`);
   const [r] = (await sql`select count(*)::int c from marts.supplier_dependency`) as unknown as { c: number }[];
   return r!.c;
 }

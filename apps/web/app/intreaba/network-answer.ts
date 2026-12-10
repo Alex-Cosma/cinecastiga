@@ -173,7 +173,8 @@ export function rowFacts(row: NetworkRow, partner: NetworkPartner): RowFact[] {
 }
 
 /** One row as drawn (final §4 „Telefon”: name; seat and employees; facts; value and share; years; records and ⋯). */
-export function networkRowView(row: NetworkRow, data: NetworkData, list: NetworkList, last: number): NetworkRowView {
+/** `tagsFrom`: the same relation as the source states it, while `data` is drawn adjusted for inflation: the row's tags are decided there. */
+export function networkRowView(row: NetworkRow, data: NetworkData, list: NetworkList, last: number, tagsFrom: NetworkData = data): NetworkRowView {
   const partner = data.partners[row.entityId] ?? { entityId: row.entityId, name: "?", county: null, employees: null, first: 0, last: 0, years: [], signals: [], firmShare: null };
   const name = cleanName(partner.name);
   // Shown tidied at the row (NetworkAnswer); the name here also names an exclusion and a stored scope.
@@ -185,7 +186,8 @@ export function networkRowView(row: NetworkRow, data: NetworkData, list: Network
   const years = data.relation !== "pending";
   return {
     key: row.entityId, entityId: row.entityId, name, place,
-    facts: rowFacts(row, partner),
+    facts: tagsFrom === data ? rowFacts(row, partner)
+      : rowFacts(tagsFrom.lists.all.rows.find((r) => r.entityId === row.entityId) ?? tagsFrom.lists[list].rows.find((r) => r.entityId === row.entityId) ?? row, tagsFrom.partners[row.entityId] ?? partner),
     value: formatRonFull(row.value), share: `${own.value > 0 ? formatShare(row.value / own.value) : "—"} din total`,
     count: row.count, records: countWords(row.count, "înregistrare", "înregistrări"),
     band: years ? yearBand(partner, data, last) : [], yearsText: years ? yearsWords(partner, group) : "",

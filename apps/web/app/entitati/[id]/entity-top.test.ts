@@ -55,6 +55,14 @@ describe("the entity's years", () => {
     const near = yearsModel(won, [{ year: 2024, value: 600_000 }], 2025)!;
     expect(near.turnover).toBe(true);
     expect(near.turnoverApart).toBeNull();
+    // The other reading of the same chart follows the first one's choice, so the chart has the same lines under it in
+    // both (the page must not move when the inflation adjustment is turned): drawn apart, or on the axis, as told.
+    expect(yearsModel(won, [{ year: 2024, value: 600_000 }], 2025, true)!.turnoverApart).not.toBeNull();
+    const told = yearsModel(won, [{ year: 2024, value: 56_400_000 }, { year: 2025, value: 35_300_000 }], 2025, false)!;
+    expect(told.turnoverApart).toBeNull();
+    expect(told.turnover).toBe(true);
+    // Without any turnover there is nothing to say apart, whatever the other reading chose.
+    expect(yearsModel(won, null, 2025, true)!.turnoverApart).toBeNull();
     expect(turnoverApartWords([{ total: 1000, turnover: 25_000 }])).toBe("Cifra de afaceri (bilanț): 25 mii lei pe an, de 25 de ori cât a câștigat; prea mare ca să încapă pe aceeași axă.");
   });
 

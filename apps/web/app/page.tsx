@@ -9,6 +9,7 @@ import { askHref } from "@/lib/discovery-links";
 import { AUTHORITY_CLOUD_SPEC, COMMUNES_BREAKDOWN_SPEC, CONTRACT_WINNERS_SPEC, FIRM_DEPENDENCE_CLOUD_SPEC, HOSPITALS_BREAKDOWN_SPEC, NATIONAL_CONTRACT_COUNT_SPEC, NATIONAL_DA_COUNT_SPEC, NATIONAL_VALUE_SPEC } from "@/lib/ask/site-links";
 import { sessionUserId } from "@/lib/session";
 import Term from "@/components/Term";
+import Sum from "@/components/sums/Sum";
 import DiscoverySearch from "./DiscoverySearch";
 import DiscoveryMap from "./DiscoveryMap";
 import DiscoveryIcon from "./DiscoveryIcon";
@@ -17,6 +18,7 @@ import HowNote from "@/components/HowNote";
 import { publicationDay, sourceDay } from "@/lib/coverage-summary";
 import { getProcessingFreshness } from "@/lib/processing-freshness";
 import { getCoverage } from "@/lib/coverage";
+import { coverageRealSum } from "@/lib/coverage-real";
 
 // Rendered per request (runtime data and the viewer's session); never cached.
 export const dynamic = "force-dynamic";
@@ -101,6 +103,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
   const contractInventory = inventory?.observations.find(o => o.dataset === "contracts")?.observation;
   const aboveCap = contractInventory?.above_value_cap === undefined ? null : Number(contractInventory.above_value_cap);
   const heldUnderCap = Number(contractInventory?.value_held_under_cap ?? 0);
+  const aboveCapReal = contractInventory ? coverageRealSum(contractInventory, "above_value_cap_value") : null;
   const coverage = headline.yearFrom && headline.yearTo ? headline.yearFrom === headline.yearTo ? headline.yearFrom : `${headline.yearFrom}–${headline.yearTo}` : "arhiva importată";
   return <div className="discovery-page">
     <section className="d-hero" aria-labelledby="d-hero-title">
@@ -121,7 +124,9 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
             fold that opened a wall of text in the home page became the site's floating card, „Fișă”). */}
         <HowNote title="Ce includ cifrele" className="d-national-how">
           <span className="how-n">Achiziții directe acceptate (până la 2 mil. lei) și contracte din proceduri. Valori înregistrate, nu plăți.</span>
-          <span className="how-n">Peste 1 mld. lei, un contract intră doar dacă anunțul nu-i contrazice valoarea{aboveCap ? `; ${aboveCap === 1 ? "unul a rămas afară" : `${formatInt(aboveCap)} au rămas afară`} (${formatRon(Number(contractInventory?.above_value_cap_value ?? 0))})` : ""}.{heldUnderCap ? ` Ca eroare probabilă de valoare ${heldUnderCap === 1 ? "mai stă afară un contract" : `mai stau afară ${countWords(heldUnderCap, "contract", "contracte")}`} sub acest prag.` : ""} Consorțiu: un rând pe furnizor, valoarea împărțită.</span>
+          <span className="how-n">Peste 1 mld. lei, un contract intră doar dacă anunțul nu-i contrazice valoarea{aboveCap ? <>{`; ${aboveCap === 1 ? "unul a rămas afară" : `${formatInt(aboveCap)} au rămas afară`} (`}{/* the inventory's sum: its stored twin at the base year's prices when processing wrote one for the current base year (lib/coverage-real.ts); else as SEAP states it, saying so while sums are adjusted */}{aboveCapReal !== null
+            ? <Sum nominal={formatRon(Number(contractInventory?.above_value_cap_value ?? 0))} real={formatRon(Number(aboveCapReal))} />
+            : <>{formatRon(Number(contractInventory?.above_value_cap_value ?? 0))}<span data-sum="ajustat">, neajustat</span></>})</> : ""}.{heldUnderCap ? ` Ca eroare probabilă de valoare ${heldUnderCap === 1 ? "mai stă afară un contract" : `mai stau afară ${countWords(heldUnderCap, "contract", "contracte")}`} sub acest prag.` : ""} Consorțiu: un rând pe furnizor, valoarea împărțită.</span>
           {periods.map((row) => <span className="tip-li" key={row.label}>{row.label}: {row.range}{row.note ? <> · {row.note}</> : null}</span>)}
           <span className="how-n">{dataAt ? `Date publicate la ${publicationDay(dataAt)} · ` : ""}<Link href="/metodologie#acoperire">Surse și limite →</Link></span>
         </HowNote>
@@ -130,7 +135,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
           button, so it sits next to the link instead of inside it. */}
       <div className="d-national-item"><Link href={questionHref(NATIONAL_DA_COUNT_SPEC)}><strong>{formatInt(headline.directRecords)}</strong></Link><small><Term hold="line" id="achizitie-directa" tip>achiziții directe acceptate</Term></small></div>
       <div className="d-national-item"><Link href={questionHref(NATIONAL_CONTRACT_COUNT_SPEC)}><strong>{formatInt(headline.contractRecords)}</strong></Link><small><Term hold="line" id="inregistrare-contract-furnizor" tip>înregistrări contract–{"\u2060"}furnizor</Term></small></div>
-      <div className="d-national-item"><Link href={questionHref(NATIONAL_VALUE_SPEC)}><strong>{formatRon(headline.totalRon)}</strong></Link><small><Term hold="line" id="valoare-inregistrata" tip>valoare înregistrată</Term></small></div>
+      <div className="d-national-item"><Link href={questionHref(NATIONAL_VALUE_SPEC)}><strong><Sum nominal={formatRon(headline.totalRon)} real={formatRon(headline.totalRonReal)} /></strong></Link><small><Term hold="line" id="valoare-inregistrata" tip>valoare înregistrată</Term></small></div>
     </section>
 
     <section className="d-starts" aria-labelledby="d-starts-title">

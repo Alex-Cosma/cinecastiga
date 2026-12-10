@@ -118,8 +118,9 @@ export function MixGhost() {
   </Ghost>;
 }
 
-export default function StatMix({ spec, onOnly }: { spec: AskSpec; onOnly: (next: AskSpec, words: string) => void }) {
-  const fact = useAnswerFact(spec, "mix");
+/** `adjusted`: the total above is shown at the base year's prices (lib/sum-mode.ts); the composition follows it where it has that reading. */
+export default function StatMix({ spec, onOnly, adjusted = false }: { spec: AskSpec; onOnly: (next: AskSpec, words: string) => void; adjusted?: boolean }) {
+  const fact = useAnswerFact(spec, "mix", undefined, adjusted);
   const base = useId();
   const [chosen, setChosen] = useState<MixTab | null>(null);
   // The bar is revealed as one piece when the composition arrives. Another tab divides the same total again: a segment

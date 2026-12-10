@@ -6,7 +6,7 @@ import { parseRoleParam } from "@/lib/role-param";
 /**
  * GET /api/entity-partners — the entity page's counterparty list, paginated
  * client-side (10/page) across both channels (DAs + contract awards).
- * ?id&rol=furnizor|autoritate&page
+ * ?id&rol=furnizor|autoritate&page&sume=ajustat (ranked by the value at the base year's prices, lib/price-index.ts)
  */
 export async function GET(req: Request) {
   const url = new URL(req.url);
@@ -19,7 +19,7 @@ export async function GET(req: Request) {
   const page = Number.isFinite(pageRaw) && pageRaw >= 1 ? Math.floor(pageRaw) : 1;
   devlog("entity-partners", { id, role, page });
   try {
-    const { rows, total } = await getEntityPartnersPaged(id, role, page, 10);
+    const { rows, total } = await getEntityPartnersPaged(id, role, page, 10, url.searchParams.get("sume") === "ajustat");
     return NextResponse.json({ ok: true, rows, total, pageSize: 10 });
   } catch (e) {
     // The technical cause goes to the server log, never to the reader.

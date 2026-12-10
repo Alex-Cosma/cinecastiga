@@ -61,6 +61,7 @@ export function BreakdownBlock({
   slices,
   other,
   base,
+  seap,
   spec,
   thread = null,
   onKind,
@@ -70,6 +71,8 @@ export function BreakdownBlock({
   other: { value: number; count: number };
   /** F3: every group of the level, for the kinds row, the order by records and the tags (absent from older answers). */
   base?: BreakdownGroup[] | undefined;
+  /** With the sums adjusted for inflation: the level's groups and total as SEAP states them, by code, for the tag of a group made by one record (breakdown-answer.ts largestTag). */
+  seap?: { groups: ReadonlyMap<string, BreakdownGroup>; total: number } | undefined;
   spec: AskSpec;
   /** The levels above this one ("fir"): a deeper level carries them, so the strip can lead back. */
   thread?: Thread | null;
@@ -120,7 +123,7 @@ export function BreakdownBlock({
       value: s.value,
       count: s.count,
       color: SEG_COLORS[i % SEG_COLORS.length]!,
-      tags: [largestTag(s, shown.total.value), generalTag(s.code, spec.filters.cpvTerm ? String(spec.filters.cpvTerm) : null)].filter((tag): tag is RowFact => tag !== null),
+      tags: [seap ? largestTag(seap.groups.get(s.code) ?? { value: 0 }, seap.total, true) : largestTag(s, shown.total.value), generalTag(s.code, spec.filters.cpvTerm ? String(spec.filters.cpvTerm) : null)].filter((tag): tag is RowFact => tag !== null),
     })),
     ...(amount(shown.rest) > 0
       ? [

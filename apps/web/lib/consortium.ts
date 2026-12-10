@@ -45,6 +45,20 @@ export function consortiumShareParts(nWinners: number | null | undefined, fullVa
 }
 
 /**
+ * The two lines under a member's share in a narrow value column (owner, 10 December 2026, variant A): the share of the
+ * whole contract, then the consortium. The whole contract's sum comes written short by the caller („4,7 mld. lei”,
+ * „473,9 mil. lei”; to the leu under a million), because the column cannot hold it to the leu: with it, the first
+ * line never breaks (no-break spaces throughout), so there are always exactly two. A consortium too large for a
+ * fraction glyph says „1/8”, which fits where „parte egală” would not. The exact sum is the explanation's
+ * (consortiumExplanation). Null for a single winner.
+ */
+export function consortiumShareLines(nWinners: number | null | undefined, fullValueShort: string | null): [string, string] | null {
+  if (!isConsortium(nWinners)) return null;
+  const part = consortiumFraction(nWinners) ?? `1/${nWinners}`;
+  return [`${part} din ${fullValueShort ?? "contract"}`.replace(/ /g, "\u00a0"), `consorțiu\u00a0de\u00a0${nWinners}`];
+}
+
+/**
  * "cu CONCELEX și Concelex Engineering", "cu A, B și încă 3" — the other members
  * of the consortium by name. `others` are the names we have; `nWinners` is the
  * published member count, so missing names are still counted, never invented.
@@ -85,9 +99,12 @@ export function consortiumPhrase(others: readonly string[], nWinners: number): s
   return members ? `consorțiu ${members}` : "contract în consorțiu";
 }
 
-/** Tooltip/explanation shared by the tables: why the amount is a share. */
-export function consortiumExplanation(nWinners: number): string {
-  return `Contractul are ${roCount(nWinners, "un câștigător", "câștigători")} în consorțiu. Sursa nu publică partea fiecăruia, așa că împărțim valoarea egal între membri (estimare). Suma nu a fost atribuită de ${nWinners} ori; valorile înregistrate nu sunt plăți.`;
+/**
+ * Tooltip/explanation shared by the tables: why the amount is a share. `fullValue`: the whole contract's sum to the
+ * leu, already formatted, said on a first line of its own where the row writes it short.
+ */
+export function consortiumExplanation(nWinners: number, fullValue: string | null = null): string {
+  return `${fullValue ? `Contractul întreg: ${fullValue}.\n` : ""}Contractul are ${roCount(nWinners, "un câștigător", "câștigători")} în consorțiu. Sursa nu publică partea fiecăruia, așa că împărțim valoarea egal între membri (estimare). Suma nu a fost atribuită de ${nWinners} ori; valorile înregistrate nu sunt plăți.`;
 }
 
 /** Ranking marker: the partner's total includes consortium shares. */

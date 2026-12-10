@@ -12,6 +12,7 @@ import { countyKey } from "@/lib/map-capita-shared";
 import { MAP_TRAVEL_NAME, mapCountyHref, markMapArrival, warmMapGeo } from "@/lib/map-arrival";
 import { plainClick } from "@/components/motion/name-travel";
 import Term from "@/components/Term";
+import { useSumMode } from "@/components/sums/sum-engine";
 import { GLOSSARY } from "@/lib/glossary";
 import { TOUR_COUNTY_EVENT, TOUR_COUNTY_KEY } from "@/lib/tour";
 import DiscoveryIcon from "./DiscoveryIcon";
@@ -31,6 +32,8 @@ export default function DiscoveryMap({ counties }: { counties: DiscoveryCounty[]
   // with a finger shows its figures. A mouse click opens at once, as before.
   const pointer = useRef("");
   const map = useRef<SVGSVGElement>(null);
+  // Sums as in SEAP or at the base year's prices (lib/sum-mode.ts): the shades and the readout follow the reading.
+  const adjusted = useSumMode() === "ajustat";
   // A plain click that opens a county here: /harta is told which one, and this map takes the name it travels under
   // (the page's view transition). A new tab or a modified click opens the county without the arrival.
   const leave = (event: { defaultPrevented: boolean; button: number; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }, label: string) => {
@@ -54,9 +57,9 @@ export default function DiscoveryMap({ counties }: { counties: DiscoveryCounty[]
     // The map shows value only: a county's records next to the strip's "înregistrări contract–furnizor" read as a
     // county larger than the country (owner, 2 November 2026); the count is in the county's answer.
     const result = new Map<string, { amount: number }>();
-    for (const county of counties) { const key = foldCounty(county.county), previous = result.get(key); result.set(key, { amount: (previous?.amount ?? 0) + county.totalRon }); }
+    for (const county of counties) { const key = foldCounty(county.county), previous = result.get(key); result.set(key, { amount: (previous?.amount ?? 0) + (adjusted ? county.totalRonReal : county.totalRon) }); }
     return result;
-  }, [counties]);
+  }, [counties, adjusted]);
   const thresholds = useMemo(() => {
     const sorted = countyMap.shapes.map((shape) => values.get(shape.key)?.amount ?? 0).filter((n) => n > 0).sort((a, b) => a - b);
     return [1, 2, 3, 4].map((i) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * i / 5))] ?? 0);
