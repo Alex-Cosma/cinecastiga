@@ -8,15 +8,22 @@ import type { AskSpec } from "../../lib/ask/spec";
 import { readableCpvName } from "../../lib/entity-summary";
 import { cleanName, formatInt, formatRon } from "../../lib/format";
 import { tidyName, titleName } from "../../lib/tidy-name";
+import { WITH_OTHERS, coWinnersText } from "../../lib/consortium";
 import type { KitTip } from "./builder/kit-types";
 
 /*
  * The flow's answer as words and geometry (plan §4.9 P6–P8; final sankey §3,
  * §4; kit §6 sankey): the partners the applied question shows (6, 10 or 15)
  * and their rest, the five domains and theirs, the flows between them folded
- * to what shows, each node's facts and records, the domain suggestion and the
- * note on contracts with several winners. Pure: SankeyAnswer.tsx draws it,
- * answer-csv.ts exports the same flows.
+ * to what shows, each node's facts and records, the domain suggestion and what
+ * the values hold from contracts with several winners. Pure: SankeyAnswer.tsx
+ * draws it, answer-csv.ts exports the same flows.
+ *
+ * Contracts with several winners (owner, 15 December 2026; lib/consortium.ts):
+ * around a firm read as its own numbers (SankeyData.own) a partner's value is
+ * what the firm won there alone plus the whole value of what it won with other
+ * winners, drawn as two parts (`withOthers`); otherwise a partner's value is a
+ * sum of equal shares, marked as an estimate where it holds one (`estimated`).
  */
 
 export interface FlowNode {
@@ -34,8 +41,14 @@ export interface FlowNode {
   facts: string;
   /** "Un singur contract." on a domain with one record (final §3.4). */
   single?: string;
-  /** „În asociere cu X și Y (?)” on a partner that shares contracts (final §3.10, kit §6 sankey 4). */
+  /** „cu X și încă 2” on a firm that shares contracts of the institution (final §3.10, kit §6 sankey 4), as a record names its other winners. */
   joint?: string;
+  /** The firms those words name, to link each to its page. */
+  jointNames?: { id: string; name: string }[];
+  /** The value holds estimated equal shares of contracts with several winners (an institution in the centre). */
+  estimated?: boolean;
+  /** A firm's own numbers: of `value`, the whole value of the contracts won with other winners. */
+  withOthers?: number;
   scope: EvidenceScope;
   scopeLabel: string;
   /** A domain one CPV level down can be opened (final §3.3): its code, below eight digits. */
@@ -48,7 +61,7 @@ export interface SankeyView {
   domains: FlowNode[];
   links: FlowLink[];
   total: number;
-  /** „43% din valoare vine din contracte în asociere…” under the flow, when any (final §3.10). */
+  /** Under the flow, around a firm read as its own numbers: „77,5% cu alți câștigători” (the key of the bars' two parts); null without any. */
   joint: string | null;
 }
 
@@ -76,14 +89,19 @@ export function sankeyView(data: SankeyData, spec: Pick<AskSpec, "sankey">): San
   const share = (v: number) => total > 0 ? formatShare(v / total) : "—";
   const role = data.focal.role === "authority" ? "supplier" as const : "authority" as const;
   const focal = cleanName(data.focal.name);
-  const partners: FlowNode[] = kept.map((p) => partnerNode(p, share, role, focal));
+  const own = data.own === true;
+  const partners: FlowNode[] = kept.map((p) => partnerNode(p, share, role, focal, own));
   const restPartners = data.totals.partners - shown;
+  // The rest of the firms counts a contract once, which the answer gives per length (SankeyData.rest); else by difference.
+  const restCounts = data.rest?.[shown];
   if (restPartners > 0) {
     const value = total - kept.reduce((t, p) => t + p.value, 0);
-    const count = data.totals.count - kept.reduce((t, p) => t + p.count, 0);
+    const count = restCounts?.count ?? data.totals.count - kept.reduce((t, p) => t + p.count, 0);
     const name = restPartners === 1 ? `o altă ${one}` : `alte ${countWords(restPartners, one, many)}`;
+    const joint = Math.max(0, data.joint - kept.reduce((t, p) => t + p.joint, 0));
     partners.push({
       id: SANKEY_REST, rest: true, name, full: name, value, count, share: share(value), facts: countWords(count, "înregistrare", "înregistrări"),
+      ...(joint > 0 ? (own ? { withOthers: Math.min(joint, value) } : { estimated: true }) : {}),
       scope: { role, excludeEntityIds: kept.map((p) => p.entityId) }, scopeLabel: `${name} · relația cu ${focal}`,
     });
   }
@@ -104,29 +122,33 @@ export function sankeyView(data: SankeyData, spec: Pick<AskSpec, "sankey">): San
     const partner = keptIds.has(flow.partnerId) ? flow.partnerId : SANKEY_REST;
     const key = `${partner}|${flow.categoryCode}`;
     const at = folded.get(key);
-    if (at) { at.value += flow.value; at.count += flow.count; continue; }
+    // The rest's flow to a domain has its records given, each contract once; any other flow adds its parts up.
+    const restCount = partner === SANKEY_REST ? restCounts?.flows[flow.categoryCode] : undefined;
+    if (at) { at.value += flow.value; if (restCount === undefined) at.count += flow.count; continue; }
     const p = partners.find((n) => n.id === partner), d = domains.find((n) => n.id === flow.categoryCode);
     folded.set(key, {
-      partner, domain: flow.categoryCode, value: flow.value, count: flow.count,
+      partner, domain: flow.categoryCode, value: flow.value, count: restCount ?? flow.count,
       label: `${p?.full ? tidyName(p.full) : "?"} → ${d?.full ?? "?"}`,
       scope: { ...p?.scope, ...(d && !d.rest ? { cpvPrefixes: [d.id] } : d?.rest ? { excludeCpvPrefixes: data.domains.map((x) => x.code) } : {}) },
     });
   }
   return {
     partners, domains, links: [...folded.values()].filter((l) => l.value > 0).sort((a, b) => b.value - a.value), total,
-    joint: total > 0 && data.joint > 0 ? `${formatShare(data.joint / total)} din valoare vine din contracte în asociere, împărțite egal între câștigători.` : null,
+    joint: own && total > 0 && data.joint > 0 ? (data.joint / total >= 0.9995 ? WITH_OTHERS : `${formatShare(data.joint / total)} ${WITH_OTHERS}`) : null,
   };
 }
 
-function partnerNode(p: SankeyPartner, share: (v: number) => string, role: "supplier" | "authority", focal: string): FlowNode {
+function partnerNode(p: SankeyPartner, share: (v: number) => string, role: "supplier" | "authority", focal: string, own: boolean): FlowNode {
   const full = cleanName(p.name);
-  // „În asociere cu A, B și C”, „…, B, C și încă 4 firme”: the firms that won the same contracts with it.
-  const names = [...(p.with ?? []).map(titleName), ...(p.withMore ? [`încă ${countWords(p.withMore, "firmă", "firme")}`] : [])];
-  const joint = names.length ? `În asociere cu ${names.length > 1 ? `${names.slice(0, -1).join(", ")} și ${names[names.length - 1]}` : names[0]}` : undefined;
+  // „cu A”, „cu A și B”, „cu A și încă 4”: the firms that won the same contracts with it, as a record names them.
+  const names = (p.with ?? []).map(titleName);
+  const joint = names.length ? coWinnersText(names, names.length + (p.withMore ?? 0) + 1) : null;
   return {
     id: p.entityId, rest: false, name: cut(full), full, value: p.value, count: p.count, share: share(p.value),
     facts: `${countWords(p.count, "înregistrare", "înregistrări")} · ${countWords(p.domains, "domeniu", "domenii")}`,
     ...(joint ? { joint } : {}),
+    ...(joint && p.withIds ? { jointNames: names.flatMap((name, i) => p.withIds![i] ? [{ id: p.withIds![i]!, name }] : []) } : {}),
+    ...(p.joint > 0 ? (own ? { withOthers: Math.min(p.joint, p.value) } : { estimated: true }) : {}),
     scope: { role, entityIds: [p.entityId] }, scopeLabel: `${full} · relația cu ${focal}`,
   };
 }
@@ -159,7 +181,6 @@ export function shownOptions(data: Pick<SankeyData, "totals">): { value: string;
 
 /** The (?) of the domains (final §3.3) and of the shares (§3.2). */
 export const DOMAINS_TIP: KitTip = { title: "Domenii", text: "Domeniul = codul CPV declarat de instituție pentru fiecare înregistrare. Detaliază coboară un nivel." };
-export const JOINT_FLOW_TIP: KitTip = { title: "În asociere", text: "Contracte cu mai mulți câștigători: valoarea fiecăruia e împărțită egal între ei, ca să nu se numere de două ori." };
 
 /** The bar of a partner on a phone (final §4 „Mobil”): its domains as text, largest first ("Ape uzate 99% · Construcții 1%"). */
 export function partnerDomainsWords(view: SankeyView, partner: string): string {

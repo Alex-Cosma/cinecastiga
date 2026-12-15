@@ -82,7 +82,19 @@ async function buildNoticeMeta(sql: DbSql): Promise<number> {
 /** The sums of supplier_dependency stored also at the base year's prices: `<name>_real` beside `<name>`. */
 export const SUPPLIER_DEPENDENCY_REAL_COLUMNS = [
   "v_here_real", "da_here_real", "v_all_real", "v_total_real", "v_da_real", "c_frame_real", "c_plain_real",
+  "v_total_joint_part_real", "v_total_joint_full_real",
 ] as const;
+
+/**
+ * The firm's portfolio (v_total) split for contracts with several winners (owner, 15 December 2026;
+ * packages/db/src/joint-contracts.ts): the part of v_total that is estimated shares of such contracts, and their
+ * whole value. The firm won alone v_total - v_total_joint_part and with other winners v_total_joint_full. Both have
+ * a `_real` twin. v_here, v_total and the dependence they give stay on shares.
+ */
+export const SUPPLIER_DEPENDENCY_JOINT_COMMENTS = {
+  v_total_joint_part: "The part of v_total that is estimated equal shares of contracts with several winners (SEAP publishes no part per winner).",
+  v_total_joint_full: "The whole value of the firm's contracts with several winners, once per contract of the firm: what it won with other winners. Not additive across firms.",
+} as const;
 
 /** Exported so one mart can be built alone (a local rebuild, a timing); the stage builds it with the other lenses. */
 export async function buildSupplierDependency(sql: DbSql): Promise<number> {
@@ -155,13 +167,20 @@ export async function buildSupplierDependency(sql: DbSql): Promise<number> {
     ),
     sup as (
       select s, sum(v) v_total, coalesce(sum(v) filter (where is_da), 0) v_da, count(distinct a) n_auth,
-             sum(vr) v_total_real, sum(vr) filter (where is_da) v_da_real
+             sum(vr) v_total_real, sum(vr) filter (where is_da) v_da_real,
+             sum(jp) v_total_joint_part, sum(jf) v_total_joint_full,
+             sum(jpr) v_total_joint_part_real, sum(jfr) v_total_joint_full_real
       from (
+        -- jp, jf: on a contract with several winners, this firm's share and the contract's whole value; null otherwise.
         select supplier_id s, authority_id a, closing_value v, false is_da,
-               ${real(sql`closing_value`, sql`finalization_date`)} vr
+               ${real(sql`closing_value`, sql`finalization_date`)} vr,
+               case when n_winners > 1 then closing_value end jp,
+               case when n_winners > 1 then contract_value_full end jf,
+               case when n_winners > 1 then ${real(sql`closing_value`, sql`finalization_date`)} end jpr,
+               case when n_winners > 1 then ${real(sql`contract_value_full`, sql`finalization_date`)} end jfr
         from marts.contract_transactions where closing_value > 0 and supplier_id is not null
         union all
-        select s, a, v, true, ${realValueSql(sql, sql`v`, sql`y::text`)} from da
+        select s, a, v, true, ${realValueSql(sql, sql`v`, sql`y::text`)}, null, null, null, null from da
       ) u
       group by s
     ),
@@ -189,7 +208,9 @@ export async function buildSupplierDependency(sql: DbSql): Promise<number> {
            ${rounded(sql`p.v_here_real`)} + ${rounded(sql`dp.da_here_real`)} v_all_real,
            ${rounded(sql`sup.v_total_real`)} v_total_real, ${rounded(sql`sup.v_da_real`)} v_da_real,
            ${rounded(sql`p.c_frame_real`)} c_frame_real, ${rounded(sql`p.c_plain_real`)} c_plain_real,
-           ${priceBaseYearSql(sql)} price_base_year
+           ${priceBaseYearSql(sql)} price_base_year,
+           coalesce(sup.v_total_joint_part, 0) v_total_joint_part, coalesce(sup.v_total_joint_full, 0) v_total_joint_full,
+           ${rounded(sql`sup.v_total_joint_part_real`)} v_total_joint_part_real, ${rounded(sql`sup.v_total_joint_full_real`)} v_total_joint_full_real
     from pairs ap
     join sup on sup.s = ap.s
     join firm f on f.s = ap.s
@@ -210,6 +231,8 @@ export async function buildSupplierDependency(sql: DbSql): Promise<number> {
   for (const column of SUPPLIER_DEPENDENCY_REAL_COLUMNS)
     await sql.unsafe(`comment on column marts.supplier_dependency.${column} is '${REAL_TWIN_COMMENT}'`);
   await sql.unsafe(`comment on column marts.supplier_dependency.price_base_year is '${PRICE_BASE_YEAR_COMMENT}'`);
+  for (const [column, comment] of Object.entries(SUPPLIER_DEPENDENCY_JOINT_COMMENTS))
+    await sql.unsafe(`comment on column marts.supplier_dependency.${column} is '${comment.replace(/'/g, "''")}'`);
   const [r] = (await sql`select count(*)::int c from marts.supplier_dependency`) as unknown as { c: number }[];
   return r!.c;
 }

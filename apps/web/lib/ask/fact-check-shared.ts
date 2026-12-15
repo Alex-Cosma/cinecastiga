@@ -3,6 +3,7 @@ import { legacyConditions, presentConditions } from "./filters/legacy-conditions
 import { FILTERS } from "./filters/registry";
 import type { FilterId, FilterSpec } from "./filters/types";
 import { periodWordsWith } from "./filters/words";
+import { WITH_OTHERS, WITH_OTHERS_TIP } from "../consortium";
 import { formatRon } from "../format";
 import { GLOSSARY } from "../glossary";
 
@@ -21,6 +22,14 @@ import { GLOSSARY } from "../glossary";
  * data); "Nu" otherwise, always with its reason. The answer describes the
  * selection asked (the same period, domain and channel); nothing in it changes
  * the verdict. Recorded values, not payments.
+ *
+ * The pair is one firm at one institution, so every sum of the answer is the
+ * firm's own there (owner, 15 December 2026; lib/consortium.ts): what it won
+ * alone plus the whole value of the contracts it won with other winners,
+ * nothing counted twice. Only the firm's place among the institution's
+ * suppliers divides the institution's money between firms: it stays on the
+ * estimated equal shares and says so. An answer stored before that day holds
+ * shares in its sums and is told apart by the missing `joint`.
  */
 
 export const FACT_CHECK_VERSION = 2;
@@ -36,6 +45,11 @@ export interface FactSample {
   daCode: string | null;
   date: string | null;
   cpvName: string | null;
+  /**
+   * The record's value: the contract's whole value, whoever else won it (a direct acquisition's own). On an answer
+   * stored before 15 December 2026 it is the firm's equal share of a contract with several winners, whose whole value
+   * is `fullValue`; the list shows `sampleValue` either way.
+   */
   value: number;
   // fact_check-2
   src?: "da" | "contracts";
@@ -45,8 +59,10 @@ export interface FactSample {
   nid?: string | null;
   procedure?: string | null;
   nWinners?: number | null;
-  /** The whole contract's value, of which the row holds the firm's share. */
+  /** The contract's whole value (null on a direct acquisition). */
   fullValue?: number | null;
+  /** The contract's other winners, by name; absent on a contract with one winner and on an answer stored before 15 December 2026. */
+  coWinners?: FactCoWinner[];
   /** Offers received, when TED confirms them. */
   bids?: number | null;
   /** contractKind of a contract ("framework" on a build from before the framework rule: in the sums, labelled). */
@@ -54,6 +70,8 @@ export interface FactSample {
   /** The most recent record, not among the five largest. */
   recent?: true;
 }
+
+export interface FactCoWinner { id: string | null; name: string }
 
 /** Why a row of the pair is outside the sums (final §4.5). */
 export type FactOutsideCategory = "framework" | "da_above" | "da_nonpositive" | "identity" | "above_cap" | "no_ron_value" | "kind";
@@ -75,7 +93,11 @@ export interface FactOutsideRow {
   currency?: string;
 }
 
-export interface FactShare { rank: number; of: number; share: number }
+/**
+ * The place of the pair among one side's partners. `estimated`: the sums compared include equal shares of contracts
+ * with several winners (the institution's money between its suppliers), so the place and the percentage are estimates.
+ */
+export interface FactShare { rank: number; of: number; share: number; estimated?: true }
 export interface FactTwin { role: "authority" | "supplier"; entityId: string; name: string; cui: string | null; county: string | null; count: number; yearFirst: number | null; yearLast: number | null }
 
 export interface FactCheckData {
@@ -83,9 +105,20 @@ export interface FactCheckData {
   verdict: boolean;
   authority: FactParty;
   supplier: FactParty;
-  /** The records of the selection, in the sums. */
+  /** The records of the selection, in the sums: the firm's own at this buyer (a contract with several winners counts once). */
   count: number;
+  /**
+   * Their value. With `joint`: the whole value of the pair's contracts, what the firm won alone here plus `joint.value`.
+   * Without it (an answer stored before 15 December 2026): the firm's equal share of a contract with several winners.
+   * The same holds for every sum below (`undated`, `years`, `channels`, `domains`, `relation.value`): together they
+   * add up to `value`.
+   */
   value: number;
+  /**
+   * The contracts of the selection the firm won with other winners, and their whole value, which `value` includes
+   * (0 and 0 when there is none). Written on every answer since 15 December 2026: its presence says the sums are whole values.
+   */
+  joint?: FactAmount;
   yearFirst: number | null;
   yearLast: number | null;
   samples: FactSample[];
@@ -110,7 +143,11 @@ export interface FactCheckData {
   domains?: { code: string; name: string | null; count: number; value: number }[];
   /** Open and restricted tenders with a known number of offers (TED); `unknown` is every other contract. */
   competition?: { single: number; multiple: number; unknown: number } | null;
-  /** Contracts won in association: the firm's share and the whole contracts. */
+  /**
+   * The contracts with several winners of the selection: the firm's estimated equal share of them and their whole value
+   * (`full`, the same as `joint.value`). What an answer stored before 15 December 2026 says of them; the answer no longer
+   * shows a share.
+   */
   consortium?: { count: number; share: number; full: number } | null;
   /**
    * Framework agreements of the selection outside the sums; `unknown` of them have no value in lei (their ceiling is
@@ -119,10 +156,19 @@ export interface FactCheckData {
   frameworks?: { count: number; ceiling: number; unknown?: number; inSums: number; inSumsCeiling: number; rows: FactOutsideRow[] };
   /** Rows of the selection the sums leave out. */
   excluded?: { count: number; rows: FactOutsideRow[] };
-  /** The relation's weight, with the same choices: the buyer among the firm's clients, the firm among the buyer's suppliers. */
+  /**
+   * The relation's weight, with the same choices. `ofSupplier`: the buyer among the firm's clients, by the firm's own
+   * totals (whole contract values on both sides: `value` against the firm's total over all its clients). `ofAuthority`:
+   * the firm among the buyer's suppliers, by how the buyer's money divides between firms (equal shares, `estimated`
+   * when any is in the sums compared). On an answer stored before 15 December 2026 both sides compare shares.
+   */
   share?: { ofSupplier: FactShare; ofAuthority: FactShare } | null;
-  /** The whole relation (no period, domain, channel or old condition), when the selection is narrower. */
-  relation?: { count: number; value: number; yearFirst: number | null; yearLast: number | null; frameworks: number; excluded: number } | null;
+  /**
+   * The whole relation (no period, domain, channel or old condition), when the selection is narrower. `value` as the
+   * answer's `value`; `joint`: the part of it that is the whole value of contracts won with other winners (absent on
+   * an answer stored before 15 December 2026, whose `value` holds shares).
+   */
+  relation?: { count: number; value: number; joint?: number; yearFirst: number | null; yearLast: number | null; frameworks: number; excluded: number } | null;
   /** Last day of data, per channel. */
   coverage?: { da: string | null; contracts: string | null };
   /** "Nu" in the whole archive: how many partners each side has. */
@@ -183,7 +229,6 @@ export const VERDICT_TIPS: Record<FactVerdict, string> = {
 export const FACT_TIPS = {
   share: "Partea relației din vânzările firmei și din achizițiile instituției, cu aceleași alegeri. Valori înregistrate, nu plăți.",
   competition: GLOSSARY["concurenta-oferte"].text,
-  consortium: GLOSSARY["in-asociere"].text,
   excluded: "Filtru analitic, nu prag legal. Rândul rămâne vizibil, dar nu intră în sume.",
   undated: "Data din sursă e dinainte de arhivă (2018). Contractul intră în sume, dar nu primește an; o alegere de ani nu îl include.",
   frameworksInSums: "Această copie a datelor e calculată înaintea regulii care scoate plafoanele din sume: acordurile-cadru de aici sunt adunate. Un plafon nu e o comandă.",
@@ -256,15 +301,41 @@ export function procedureWords(procedure: string | null | undefined): string | n
   return PROCEDURE_WORDS[procedure.trim().toLowerCase()] ?? procedure.trim().toLowerCase();
 }
 
-/** The badges of a record (final §4.6): its procedure, the association, the offers, a ceiling a build still sums. */
+/** The badges of a record (final §4.6): its procedure, the offers, a ceiling a build still sums. Its other winners are a line of their own. */
 export function sampleBadges(s: FactSample): string[] {
   const out: string[] = [];
   if (s.src === "da") out.push("achiziție directă");
   else { const p = procedureWords(s.procedure); if (p) out.push(p); }
   if (s.kind === "framework") out.push("plafon acord-cadru");
-  if ((s.nWinners ?? 1) > 1) out.push(`în asociere · ${countWords(s.nWinners!, "firmă", "firme")}${s.fullValue ? ` · contract ${shortLei(s.fullValue)}` : ""}`);
   if (s.bids !== null && s.bids !== undefined) out.push(s.bids === 1 ? "1 ofertă" : `${countWords(s.bids, "ofertă", "oferte")}`);
   return out;
+}
+
+/** The value a record shows: the contract's whole value, also on an answer stored when `value` held the firm's share. */
+export const sampleValue = (s: FactSample): number => s.fullValue !== null && s.fullValue !== undefined && s.fullValue > s.value ? s.fullValue : s.value;
+
+/** The list as it is shown: the largest by the value shown, then the most recent (an answer stored before was ordered by shares). */
+export function shownSamples(samples: readonly FactSample[]): FactSample[] {
+  const top = samples.filter((s) => !s.recent), recent = samples.filter((s) => s.recent);
+  return [...top.map((s, i) => ({ s, i })).sort((a, b) => sampleValue(b.s) - sampleValue(a.s) || a.i - b.i).map((x) => x.s), ...recent];
+}
+
+/**
+ * The two parts of the firm's own total at this buyer, said once beside it: what it won alone and the whole value of
+ * the contracts won with other winners. Null when no contract has other winners, and on an answer stored before
+ * 15 December 2026, whose total holds shares.
+ */
+export function ownParts(total: number, joint: number | null | undefined): { alone: number; joint: number } | null {
+  if (joint === null || joint === undefined || !(joint > 0)) return null;
+  return { alone: Math.max(0, Math.round((total - joint) * 100) / 100), joint };
+}
+/** „singură 18,3 mil. lei” (nothing when the firm won nothing alone here) and „cu alți câștigători 79,5 mil. lei”. */
+export function partsWords(parts: { alone: number; joint: number }): { alone: string | null; joint: string } {
+  return { alone: parts.alone > 0 ? `singură ${lei(parts.alone)}` : null, joint: `${WITH_OTHERS} ${lei(parts.joint)}` };
+}
+/** The same two parts in a (?), where a line has no room for them (the band of the whole relation). */
+export function partsTip(parts: { alone: number; joint: number }): { title: string; text: string } {
+  return { title: WITH_OTHERS_TIP.title, text: `${parts.alone > 0 ? `Singură: ${lei(parts.alone)}\n` : ""}Cu alți câștigători: ${lei(parts.joint)}\n${WITH_OTHERS_TIP.text}` };
 }
 
 /** "iul. 2018 – iun. 2026": a span of two days by month. */

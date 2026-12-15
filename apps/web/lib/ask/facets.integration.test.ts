@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { buildAskRollups, createDb, type DbSql } from "@seap/db";
 import { runRows, runSpec } from "./compile";
 import { ground } from "./ground";
-import { ENTITY_LIVE, facetCounts, facetStats, forgetFacets, locate, type FacetFailure } from "./facets";
+import { codeTotals, ENTITY_LIVE, facetCounts, facetStats, forgetFacets, locate, type FacetFailure } from "./facets";
 import { ABROAD, EMPLOYEE_BAND_BOUNDS, type CountPart, type FacetCounts } from "./facet-parts";
 import { forgetAuthorityKinds, readAuthorityKinds } from "./authority-kind";
 import { forgetRollupsReady } from "./rollups";
@@ -121,6 +121,12 @@ const PARTS: { name: string; part: CountPart; draft: AskSpec; chosen: (value: st
   { name: "sizes", part: "size", draft: stat(), chosen: (v) => { const { purchaseValueMin: min, purchaseValueMax: max } = VALUE_RANGES[Number(v)]!; return stat({ ...Y, ...(min !== undefined ? { purchaseValueMin: min } : {}), ...(max !== undefined ? { purchaseValueMax: max } : {}) }); } },
   { name: "years", part: "years", draft: stat({}), chosen: (v) => stat({ yearFrom: Number(v), yearTo: Number(v) }) },
   { name: "buyer counties", part: "county", draft: stat(), chosen: (v) => stat({ ...Y, county: v }) },
+  // One institution's records (the buyer of the contract with two winners): that contract is one record of its year.
+  { name: "years of one institution", part: "years", draft: stat({ authorityId: 3 }), chosen: (v) => stat({ authorityId: 3, yearFrom: Number(v), yearTo: Number(v) }) },
+  { name: "procedures of one institution", part: "procedure", draft: stat({ authorityId: 3 }), chosen: (v) => stat({ authorityId: 3, procedure: v as "deschisa" }, { dataset: "contracts" }) },
+  { name: "sizes of one institution", part: "size", draft: stat({ authorityId: 3 }), chosen: (v) => { const { purchaseValueMin: min, purchaseValueMax: max } = VALUE_RANGES[Number(v)]!; return stat({ authorityId: 3, ...(min !== undefined ? { purchaseValueMin: min } : {}), ...(max !== undefined ? { purchaseValueMax: max } : {}) }); } },
+  // One firm's own records: each row is one of its contracts, the one won with another firm too.
+  { name: "channels of one firm", part: "channel", draft: stat({ ...Y, supplierId: 10 }), chosen: (v) => stat({ ...Y, supplierId: 10 }, { dataset: v as "da" | "contracts" }) },
   // Per institution and per firm, live only where an index anchors the selection (a county): nationally they wait on the rollups.
   ...entityParts("in Cluj", { ...Y, county: "Cluj" }),
 ];
@@ -165,9 +171,17 @@ describe.runIf(Boolean(connection))("the windows' counts (dedicated rollback fix
       // The fixture's own figures: the rest rows a reader sees.
       expect(live.get("kinds of institution in Cluj")!.options.map((o) => [o.value, o.n]).filter(([, n]) => n)).toEqual([["comuna", 1], ["spital", 1]]);
       expect(live.get("employee bands in Cluj")!.rest).toMatchObject({ label: "Fără bilanț", n: 1 });
-      expect(option(live.get("kinds of purchase")!, "lucrari").n).toBe(6);
+      // Three direct acquisitions and two contracts of works: the contract with two winners (202) is one record.
+      expect(option(live.get("kinds of purchase")!, "lucrari").n).toBe(5);
       expect(live.get("kinds of purchase")!.rest).toMatchObject({ label: "Fără cod CPV", n: 2 });
       expect(option(live.get("procedures")!, "altele").n).toBe(2);
+      expect(option(live.get("procedures")!, "deschisa").n).toBe(2);
+      expect([option(live.get("years of one institution")!, "2024").n, option(live.get("channels of one firm")!, "contracts").n]).toEqual([3, 1]);
+      expect([option(live.get("procedures of one institution")!, "deschisa").n, option(live.get("sizes of one institution")!, "3").n, option(live.get("sizes")!, "3").n]).toEqual([1, 1, 4]);
+      // The codes of an empty answer's hints count that contract once too, at the sum of its winners' shares.
+      const codes = await codeTotals(q, stat({ authorityId: 3 }));
+      if (!Array.isArray(codes)) throw new Error(JSON.stringify(codes));
+      expect(codes.find((c) => c.code === "45233140-2")).toEqual({ code: "45233140-2", n: 1, v: 1200000 });
 
       // The firms' own seats over every record (the profiles), as „Cine conduce?” by value offers them: each county's
       // firms (any spelling of the data), abroad, unknown. The seat column is not filled here: the SEAP county stands in.

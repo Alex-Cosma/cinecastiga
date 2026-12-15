@@ -16,13 +16,15 @@ import { buyerRowsSql, dominantIdsSql, rankedFacts, RELATION_MIN_RECORDS, RELATI
 import { partialMonths, sameMonthsWindow, WHOLE_YEAR, type MonthsWindow } from "./months-window";
 import { isHistoricalProfile, unsupportedPopulationView } from "./population";
 import { retarget } from "./filters/retarget";
-import { cpvCoverReady, kindMonthRollupReady, kindRollupReady, monthRollupReady, planRollup, rollupRows, rollupsReady, type RollupNeed } from "./rollups";
+import { cpvCoverReady, jointRollupReady, kindMonthRollupReady, kindRollupReady, monthRollupReady, planRollup, rollupRows, rollupsReady, type RollupNeed } from "./rollups";
+import { adjusting, wholeValue } from "./adjusted";
+import { calendarExtras, calendarSelection, extraKeySql, jointCalendar, jointExtraSql, readsPerWinner, type ExtraKey } from "./joint";
 import { DOMAIN_GROUP_ROWS, domainOnIndex } from "./map-facts";
 import { mixRollupReady, mixWhere } from "./series-rollups";
 import { countyDisplay } from "./resolved-spec";
 import { martColumns } from "./mart-columns";
 import { trendCacheStamp } from "./group-ids";
-import { PROCEDURE_ORDER, PROCEDURE_TYPES, PURCHASE_KIND_ORDER, VALUE_RANGES } from "./purchase";
+import { divisionKind, PROCEDURE_ORDER, PROCEDURE_TYPES, PURCHASE_KIND_ORDER, VALUE_RANGES } from "./purchase";
 import { retiredChoicesText } from "./retired-terms";
 import { questionKey, type QuestionSpec } from "./question-ui";
 import {
@@ -207,13 +209,43 @@ async function rowsOf(sql: DbSql, p: Prepared, need: RollupNeed | null, ready: R
   }
   const full = opts.full === true || fullValueUnion(ctx);
   const source = txAggFragment(sql, p.dataset, false, full) as unknown as Fragment;
-  const base = andAll(sql, [...rowPredicates(ctx, { years: !trend }), ...(trend ? [trendYearsPredicate(sql, trend.yearA, trend.yearB, ctx.trendMonths, ctx)] : [])]);
-  const where = andAll(sql, [base, ...groupPredicates(ctx, source, base)]);
+  const where = recordsWhere(sql, p, source);
   return {
     from: sql`${source} d`, where, v: sql`coalesce(sum(d.closing_value), 0)`, n: sql`count(*)`,
     src: p.dataset === "all" ? sql`d.src` : sql`${p.dataset}::text`, y: sql`substr(d.finalization_date, 1, 4)`, county: sql`d.county`,
     cpv: sql`d.cpv_code`, id: (role) => role === "authority" ? sql`d.authority_id` : sql`d.supplier_id`, live: true,
   };
+}
+
+/** The selection's conditions on its records (`d`), with the record threshold counted over `source`: what a live part reads. */
+function recordsWhere(sql: DbSql, p: Prepared, source: Fragment): Fragment {
+  const { ctx, trend } = p;
+  const base = andAll(sql, [...rowPredicates(ctx, { years: !trend }), ...(trend ? [trendYearsPredicate(sql, trend.yearA, trend.yearB, ctx.trendMonths, ctx)] : [])]);
+  return andAll(sql, [base, ...groupPredicates(ctx, source, base)]);
+}
+
+/**
+ * What a window's count of records holds beyond one per contract, as rows that take it out of the part's groups
+ * (owner, 15 December 2026; joint.ts): a contract with several winners is one record on the institutions' side, in a
+ * territory and in the country, which is how the answer after choosing an option counts it (compile.ts
+ * countsContracts). Read once per part by the part's own key with the selection's conditions, whatever the grouped
+ * rows came from (a rollup counts the winners' rows), or from the calendar kept per build where the selection is only
+ * a channel, a period, a buyer county and a kind of purchase. `option`: the key as the part's groups write it.
+ * None on the direct acquisitions, which have one supplier, nor among one firm's own records, where each row is one
+ * of its contracts. The values stay the sums of the shares.
+ */
+async function beyondOnePerContract(sql: DbSql, p: Prepared, run: Runner, key: ExtraKey, option: (k: string | null) => string | null = (k) => k): Promise<Grouped[]> {
+  if (p.dataset === "da" || p.ctx.supplierId !== null || readsPerWinner()) return [];
+  // A trend's two years are not a period: the calendar would count the years between them.
+  const calendar = p.trend ? null : calendarSelection(p.ctx as unknown as Parameters<typeof calendarSelection>[0]);
+  let entries: [string | null, number][];
+  if (calendar && key.by !== "sql") entries = calendarExtras(await jointCalendar(sql), calendar, key).entries;
+  else {
+    const where = recordsWhere(sql, p, txAggFragment(sql, p.dataset, false, fullValueUnion(p.ctx)) as unknown as Fragment);
+    entries = (await run<{ k: string | number | null; x: string }>(sql`${jointExtraSql(sql, where, extraKeySql(sql, key))}`))
+      .map((row) => [row.k === null ? null : String(row.k), Number(row.x)]);
+  }
+  return entries.filter(([, x]) => x !== 0).map(([k, x]) => ({ k: option(k), v: "0", n: String(-x) }));
 }
 
 /** The rollups the nightly build has made (probed with the pool, before the transaction: rollups.ts, series-rollups.ts). */
@@ -289,6 +321,10 @@ export const procedureOf = (sql: DbSql, type: Fragment): Fragment => {
   return sql`(case ${named} else 'altele' end)`;
 };
 
+/** procedureOf on a type already read. */
+const procedureOfType = (type: string | null): string =>
+  (["deschisa", "simplificata", "negociere_fara_publicare"] as const).find((procedure) => (PROCEDURE_TYPES[procedure] as readonly string[]).includes(type ?? "")) ?? "altele";
+
 /** The size range of a purchase (purchase.ts VALUE_RANGES, [min, max)), its index as text. */
 export const sizeOf = (sql: DbSql, value: Fragment): Fragment => {
   const cases = VALUE_RANGES.map((range, i): Fragment | null => range.purchaseValueMax === undefined ? null : sql`when ${value} < ${range.purchaseValueMax}::numeric then ${String(i)}`)
@@ -307,44 +343,53 @@ async function transactionCounts(sql: DbSql, p: Prepared, part: CountPart, ready
   const byCounty: RollupNeed = { by: "county" };
   switch (part) {
     case "channel": {
+      // Only the contracts have several winners: what their rows hold beyond one per contract leaves their count.
+      const once = await beyondOnePerContract(sql, p, run, { by: "total" }, () => "contracts");
       // The national draft over every year: the totals of the nightly build (runSpec's `bare`).
       if (everyRecord(p) && p.ctx.minEmployees === null && p.ctx.maxEmployees === null)
-        return { unit: "records", rows: await run<Grouped>(sql`select src k, v_plaf::text v, n_plaf::text n from marts.agg_national`) };
+        return { unit: "records", rows: [...await run<Grouped>(sql`select src k, v_plaf::text v, n_plaf::text n from marts.agg_national`), ...once] };
       const r = await rowsOf(sql, p, byCounty, ready);
-      return { unit: "records", rows: await run<Grouped>(sql`select ${r.src} k, ${r.v} v, ${r.n} n from ${r.from} where ${r.where} group by 1`) };
+      return { unit: "records", rows: [...await run<Grouped>(sql`select ${r.src} k, ${r.v} v, ${r.n} n from ${r.from} where ${r.where} group by 1`), ...once] };
     }
     case "procedure": {
       // The procedure is a column of the contract records agg_national_mix keeps (the draft counts the contracts).
+      const once = await beyondOnePerContract(sql, p, run, { by: "procedure" }, procedureOfType);
       const mixed = mixOf(sql, p, ready);
-      if (mixed) return { unit: "records", rows: await run<Grouped>(sql`
-        select ${procedureOf(sql, sql`p.procedure_type`)} k, coalesce(sum(p.v), 0) v, coalesce(sum(p.n), 0) n from marts.agg_national_mix p where ${mixed} group by 1`) };
+      if (mixed) return { unit: "records", rows: [...await run<Grouped>(sql`
+        select ${procedureOf(sql, sql`p.procedure_type`)} k, coalesce(sum(p.v), 0) v, coalesce(sum(p.n), 0) n from marts.agg_national_mix p where ${mixed} group by 1`), ...once] };
       const r = await rowsOf(sql, p, null, NO_ROLLUPS);
-      return { unit: "records", rows: await run<Grouped>(sql`select ${procedureOf(sql, sql`d.procedure_type`)} k, ${r.v} v, ${r.n} n from ${r.from} where ${r.where} group by 1`) };
+      return { unit: "records", rows: [...await run<Grouped>(sql`select ${procedureOf(sql, sql`d.procedure_type`)} k, ${r.v} v, ${r.n} n from ${r.from} where ${r.where} group by 1`), ...once] };
     }
     case "domain": {
       // The code is on agg_cpv_year only: a selection with an entity condition counts live.
       const rolled = await rowsOf(sql, p, { by: "cpv" }, ready);
       const r = rolled.cpv ? rolled : await rowsOf(sql, p, null, NO_ROLLUPS);
-      return { unit: "records", rows: await run<Grouped>(sql`select ${kindOfCode(sql, r.cpv!)} k, ${r.v} v, ${r.n} n from ${r.from} where ${r.where} group by 1`) };
+      // By the code's division, which names its kind (purchase.ts divisionKind, as kindOfCode).
+      const once = await beyondOnePerContract(sql, p, run, { by: "division" }, (division) => division === null ? null : divisionKind(division));
+      return { unit: "records", rows: [...await run<Grouped>(sql`select ${kindOfCode(sql, r.cpv!)} k, ${r.v} v, ${r.n} n from ${r.from} where ${r.where} group by 1`), ...once] };
     }
     case "size": {
       // The whole purchase's value (purchaseValueConds): a contract's contract_value_full, a direct acquisition's own;
       // agg_national_mix keeps its range (ASK_MIX_SIZE_BOUNDS, the same as VALUE_RANGES).
-      const mixed = mixOf(sql, p, ready);
-      if (mixed) return { unit: "records", rows: await run<Grouped>(sql`
-        select p.size::text k, coalesce(sum(p.v), 0) v, coalesce(sum(p.n), 0) n from marts.agg_national_mix p where ${mixed} group by 1`) };
-      const r = await rowsOf(sql, p, null, NO_ROLLUPS, { full: true });
       const value: Fragment = p.ctx.plafond === "strict" ? sql`d.closing_value` : sql`coalesce(d.contract_value_full, d.closing_value)`;
-      return { unit: "records", rows: await run<Grouped>(sql`select ${sizeOf(sql, value)} k, ${r.v} v, ${r.n} n from ${r.from} where ${r.where} group by 1`) };
+      // A contract's winners are in one range, the whole contract's.
+      const once = await beyondOnePerContract(sql, p, run, { by: "size" });
+      const mixed = mixOf(sql, p, ready);
+      if (mixed) return { unit: "records", rows: [...await run<Grouped>(sql`
+        select p.size::text k, coalesce(sum(p.v), 0) v, coalesce(sum(p.n), 0) n from marts.agg_national_mix p where ${mixed} group by 1`), ...once] };
+      const r = await rowsOf(sql, p, null, NO_ROLLUPS, { full: true });
+      return { unit: "records", rows: [...await run<Grouped>(sql`select ${sizeOf(sql, value)} k, ${r.v} v, ${r.n} n from ${r.from} where ${r.where} group by 1`), ...once] };
     }
     case "years": {
       if (p.trend) return { error: "Anii schimbării se aleg în propoziție." };
       const r = await rowsOf(sql, p, byCounty, ready);
-      return { unit: "records", rows: await run<Grouped>(sql`select ${r.y} k, ${r.v} v, ${r.n} n from ${r.from} where ${r.where} group by 1 order by 1`) };
+      const once = await beyondOnePerContract(sql, p, run, { by: "year" });
+      return { unit: "records", rows: [...await run<Grouped>(sql`select ${r.y} k, ${r.v} v, ${r.n} n from ${r.from} where ${r.where} group by 1 order by 1`), ...once] };
     }
     case "county": {
       const r = await rowsOf(sql, p, byCounty, ready);
-      return { unit: "records", rows: await run<Grouped>(sql`select ${r.county} k, ${r.v} v, ${r.n} n from ${r.from} where ${r.where} group by 1`) };
+      const once = await beyondOnePerContract(sql, p, run, { by: "county" });
+      return { unit: "records", rows: [...await run<Grouped>(sql`select ${r.county} k, ${r.v} v, ${r.n} n from ${r.from} where ${r.where} group by 1`), ...once] };
     }
     case "kind": {
       // Per institution, then its kind (plan §2.5: 16 s on the records, a few hundred ms grouped).
@@ -830,6 +875,12 @@ const namePattern = (q: string) => `%${fold(q).replace(/[\\%_]/g, (c) => `\\${c}
  * The national ranking over every record reads entity_profile (a count of the
  * profiles above each match); any other ranking groups once and keeps its
  * rank vector, which the next searches on the same question reuse.
+ *
+ * The place and the value are the ranking's own (compile.ts case "table"): a firm's are its own total, what it won
+ * alone plus the whole value of the contracts it won with other winners (owner, 15 December 2026), once the rollups
+ * hold the columns (jointRollupReady; before that, the sum of its shares, as the ranking shows then); an
+ * institution's records are its contracts, each counted once. In an adjusted run the profiles' sums are not the
+ * ranking's (they are the source's), so every ranking is grouped from the rollups' twins and kept as a vector.
  */
 export async function locate(sql: DbSql, spec: AskSpec, q: string, opts: { signal?: AbortSignal } = {}): Promise<LocateResult | FacetFailure> {
   if (spec.block === "scatter") return await locateProfiles(sql, spec, q);
@@ -842,7 +893,7 @@ export async function locate(sql: DbSql, spec: AskSpec, q: string, opts: { signa
     const stamp = await facetStamp(sql);
     const key = stamp.build ? facetKey(asked, "locate", { build: stamp.build, checkpoint: stamp.checkpoint }) : null;
     const grounding = await ground(sql, asked.filters, asked.population);
-    const ready = await readyOf(sql);
+    const [ready, jointReady] = [await readyOf(sql), await jointRollupReady(sql)];
     return await inFacetTransaction(sql, async (tx) => {
       const run = runner(opts.signal);
       const p = await prepare(tx, asked, grounding);
@@ -850,16 +901,22 @@ export async function locate(sql: DbSql, spec: AskSpec, q: string, opts: { signa
       const pattern = namePattern(q);
       const done = (total: number, matches: LocateMatch[]): LocateResult =>
         ({ part: "locate", total, measure, matches, checkpoint: stamp.checkpoint, tookMs: Date.now() - started });
+      // A ranking of firms holds each firm's own total, as the answer's rows do (compile.ts firmRows): never on the
+      // direct acquisitions alone, which have one winner, nor before a build has written the columns.
+      const firmOwn = role === "supplier" && p.dataset !== "da" && jointReady && !readsPerWinner();
       // Every record, both channels, every year (the firms' bands apart): each profile's sum is its place's
       // value, and a firm's records are n_das + n_contracts (an institution's profile counts a contract once).
-      if (everyRecord(p, role === "supplier") && (measure === "value" || role === "supplier")) {
+      if (everyRecord(p, role === "supplier") && (measure === "value" || role === "supplier") && !adjusting()) {
         const size = role === "supplier" ? firmAttrs(sql, p.ctx) : sql``;
-        const by = (alias: string) => measure === "count" ? sql`${sql(alias)}.n_das + ${sql(alias)}.n_contracts` : sql`${sql(alias)}.total_ron_split`;
+        // The profile's sum of shares, or a firm's own total on the same row (migration 0127).
+        const total = (alias: string) => firmOwn
+          ? sql`(${sql(alias)}.total_ron_split - ${sql(alias)}.joint_ron_part + ${sql(alias)}.joint_ron_full)` : sql`${sql(alias)}.total_ron_split`;
+        const by = (alias: string) => measure === "count" ? sql`${sql(alias)}.n_das + ${sql(alias)}.n_contracts` : total(alias);
         const ranked = sql`ep.role = ${role} and ep.total_ron_split > 0 ${size}`;
         const [count] = await run<{ t: string }>(sql`select count(*) t from marts.entity_profile ep where ${ranked}`);
         const rows = await run<{ id: string; nm: string; co: string | null; v: string; n: string; place: string }>(sql`
           with m as (
-            select ep.entity_id id, coalesce(ep.name_display, '(fără nume)') nm, ${ownCountySql(sql, role, p.ctx.seatColumn)} co, ep.total_ron_split v, ep.n_das + ep.n_contracts n, ${by("ep")} k
+            select ep.entity_id id, coalesce(ep.name_display, '(fără nume)') nm, ${ownCountySql(sql, role, p.ctx.seatColumn)} co, ${total("ep")} v, ep.n_das + ep.n_contracts n, ${by("ep")} k
             from marts.entity_profile ep
             where ${ranked} and lower(unaccent(ep.name_display)) like ${pattern}
             order by ${by("ep")} desc, ep.entity_id
@@ -876,13 +933,27 @@ export async function locate(sql: DbSql, spec: AskSpec, q: string, opts: { signa
       let vector = key ? vectors.get(key) : undefined;
       if (vector && Date.now() - vector.at > FACET_TTL_MS) { vectors.delete(key!); held -= vector.vector.size; vector = undefined; }
       if (!vector) {
-        const r = await rowsOf(tx, p, { by: role }, ready);
+        // A firm's own total reads the contract's whole value: the live union carries it then.
+        const r = await rowsOf(tx, p, { by: role }, ready, { full: firmOwn });
         const id = r.id(role) ?? (role === "authority" ? sql`d.authority_id` : sql`d.supplier_id`);
+        // On a rollup the sum of the shares, less the shares of contracts with several winners, plus those contracts
+        // whole (rollups.ts rollupTable); live, each record at the contract's whole value.
+        const v: Fragment = !firmOwn ? r.v
+          : r.live ? sql`coalesce(sum(${wholeValue(sql, true)}), 0)` : sql`coalesce(sum(p.v), 0) - coalesce(sum(p.vj_part), 0) + coalesce(sum(p.vj_full), 0)`;
         stats.grouped++;
-        const rows = await run<{ id: string; v: string; n: string }>(sql`
-          select ${id} id, ${r.v} v, ${r.n} n from ${r.from} where ${r.where} and ${id} is not null
+        let rows = await run<{ id: string; v: string; n: string }>(sql`
+          select ${id} id, ${v} v, ${r.n} n from ${r.from} where ${r.where} and ${id} is not null
           group by 1 order by ${measure === "count" ? sql`n` : sql`v`} desc, 1
         `);
+        // An institution's records are its contracts: the per-winner rows beyond one per contract come out of its
+        // count (joint.ts), as in the ranking. Its stored national ranking counts so only once a build has the columns.
+        if (role === "authority" && (jointReady || !everyRecord(p))) {
+          const beyond = new Map((await beyondOnePerContract(tx, p, run, { by: "sql", key: sql`d.authority_id` })).map((g) => [g.k, Number(g.n)]));
+          if (beyond.size) {
+            rows = rows.map((row) => ({ ...row, n: String(Number(row.n) + (beyond.get(String(row.id)) ?? 0)) }));
+            if (measure === "count") rows = [...rows].sort((a, b) => Number(b.n) - Number(a.n) || Number(a.id) - Number(b.id));
+          }
+        }
         vector = { vector: rankVector(rows), at: Date.now() };
         if (key) keepVector(key, vector.vector);
       }
@@ -1051,8 +1122,11 @@ export async function codeTotals(sql: DbSql, spec: AskSpec, opts: { signal?: Abo
       const p = await prepare(tx, base, grounding);
       if ("error" in p) return p;
       const r = await rowsOf(tx, p, null, NO_ROLLUPS);
-      const rows = await runner(opts.signal)<{ k: string | null; v: string; n: string }>(tx`select ${r.cpv!} k, ${r.v} v, ${r.n} n from ${r.from} where ${r.where} group by 1`);
-      return rows.filter((row) => row.k).map((row) => ({ code: row.k!, n: Number(row.n), v: Number(row.v) }));
+      const run = runner(opts.signal);
+      const rows = await run<{ k: string | null; v: string; n: string }>(tx`select ${r.cpv!} k, ${r.v} v, ${r.n} n from ${r.from} where ${r.where} group by 1`);
+      // A code's records count a contract once, as the answer on that code does (beyondOnePerContract).
+      const once = new Map((await beyondOnePerContract(tx, p, run, { by: "sql", key: tx`d.cpv_code` })).map((row) => [row.k, Number(row.n)]));
+      return rows.filter((row) => row.k).map((row) => ({ code: row.k!, n: Number(row.n) + (once.get(row.k) ?? 0), v: Number(row.v) }));
     });
   } catch (e) {
     if (timedOut(e)) return { timeout: true };

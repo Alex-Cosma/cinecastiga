@@ -9,7 +9,8 @@ import { parseRoleParam } from "@/lib/role-param";
 /**
  * GET /api/entity-tx — the entity page's records table, client-driven (10 rows a page, sortable, filtered by its
  * column funnels without a page reload): ?id&rol=furnizor|autoritate&page&sort=value|date&dir=asc|desc plus the
- * columns' parameters (lib/entity-tx-columns.ts: an, tip, furnizor|autoritate, cpv, valoare, sem).
+ * columns' parameters (lib/entity-tx-columns.ts: an, tip, furnizor|autoritate, cpv, valoare, sem, pachet and, for a firm,
+ * castigatori=singura|altii).
  * With &optiuni=<column>[&cauta=…]: that funnel's options under the other filters, no rows.
  */
 export async function GET(req: Request) {
@@ -35,10 +36,11 @@ export async function GET(req: Request) {
       const facet = await getEntityTxFacet(id, role, facetKey, filters, term ? { term } : {});
       return NextResponse.json({ ok: true, facet });
     }
-    const { rows, total, groups } = await getEntityTransactions(id, role, {
+    // An institution's contract with several winners is one row, so `total` counts its contracts once.
+    const { rows, total } = await getEntityTransactions(id, role, {
       filters, sort, dir, page: Number.isFinite(page) && page >= 1 ? Math.floor(page) : 1, pageSize: 10, wholeConsortia: true,
     });
-    return NextResponse.json({ ok: true, rows, total, groups, pageSize: 10 });
+    return NextResponse.json({ ok: true, rows, total, pageSize: 10 });
   } catch (e) {
     // The technical cause goes to the server log, never to the reader.
     console.error("entity-tx", { id, role, facetKey, filters }, e);

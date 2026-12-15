@@ -1,5 +1,5 @@
 import { afterAll,beforeAll,describe,expect,it } from "vitest";
-import { randomUUID } from "node:crypto";
+import { createHash,randomUUID } from "node:crypto";
 import { mkdtemp,writeFile,rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +9,7 @@ import { queueCapture,processCapture,getCapture,getCapturedRows,recaptureClip } 
 import { validateCaptureRequest } from "./evidence-capture-input";
 import { withInvestigationAccess } from "./investigation-access";
 import { readRadiografieEvidence } from "./radiografie-evidence";
-import { investigationExport } from "./evidence-bundle";
+import { captureFingerprint, investigationExport, rowsCsv } from "./evidence-bundle";
 import type { CaptureRequest } from "./evidence-captures-shared";
 import { NEWER_VERSION_QUESTION } from "./ask/spec";
 
@@ -75,20 +75,58 @@ describe.skipIf(!url)("server evidence captures (dedicated PostgreSQL database)"
     const missing=await queued("da",daNull);await processCapture(uid,inv,missing.capture.id,sql);
     const saved=await getCapturedRows(uid,inv,missing.capture.id,0,sql);expect(saved?.capture.status).toBe("complete");expect(saved?.capture.totalExact).toBeNull();expect(saved?.rows[0]?.valueExact).toBeNull();
   });
-  it("separates full contract and consortium shares with natural source identifiers",async()=>{
+  // Owner, 15 December 2026: a new capture keeps a contract once, at its whole value, with all its winners named.
+  it("keeps a contract with several winners once, at its whole value, with its winners and natural source identifiers",async()=>{
     const {capture}=await queued("contract",natural);await processCapture(uid,inv,capture.id,sql);
     const saved=await getCapturedRows(uid,inv,capture.id,0,sql);
-    expect(saved?.capture.totalExact).toBe("100.010");expect(saved?.capture.summary?.valueRon).toBe("100.01");
-    expect(saved?.rows.map(r=>r.valueExact)).toEqual(["50.005","50.005"]);expect(saved?.rows.map(r=>r.refId)).toEqual([natural,natural]);
+    expect(saved?.capture.totalExact).toBe("100.01");expect(saved?.capture.summary?.valueRon).toBe("100.01");
+    expect(saved?.capture.methodology).toMatchObject({version:"frozen-evidence-2",rowBasis:"contract"});
+    expect(saved?.rows.map(r=>r.valueExact)).toEqual(["100.01"]);expect(saved?.rows.map(r=>r.refId)).toEqual([natural]);
+    expect(saved?.rows[0]).toMatchObject({valueBasis:"contract",nWinners:2,contractValueFull:"100.01",supplier:"Fixture consortium",
+      winners:[{id:supplier2,name:"Fixture consortium"},{id:supplier,name:"Fixture supplier"}]});
+  });
+  // A capture kept before that day is frozen evidence: one row per winner at the winner's share, no basis stated. It
+  // is read as it was kept, and its file (so its cited fingerprint) is byte for byte what the old export wrote.
+  it("leaves a capture kept per winner exactly as it was, its file and fingerprint unchanged, beside a new one",async()=>{
+    const id=randomUUID(),clip=randomUUID();
+    const row=(supplierId:string,name:string)=>({daCode:null,date:"2025-01-02",authorityId:authority,authority:"Fixture authority",supplierId,supplier:name,county:"Buzău",cpvCode:null,cpvName:null,
+      valueExact:"50.005",src:"contracts",refId:natural,contractInternalId:contract,caNoticeId:"887770088",tedPubnum:null,state:null,nWinners:2,contractValueFull:"100.01",valueSuspect:false,
+      sourceUrl:"https://e-licitatie.ro/pub/notices/ca-notices/view-c/887770088",tedUrl:null});
+    await sql`insert into app.clips(id,investigation_id,kind,ref_id,snapshot,created_by) values(${clip},${inv},'contract',${natural},'{}',${uid})`;
+    await sql`insert into app.evidence_captures(id,investigation_id,clip_id,version,created_by,status,request,summary,result,coverage,methodology,row_count,total_exact,started_at,completed_at)
+      values(${id},${inv},${clip},1,${uid},'complete',${JSON.stringify({kind:"contract",refId:natural,spec:null,options:{}})}::jsonb,'{}','{}','{}',
+        '{"version":"frozen-evidence-1"}'::jsonb,2,100.010,now(),now())`;
+    await sql`insert into app.evidence_capture_rows(capture_id,row_no,record,value_exact) values
+      (${id},1,${JSON.stringify(row(supplier,"Fixture supplier"))}::jsonb,50.005),(${id},2,${JSON.stringify(row(supplier2,"Fixture consortium"))}::jsonb,50.005)`;
+    const file=async(capture:{id:string;row_count:number})=>{let text="";for await(const chunk of rowsCsv(sql,capture))text+=Buffer.from(chunk).toString("utf8");return text;};
+    const old=await file({id,row_count:2});
+    // The file as the export wrote it before the change: these columns, the share as the row's value.
+    expect(old).toBe([
+      '"row","stream","reference_id","date","authority_id","authority","supplier_id","supplier","county","cpv","cpv_name","value_exact_ron","contract_full_value_ron","consortium_winners","state","seap_url","ted_url"',
+      `"1","contracts","${natural}","2025-01-02","${authority}","Fixture authority","${supplier}","Fixture supplier","Buzău","","","50.005","100.01","2","","https://e-licitatie.ro/pub/notices/ca-notices/view-c/887770088",""`,
+      `"2","contracts","${natural}","2025-01-02","${authority}","Fixture authority","${supplier2}","Fixture consortium","Buzău","","","50.005","100.01","2","","https://e-licitatie.ro/pub/notices/ca-notices/view-c/887770088",""`,
+      ""].join("\r\n"));
+    expect(await captureFingerprint(id,2,sql)).toBe(createHash("sha256").update(old).digest("hex"));
+    const kept=await getCapturedRows(uid,inv,id,0,sql);
+    expect(kept?.capture.totalExact).toBe("100.010");expect(kept?.rows.map(r=>r.valueExact)).toEqual(["50.005","50.005"]);
+    // The same contract captured now: one row, whole, and a file that says what its value is and who won.
+    const {capture}=await queued("contract",natural);await processCapture(uid,inv,capture.id,sql);
+    const fresh=await file({id:capture.id,row_count:1});
+    expect(fresh.split("\r\n")[0]!.endsWith(',"seap_url","ted_url","value_basis","winners"')).toBe(true);
+    expect(fresh.split("\r\n")[1]).toContain(',"100.01","100.01","2","","https://e-licitatie.ro/pub/notices/ca-notices/view-c/887770088","","contract","Fixture consortium; Fixture supplier"');
+    await sql`delete from app.clips where id=${clip}`;
   });
   it("freezes the exact selected query subgroup and local list filters",async()=>{
     const spec={block:"stat",measure:"value",dataset:"all",filters:{yearFrom:2025,yearTo:2025},population:{operator:"and",groups:[{operator:"and",conditions:[{field:"authority",op:"in",values:[authority]}]}]}};
     const {capture}=await queued("query",null,spec,{valueRon:999,evidenceScope:{role:"supplier",entityIds:[supplier2]},evidenceOptions:{stream:"contracts",search:"consortium"}});
     await processCapture(uid,inv,capture.id,sql);const saved=await getCapturedRows(uid,inv,capture.id,0,sql);
-    expect(saved?.capture.status,saved?.capture.error??undefined).toBe("complete");expect(saved?.capture.totalExact).toBe("50.005");expect(saved?.rows).toHaveLength(1);expect(saved?.rows[0]?.supplierId).toBe(supplier2);expect(saved?.rows[0]?.refId).toBe(natural);
+    expect(saved?.capture.status,saved?.capture.error??undefined).toBe("complete");expect(saved?.capture.totalExact).toBe("100.01");expect(saved?.rows).toHaveLength(1);expect(saved?.rows[0]?.supplierId).toBe(supplier2);
+    // The record is the contract (its whole value); the firm the selection names is the row's, the other winner beside it.
+    expect(saved?.rows[0]).toMatchObject({valueExact:"100.01",valueBasis:"contract",winners:[{id:supplier2},{id:supplier}]});expect(saved?.rows[0]?.refId).toBe(natural);
     const {dataset:_defaultDataset,...normalized}=spec;expect(saved?.capture.scope.spec).toEqual(normalized);
     // result.json says which meaning of the question the frozen answer has (F0, lib/ask/answer-core.ts).
-    expect((await sql`select result from app.evidence_captures where id=${capture.id}`)[0]?.result.answerVersion).toEqual({question:"stat-1",conditions:{}});
+    // The versions of the keys this question carries are Întreabă's to say (answer-core.ts KEY_VERSIONS); the block's is the first.
+    expect((await sql`select result from app.evidence_captures where id=${capture.id}`)[0]?.result.answerVersion).toMatchObject({question:"stat-1",conditions:expect.any(Object)});
   });
   it("enforces roles and case boundaries and rolls back a capture when the editor is revoked before publication",async()=>{
     expect(await withInvestigationAccess(viewer,inv,"edit",async()=>true,sql)).toBeNull();
@@ -107,7 +145,7 @@ describe.skipIf(!url)("server evidence captures (dedicated PostgreSQL database)"
     const directory=await mkdtemp(join(tmpdir(),"seap-bundle-test-"));
     try{const path=join(directory,"bundle.zip");await writeFile(path,Buffer.from(await response!.arrayBuffer()));
       const output=execFileSync("python3",["-c","import zipfile,json,hashlib,sys;z=zipfile.ZipFile(sys.argv[1]);assert z.testzip() is None;m=json.loads(z.read('manifest.json'));assert all(hashlib.sha256(z.read(e['path'])).hexdigest()==e['sha256'] and len(z.read(e['path']))==int(e['bytes']) for e in m['files']);print(json.dumps({'readme':z.read('README.md').decode(),'files':z.namelist(),'captures':m['captures']}))",path],{encoding:"utf8",maxBuffer:5_000_000});
-      const data=JSON.parse(output);expect(data.readme).toContain("Fără captură verificată completă");expect(data.files).toContain("workspace.json");expect(data.files.some((name:string)=>name.endsWith("rows.ndjson"))).toBe(true);expect(data.captures.some((c:{totalExact:string})=>c.totalExact==="12.340000000000000001")).toBe(true);
+      const data=JSON.parse(output);expect(data.readme).toContain("Fără surse păstrate");expect(data.files).toContain("workspace.json");expect(data.files.some((name:string)=>name.endsWith("rows.ndjson"))).toBe(true);expect(data.captures.some((c:{totalExact:string})=>c.totalExact==="12.340000000000000001")).toBe(true);
     }finally{await rm(directory,{recursive:true,force:true});}
     expect(await investigationExport(outsider,inv,"https://example.invalid","zip",sql)).toBeNull();
   },30000);
@@ -167,7 +205,8 @@ describe.skipIf(!url)("server evidence captures (dedicated PostgreSQL database)"
       expect((current?.capture.summary?.warnings as string[]).join(" ")).toContain(named);
       expect(JSON.stringify(current?.capture.summary)).not.toContain("entitatea #");
       expect(current?.capture.scope.refId).toBe(alias);
-      expect(current?.rows).toHaveLength(3);
+      // One direct acquisition and one contract with two winners: two records.
+      expect(current?.rows).toHaveLength(2);
       expect(current?.rows.every(row=>row.authorityId===authority)).toBe(true);
       expect(await getCapturedRows(uid,inv,first.capture.id,0,sql)).toEqual(frozen);
     }finally{

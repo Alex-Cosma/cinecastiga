@@ -19,6 +19,12 @@ import { API_SIGNAL_CODES } from "./signal-types";
 
 export type InstitutionKind = "town_hall" | "hospital" | "school" | "local_institution" | "local_company" | "other";
 export interface ApiLocality { siruta: number; name: string }
+/*
+ * An institution's sums hold every contract once, at its whole value, whoever and however many its winners
+ * (`totals.contracts.value_ron`, `years[].contracts_value_ron`, inside `totals.value_ron`), and `totals.contracts.count`
+ * counts contracts. Nothing here is a winner's estimated part, so the change of 15 December 2026 (a firm's own totals
+ * at the contracts' whole value) moves no field of the API: it gives no firm totals and no lists of contracts.
+ */
 export interface ApiYear { year: number; contracts_value_ron: number; direct_acquisitions_value_ron: number; direct_acquisitions_count: number }
 export interface ApiInstitution {
   id: string;

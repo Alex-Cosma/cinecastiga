@@ -30,7 +30,6 @@ import RecordSums, { type SumRow } from "@/components/record/RecordSums";
 import RecordReal from "@/components/record/RecordReal";
 import { StillSum } from "@/components/still/Still";
 import SeapDetails from "@/components/record/SeapDetails";
-import { consortiumShareLabel } from "@/lib/consortium";
 import RecordTitle from "@/components/record/RecordTitle";
 import "@/components/record/record-pages.css";
 import { ghostHold } from "@/lib/ghost-hold";
@@ -179,8 +178,6 @@ export default async function ContractPage({ params, searchParams }: { params: P
   const procedure = procedureLabel(c.procedureType);
   const tedNo = x.ted?.publicationNumber ?? (c.tedNoticeNo ? tedPublicationNumber(c.tedNoticeNo) : null);
   const tedHref = x.ted?.url ?? (tedNo ? tedNoticeUrl(tedNo) : null);
-  const multiWinner = c.winners.length > 1 || c.nWinners > 1;
-  const splitLabel = consortiumShareLabel(c.nWinners, c.splitFromRonExact ? leiRounded(c.splitFromRonExact) : null);
   const currency = c.currency?.toUpperCase() === "RON" ? "lei" : c.currency ?? "(monedă neprecizată)";
   const authority = c.authority ? <EntityName id={c.authority.entityId} role="authority">{cleanName(c.authority.name)}</EntityName> : <span>Instituție neprecizată</span>;
   const winnerNames = c.winners.map((w, i) => <span key={w.entityId}>{i > 0 && (i === c.winners.length - 1 ? " și " : ", ")}<EntityName id={w.entityId} role="supplier">{cleanName(w.name)}</EntityName></span>);
@@ -203,9 +200,9 @@ export default async function ContractPage({ params, searchParams }: { params: P
         role: c.winners.length > 1 ? `Câștigătorul ${i + 1} din ${c.winners.length}` : "Câștigătorul",
         name: <EntityName id={w.entityId} role="supplier">{cleanName(w.name)}</EntityName>,
         place: countyLabel(w.county),
+        // A winner has no amount of its own here (owner, 15 December 2026): SEAP publishes the contract's value, not
+        // each winner's part, and the head's figure is the whole contract's.
         lines: [
-          multiWinner && w.shareRonExact != null && // The amount first, so no colon follows the "?" (polish, 20 November 2026).
-            <><Lei value={w.shareRonExact} />{splitLabel ? ` (${splitLabel})` : ""} · <Term hold="line" tip id="consortiu">cotă estimată</Term></>,
           // Several records are a sum, which follows the inflation adjustment (lib/sum-mode.ts); one record keeps its value.
           c.authority && others > 0 && <a href={pairHref({ id: c.authority.entityId, name: cleanName(c.authority.name) }, { id: w.entityId, name: cleanName(w.name) })}>
             Încă {others === 1 ? "o înregistrare" : countWords(others, "înregistrare", "înregistrări")} cu instituția · {others === 1 ? formatRon(pair!.history.totalRon)

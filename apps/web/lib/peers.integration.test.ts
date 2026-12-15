@@ -73,7 +73,9 @@ describe.skipIf(!url)("peer comparisons (isolated PostgreSQL)",()=>{
       expect(all.filters).toMatchObject({year:"all",cpv:"all"});expect(all.focal).toMatchObject({recordCount:9,totalExact:"1404.0071"});
       expect(all.focal?.spec.population).toBeUndefined();
       const item=all.focal!,rows=await runRows(sql,item.spec,{authority:{query:item.entity.name,entityId:item.entity.id,nameDisplay:item.entity.name,county:item.entity.county,alternatives:[]}},0);
-      if("error"in rows)throw new Error(rows.error);expect(rows.total).toBe(9);expect(sumDecimalStrings([rows.value,`-${item.totalExact}`])).toMatch(/^0\.0+$/);
+      // The sources list an institution's contract once: the count the comparison shows (PeerShown), 9 rows of 8 records.
+      if("error"in rows)throw new Error(rows.error);expect(all.focal?.shown).toMatchObject({count:8,totalExact:"1404.0071",jointExact:"0"});
+      expect(rows.total).toBe(all.focal!.shown!.count);expect(sumDecimalStrings([rows.value,`-${item.totalExact}`])).toMatch(/^0\.0+$/);
     }finally{await sql`update marts.contract_transactions set cpv_code='45000000-7' where contract_id=887756001`;}
   });
   it("keeps median independent from deterministic pagination and exact-member lookup",async()=>{

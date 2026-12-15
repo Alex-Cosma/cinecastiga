@@ -1,7 +1,7 @@
 import { roCount } from "../../../lib/ro-count";
 import type { Chip } from "../../../lib/table-filters/describe";
 import type { FilterState } from "../../../lib/table-filters/types";
-import type { TxType } from "../../../lib/entity-tx-columns";
+import { WINNERS, WON_WITH_OTHERS, type TxType } from "../../../lib/entity-tx-columns";
 
 /*
  * The words around the records table: its status line and what an empty table says. The filters themselves are the
@@ -17,22 +17,20 @@ const NOUNS: Record<TxType, [string, string]> = {
 /** The records counted, in digits like the rest of the site (polish L12): „1 contract”, „4.536 de înregistrări”. */
 export function recordsWord(n: number, state: FilterState): string {
   const type = state["tip"];
-  const only = type?.kind === "options" && type.values.length === 1 ? (type.values[0] as TxType) : null;
+  const won = state[WINNERS];
+  // Only a contract has other winners: with that choice alone the rows are contracts, whatever types are ticked.
+  const joint = won?.kind === "options" && won.values.length === 1 && won.values[0] === WON_WITH_OTHERS;
+  const only = joint ? "contracte" : type?.kind === "options" && type.values.length === 1 ? (type.values[0] as TxType) : null;
   const [one, many] = only && NOUNS[only] ? NOUNS[only] : ["1 înregistrare", "înregistrări"];
   return roCount(n, one, many);
 }
 
 /**
- * The status line: the records (the page is the pager's: owner, 17 November 2026). On an institution's table a consortium
- * contract is one row for all its members, so when the rows are fewer than the records the line counts the rows and
- * keeps the records beside them (owner, 20 November 2026): „6.790 de achiziții (6.810 înregistrări)”.
+ * The status line: the records (the page is the pager's: owner, 17 November 2026). A record is a row: on an
+ * institution's table a contract with several winners is counted once (owner, 15 December 2026).
  */
-export function statusLine(total: number, state: FilterState, rows: number = total): string {
-  if (rows >= total) return recordsWord(total, state);
-  const type = state["tip"];
-  const contracts = type?.kind === "options" && type.values.length === 1 && type.values[0] === "contracte";
-  const [one, many] = contracts ? NOUNS.contracte : ["1 achiziție", "achiziții"];
-  return `${roCount(rows, one, many)} (${roCount(total, "1 înregistrare", "înregistrări")})`;
+export function statusLine(total: number, state: FilterState): string {
+  return recordsWord(total, state);
 }
 
 /** An empty table: what it says, and the filters to take out one by one (each a chip of the band). */

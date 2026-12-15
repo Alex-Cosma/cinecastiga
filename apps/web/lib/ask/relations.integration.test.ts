@@ -8,7 +8,8 @@ import type { NetworkData } from "./network-shared";
 import type { SankeyData } from "./sankey-shared";
 import type { Grounding } from "./ground";
 import type { AskSpec } from "./spec";
-import { testDatabaseUrl, withAskFixture } from "./test-fixture";
+import { ENGINE_MARTS_TABLES, testDatabaseUrl, withAskFixture } from "./test-fixture";
+import { forgetJointRollup } from "./rollups";
 
 /*
  * F4, the relations (plan §4.8, §4.9, §6.2): network-2's groups are a
@@ -104,9 +105,11 @@ describe.runIf(Boolean(connection))("F4: the relations, network-2 and sankey-2 (
       const parts = (["new", "continuing", "gone"] as const).map((g) => d.lists[g]);
       expect(parts.reduce((n, l) => n + l.partners, 0)).toBe(d.lists.all.partners);
       expect(parts.reduce((v, l) => v + l.value, 0)).toBe(d.lists.all.value);
-      expect([d.lists.all.value, d.lists.all.count, d.lists.all.oneOff]).toEqual([143450, 8, 4]);
-      // The contract of two winners: half each, said as „în asociere” (joint).
-      expect(d.lists.new.joint).toBe(12000);
+      // The contract of two winners is one record of the institution, in „Toți” and in the group of its two firms.
+      expect([d.lists.all.value, d.lists.all.count, d.lists.all.oneOff]).toEqual([143450, 7, 4]);
+      expect([d.lists.new.count, d.lists.new.rows.map((r) => r.count)]).toEqual([1, [1, 1]]);
+      // Its value is split between them, half each: the estimated shares (joint), and no firm's own reading of the answer.
+      expect([d.lists.new.joint, d.own]).toEqual([12000, undefined]);
       // The row facts: the whole relation's years, the seat (abroad apart), the employees.
       expect(d.partners["14"]).toMatchObject({ first: 2023, last: 2025, years: [2023, 2025], county: "Cluj", signals: ["da_split"] });
       expect(d.partners["13"]).toMatchObject({ county: "Străinătate", signals: ["da_dependence"] });
@@ -116,8 +119,47 @@ describe.runIf(Boolean(connection))("F4: the relations, network-2 and sankey-2 (
       expect(d.partners["15"]!.firmShare).toBeNull();
       expect(d.partners["11"]!.signals).toEqual(["net_shared_admin"]);
       // Each channel in the same selection on every channel (the strip's shares).
-      expect(d.streams).toEqual({ da: { value: 131450, count: 6 }, contracts: { value: 12000, count: 2 } });
+      expect(d.streams).toEqual({ da: { value: 131450, count: 6 }, contracts: { value: 12000, count: 1 } });
     });
+  });
+
+  it("reads a firm in the centre as its own numbers: its contracts at their whole value (owner, 15 December 2026)", async () => {
+    // The firms' own reading waits on a build whose rollups hold the columns of contracts with several winners
+    // (jointRollupReady): the fixture carries those rollups here, and only here.
+    forgetJointRollup();
+    await withAskFixture(connection!.sql, "f4_relations", load, async (q) => {
+      // Beta won C202 (12,000) with Gama: around Beta the contract is whole, and said to be won with other winners.
+      const BETA: Grounding = { supplier: { entityId: "11", nameDisplay: "Beta SRL", alternatives: [] } } as unknown as Grounding;
+      const of = { measure: "value", dim: "supplier", filters: { supplierId: 11 } } as const;
+      const d = network(await runSpec(q, since({ block: "network", ...of }), BETA));
+      expect([d.own, d.lists.all.rows, d.lists.all.value, d.lists.all.joint, d.lists.all.count]).toEqual([true, [{ entityId: "1", value: 12000, count: 1, joint: 12000 }], 12000, 12000, 1]);
+      expect(d.streams?.contracts).toEqual({ value: 12000, count: 1 });
+      // „Toți” in a period reads the records it bounds, the same way.
+      const bounded = network(await runSpec(q, { block: "network", ...of, filters: { ...of.filters, yearFrom: 2024, yearTo: 2024 } }, BETA));
+      expect([bounded.relation, bounded.own, bounded.lists.all.value, bounded.lists.all.joint]).toEqual(["pending", true, 12000, 12000]);
+      const f = flow(await runSpec(q, { block: "sankey", ...of }, BETA));
+      expect([f.own, f.totals, f.joint, f.partners.map((p) => [p.entityId, p.value, p.joint]), f.rest]).toEqual([true, { value: 12000, count: 1, partners: 1, domains: 1 }, 12000, [["1", 12000, 12000]], undefined]);
+      // Its records are the same contract, at the same value: answer = sources.
+      const rows = await runRows(q, since({ block: "network", ...of }), BETA, 0, { limit: 100 });
+      if ("error" in rows) throw new Error(rows.error);
+      expect([rows.sourceTotal, Number(rows.sourceValue)]).toEqual([1, 12000]);
+      // A firm that always won alone reads as before, with nothing won with others.
+      const ALFA: Grounding = { supplier: { entityId: "10", nameDisplay: "Alfa SRL", alternatives: [] } } as unknown as Grounding;
+      const alone = network(await runSpec(q, since({ block: "network", measure: "value", dim: "supplier", filters: { supplierId: 10 } }), ALFA));
+      expect([alone.own, alone.lists.all.value, alone.lists.all.joint, alone.lists.all.count]).toEqual([true, 131000, 0, 3]);
+      // Around the institution nothing changes but the firm's share of its winnings, own numbers on both sides. With a
+      // second contract won with Gama (80,000), Beta has 92,000 here of the 102,000 it won in all: alone 10,000
+      // elsewhere, and these two contracts whole (its profile holds the two parts once the build writes them).
+      await q`insert into marts.contract_transactions (contract_id,contract_no,authority_id,authority_name,supplier_id,supplier_name,county,cpv_code,closing_value,finalization_date,ca_notice_id,n_winners,contract_value_full) values
+        (203,'C203',1,'Primaria Unu',11,'Beta SRL','Cluj','45233140-2',40000,'2024-10-01',903,2,80000),
+        (203,'C203',1,'Primaria Unu',12,'Gama SRL','Cluj','45233140-2',40000,'2024-10-01',903,2,80000)`;
+      await q`update marts.entity_profile set total_ron_split = 56000, joint_ron_part = 46000, joint_ron_full = 92000 where role = 'supplier' and entity_id = 11`;
+      const buyer = network(await runSpec(q, since(around), BUYER));
+      expect([buyer.own, buyer.lists.all.value, buyer.lists.all.count, buyer.lists.new.rows.map((r) => [r.value, r.count])]).toEqual([undefined, 223450, 8, [[46000, 2], [46000, 2]]]);
+      expect(buyer.partners["11"]!.firmShare).toBeCloseTo(92000 / 102000, 6);
+      expect(buyer.partners["10"]!.firmShare).toBeCloseTo(130000 / 131000, 6);
+    }, { marts: [...ENGINE_MARTS_TABLES, "agg_pair_year", "agg_entity_month", "agg_entity_year", "agg_entity_kind_year", "agg_entity_kind_month", "agg_pair_kind_year"] });
+    forgetJointRollup();
   });
 
   it("keeps a partner's group whatever the channel and the domain, which only choose who is listed", async () => {
@@ -211,13 +253,17 @@ describe.runIf(Boolean(connection))("F4: the relations, network-2 and sankey-2 (
         const d = network(await runSpec(q, spec, BUYER));
         const own = d.lists[d.list];
         const rows = await drawer(q, spec);
-        expect([name, rows.sourceTotal, Number(rows.sourceValue)]).toEqual([name, own.count, own.value]);
-        expect([name, Number(sumDecimalStrings(rows.rows.map((r) => r.valueExact)))]).toEqual([name, own.value]);
+        // The answer divides the institution's money between the firms listed (C202: 6,000 each); its records are the
+        // contracts, each once at its whole value (12,000), also when only one of its winners is listed (a signal, a seat).
+        const recorded = own.joint > 0 ? own.value - own.joint + 12000 : own.value;
+        expect([name, rows.sourceTotal, Number(rows.sourceValue)]).toEqual([name, own.count, recorded]);
+        expect([name, Number(sumDecimalStrings(rows.rows.map((r) => r.valueExact)))]).toEqual([name, recorded]);
         expect([name, evidenceCsv(rows.rows).trim().split("\n").length]).toEqual([name, own.count + 1]);
-        // A row's records: its own, in the selection (a group has no period: the whole relation's).
+        // A row's records: its own, in the selection (a group has no period: the whole relation's). A firm's row is its
+        // estimated share of the institution's money; its records show each contract at its whole value (C202: 12,000).
         for (const row of own.rows) {
           const mine = await drawer(q, spec, { role: "supplier", entityIds: [row.entityId] });
-          expect([name, row.entityId, mine.sourceTotal, Number(mine.sourceValue)]).toEqual([name, row.entityId, row.count, row.value]);
+          expect([name, row.entityId, mine.sourceTotal, Number(mine.sourceValue)]).toEqual([name, row.entityId, row.count, row.joint > 0 ? row.value - row.joint + 12000 : row.value]);
         }
       }
       const group = await drawer(q, since(around, "new"));
@@ -249,11 +295,15 @@ describe.runIf(Boolean(connection))("F4: the relations, network-2 and sankey-2 (
       const sankey: AskSpec = { block: "sankey", measure: "value", dim: "authority", filters: { authorityId: 1 } };
       const all = flow(await runSpec(q, sankey, BUYER));
       expect([all.stemLen, all.domains.map((d) => d.code)]).toEqual([2, ["33", "45", "30"]]);
-      expect(all.totals).toEqual({ value: 143450, count: 8, partners: 6, domains: 3 });
-      expect([all.joint, all.partners.find((p) => p.entityId === "11")?.with]).toEqual([12000, ["Gama SRL"]]);
+      // The contract of two winners is one record of the institution and of its domain, and one of each of its firms.
+      expect(all.totals).toEqual({ value: 143450, count: 7, partners: 6, domains: 3 });
+      expect([all.domains.find((d) => d.code === "45")?.count, all.partners.filter((p) => p.joint > 0).map((p) => p.count)]).toEqual([2, [1, 1]]);
+      expect(all.streams?.contracts).toEqual({ value: 12000, count: 1 });
+      const beta = all.partners.find((p) => p.entityId === "11");
+      expect([all.joint, all.own, beta?.with, beta?.withIds]).toEqual([12000, undefined, ["Gama SRL"], ["12"]]);
       expect(all.partners.find((p) => p.entityId === "14")).toMatchObject({ count: 2, domains: 2 });
       const works = flow(await runSpec(q, { ...sankey, filters: { ...sankey.filters, cpvTerm: "45" } }, WORKS));
-      expect([works.stemLen, works.domains.map((d) => [d.code, d.count]), works.totals.value]).toEqual([4, [["4523", 2], ["4500", 1]], 12200]);
+      expect([works.stemLen, works.domains.map((d) => [d.code, d.count, d.single ?? null]), works.totals]).toEqual([4, [["4523", 1, "contracts"], ["4500", 1, "da"]], { value: 12200, count: 2, partners: 3, domains: 2 }]);
       for (const [name, spec] of [
         ["seat", { ...sankey, filters: { ...sankey.filters, firmSeat: "same" } }],
         ["exclusion", { ...sankey, population: withExclusion(undefined, { field: "cpv", value: "33", label: "Medicale" }) }],
@@ -261,7 +311,8 @@ describe.runIf(Boolean(connection))("F4: the relations, network-2 and sankey-2 (
       ] as [string, AskSpec][]) {
         const d = flow(await runSpec(q, spec, BUYER));
         const rows = await drawer(q, spec);
-        expect([name, rows.sourceTotal, Number(rows.sourceValue)]).toEqual([name, d.totals.count, d.totals.value]);
+        // As the network's: the flow holds the listed firms' shares, its records the contracts at their whole value.
+        expect([name, rows.sourceTotal, Number(rows.sourceValue)]).toEqual([name, d.totals.count, d.joint > 0 ? d.totals.value - d.joint + 12000 : d.totals.value]);
       }
     });
   });

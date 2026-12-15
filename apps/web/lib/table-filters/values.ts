@@ -1,4 +1,5 @@
-import type { FilterValue } from "./types";
+import { isActive } from "./codec";
+import type { ColumnDef, Facet, FilterValue } from "./types";
 
 /* The funnels' own arithmetic: what a date choice means and how a typed amount reads. Pure. */
 
@@ -30,3 +31,15 @@ export function parseAmount(text: string): number | null {
   return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
+/**
+ * A second column's choices in another column's funnel (ColumnFilter's `also`), as they are offered: in the column's
+ * own order, and only while they are a choice (two or more with rows) or one is chosen and can be taken out. A lone
+ * option would filter nothing, so the group is left out.
+ */
+export function alsoOffered(column: Pick<ColumnDef, "labels">, facet: Facet | null, value: FilterValue | undefined): Extract<Facet, { kind: "options" | "pick" }> | null {
+  if (!facet || (facet.kind !== "options" && facet.kind !== "pick")) return null;
+  if (!isActive(value) && facet.options.filter((o) => o.n !== 0).length < 2) return null;
+  const order = Object.keys(column.labels ?? {});
+  const place = (v: string) => (order.indexOf(v) + 1) || order.length + 1;
+  return { ...facet, options: [...facet.options].sort((a, b) => place(a.value) - place(b.value)) };
+}

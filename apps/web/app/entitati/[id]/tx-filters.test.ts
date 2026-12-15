@@ -20,10 +20,20 @@ describe("the records table's words", () => {
     expect(recordsWord(3, { tip: { kind: "options", values: ["directe", "contracte"] } })).toBe("3 înregistrări");
   });
 
-  it("counts an institution's rows when consortium contracts join records, and keeps the records beside them", () => {
-    expect(statusLine(6810, {}, 6790)).toBe("6.790 de achiziții (6.810 înregistrări)");
-    expect(statusLine(15, { tip: { kind: "options", values: ["contracte"] } }, 12)).toBe("12 contracte (15 înregistrări)");
-    expect(statusLine(4536, {}, 4536)).toBe("4.536 de înregistrări");
+  it("names a firm's records won with other winners as contracts, and the ones won alone as records", () => {
+    const won = (...values: string[]) => ({ castigatori: { kind: "options" as const, values } });
+    expect(statusLine(171, won("altii"))).toBe("171 de contracte");
+    expect(statusLine(215, won("singura"))).toBe("215 înregistrări");
+    expect(statusLine(386, won("altii", "singura"))).toBe("386 de înregistrări");
+    expect(statusLine(19, { ...won("singura"), tip: { kind: "options", values: ["directe"] } })).toBe("19 achiziții directe");
+    const exits = emptyState(chipsOf(txColumns(false), { ...won("altii"), tip: { kind: "options", values: ["directe"] } })).exits;
+    expect(exits.map((c) => `${c.lead} ${c.value}`.trim())).toEqual(["achiziții directe", "câștigate cu alți câștigători"]);
+  });
+
+  it("counts rows alone: an institution's contract with several winners is one, with no second count beside it", () => {
+    expect(statusLine(6790, {})).toBe("6.790 de înregistrări");
+    expect(statusLine(12, { tip: { kind: "options", values: ["contracte"] } })).toBe("12 contracte");
+    expect(statusLine.length).toBe(2);
   });
 
   it("says an empty table is empty because of its filters, and offers to take each out", () => {
@@ -42,6 +52,9 @@ describe("the records table", () => {
   const pager = readFileSync(new URL("./Pager.tsx", import.meta.url), "utf8");
   it("filters from its headers, with the applied filters alone above it", () => {
     for (const key of ["data", "tip", "partener", "cpv", "valoare", "semnale"]) expect(table).toContain(`funnel("${key}"`);
+    // „Singură” / „cu alți câștigători” are a second group in the type's funnel: no header, no control row of their own.
+    expect(table).toContain("also={key === WINNERS_HOST && winners ? {");
+    expect(table).not.toContain("funnel(WINNERS");
     expect(table).toContain("<FilterBand ");
     expect(table).not.toContain("ask-streamtoggle");
     expect(table).not.toContain("Arată excluse din total");
@@ -62,6 +75,10 @@ describe("the records table", () => {
     expect(table).toContain('<Term tip hold="box" className="flag-badge sm neutral" title="O singură ofertă" text={SINGLE_BID_TIP}>1 ofertă</Term>');
     expect(table).not.toMatch(/<span className="(?:flag-badge|ask-srctag|cons-line|c-no)[^"]*"[^>]* title=/);
     expect(table).not.toContain("c-bid");
+    // A contract with several winners (owner, 15 December 2026): the whole value, the others in one line, no share.
+    expect(table).toContain("<CoWinners row={t} isAuth={isAuth} />");
+    expect(table).not.toMatch(/consorți|asocier|cotă estimat|½|formatRonFull\(t\.closingValue\)/i);
+    expect(css).toContain(".ent-tx .tx-with>.tx-with-name{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}");
     expect(css).toContain(".ent-tx td.c-flags .flag-badge{white-space:normal");
     expect(css).toContain(".ent-tx th.col-value{width:140px}");
     expect(css).toMatch(/@media \(max-width:1000px\)\{\n {2}\.ent-tx,\.ent-tx tbody/);

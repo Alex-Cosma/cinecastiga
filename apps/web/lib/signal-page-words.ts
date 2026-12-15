@@ -103,14 +103,14 @@ export const PATTERN_LABEL: Record<string, string> = {
   rotatie: "Câștigători care reapar împreună",
   impartire: "Loturi câștigate repetat de aceleași firme",
   maturare: "Același câștigător în toate loturile",
-  consortiu: "Asociere repetată",
+  consortiu: "Aceleași firme câștigă împreună, repetat",
 };
 
 /** A lot pattern as a finding, with how many notices it repeats in. */
 export function patternTitle(kind: string, reps: number): string {
   const notices = countAnunturi(reps);
   switch (kind) {
-    case "consortiu": return `Aceeași asociere a câștigat ${notices}`;
+    case "consortiu": return `Aceleași firme au câștigat împreună în ${notices}`;
     case "impartire": return `Aceleași firme câștigă loturi în aceleași ${notices}`;
     case "maturare": return `Același câștigător ia toate loturile în ${notices}`;
     default: return `Aceiași câștigători reapar împreună în ${notices}`;
@@ -123,7 +123,8 @@ const countAnunturi = (n: number) => countWords(n, "anunț", "anunțuri");
  * the Radiografie page, which is not on the sources page, so it is said of the table on screen instead.
  */
 export function radiografieWarnings(warnings: readonly string[]): string[] {
-  return warnings.map((w) => w.startsWith("Sunt prezentate cotele furnizorilor selectați")
-    ? "Tabelul arată cotele firmelor din tipar în contractele anunțurilor lui. Un contract al unei asocieri apare o dată, cu cota fiecărui membru; nu se adună de două ori."
+  // The second start is the note of a capture taken before 15 December 2026, kept as it was frozen.
+  return warnings.map((w) => w.startsWith("Sunt prezentate părțile estimate ale firmelor selectate") || w.startsWith("Sunt prezentate cotele furnizorilor selectați")
+    ? "Tabelul arată partea estimată a fiecărei firme din tipar în contractele anunțurilor lui. Un contract cu mai mulți câștigători apare o dată; nu se adună de două ori."
     : w);
 }

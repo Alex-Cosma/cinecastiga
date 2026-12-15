@@ -3,10 +3,11 @@ import type { CSSProperties } from "react";
 import Term from "@/components/Term";
 import { StillStack, StillSum } from "@/components/still/Still";
 import type { EntitySummary, Segment, SummaryBar } from "@/lib/entity-summary";
+import { ESTIMATED_SHARES, ESTIMATED_SHARES_TIP } from "@/lib/consortium";
 
 /*
- * Under the top strip (owner, 2 November 2026, after the Impeccable critique): its notes (what its figures leave out or
- * split), then the domains — „Ce a atribuit” / „Ce a câștigat”, the one list the strip does not already say. The
+ * Under the top strip (owner, 2 November 2026, after the Impeccable critique): its notes (what its figures leave
+ * out), then the domains — „Ce a atribuit” / „Ce a câștigat”, the one list the strip does not already say. The
  * totals, the largest partner and the partners' list were repeated: the strip, the ledger and „Furnizori” say them.
  */
 
@@ -31,7 +32,7 @@ function Bars({ bars }: { bars: SummaryBar[] }) {
             <div className="ent-brief-label">
               {/* The full name stays in the text (screen readers, wrapping on phones); the title shows it where it is clipped. */}
               {b.href ? <Link href={b.href} title={b.label}>{b.label}</Link> : <span title={b.label}>{b.label}</span>}
-              {b.consortium && <Term tip hold="box" title="În consorțiu" text={b.consortium} className="cons-tag">în consorțiu</Term>}
+              {b.estimated && <Term tip hold="box" title={ESTIMATED_SHARES_TIP.title} text={ESTIMATED_SHARES_TIP.text} className="cons-tag">{ESTIMATED_SHARES}</Term>}
             </div>
             {/* Complet's (owner, 18 November 2026): in Esențial the domains are a list; the bars would be a second chart. */}
             <div className="ent-brief-track" aria-hidden="true" data-only="complet"><i className="cm-x" style={{ width: `${Math.min(100, Math.max(0, b.share * 100))}%`, "--i": i } as CSSProperties} /></div>
@@ -63,7 +64,7 @@ export default function EntityBrief({ summary, real = null }: { summary: EntityS
     return (
       <p className="ent-brief-line ent-tip">
         {summary.subjectsTitle}: {b.href ? <Link href={b.href}><b>{b.label}</b></Link> : <b>{b.label}</b>}
-        {b.consortium && <> <Term tip hold="box" title="În consorțiu" text={b.consortium} className="cons-tag">în consorțiu</Term></>}
+        {b.estimated && <> <Term tip hold="box" title={ESTIMATED_SHARES_TIP.title} text={ESTIMATED_SHARES_TIP.text} className="cons-tag">{ESTIMATED_SHARES}</Term></>}
         {" · "}{rb ? <StillSum nominal={b.valueLabel} real={rb.valueLabel} /> : b.valueLabel}{" · "}{rb ? <StillSum nominal={b.shareLabel} real={rb.shareLabel} /> : b.shareLabel} <Term tip id="cpv" />
       </p>
     );
@@ -76,7 +77,7 @@ export default function EntityBrief({ summary, real = null }: { summary: EntityS
   );
 }
 
-/** The top strip's notes: the contracts above the cap that its figures leave out, the contracts in a consortium. */
+/** The top strip's notes: the contracts its figures leave out, the goods written as packages. */
 export function SummaryNotes({ notes, real = null }: { notes: Segment[][]; real?: Segment[][] | null }) {
   if (notes.length === 0) return null;
   // A note whose sum reads differently at the base year's prices is in the page twice (lib/sum-mode.ts); the others once.

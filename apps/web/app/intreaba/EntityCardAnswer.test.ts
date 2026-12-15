@@ -85,6 +85,56 @@ describe("by value: the podium", () => {
     expect(text(markup)).toContain("17 firme fără angajați: 13.000.000.000 lei, 50,0% din 26.000.000.000 lei");
   });
 
+  // A ranking of firms since 15 December 2026: each place is the firm's own total, `joint` the whole value of the
+  // contracts it won with other winners. The same contract is in the number of each of its winners.
+  const OWN: Podium = {
+    version: 2,
+    places: [
+      { entityId: "1", name: "SA & PE CONSTRUCT", county: "Bacau", value: 60_051_731_294.75, count: 30, joint: 57_358_229_867.86 },
+      { entityId: "2", name: "SPEDITION UMB", county: "Bacau", value: 58_826_483_690.06, count: 28, joint: 57_211_731_292.33 },
+      { entityId: "3", name: "FARMEXIM S.A.", county: "Bucuresti", value: 3_494_973_799, count: 25_590, joint: 0 },
+    ],
+    total: { value: 1_160_663_192_712, count: 21_395_575, entities: 163_531 },
+  };
+
+  it("draws a firm's own total in its two parts: no share of the total, no bar of the places, no rest", () => {
+    const markup = render({ card: card(), podium: OWN }, valueSpec, false);
+    const words = text(markup);
+    expect(words).toContain("60,1 mld. lei valoare înregistrată 30 înregistrări");
+    expect(words).toContain("singură 2,7 mld. lei cu alți câștigători 57,4 mld. lei");
+    // The two parts as the entity page draws them, in the measure of the place's own total.
+    expect(markup).toMatch(/class="ec-own-alone cm-tw" style="flex-grow:2693501426\.89"/);
+    expect(markup).toMatch(/class="ec-own-joint cm-tw" style="flex-grow:57358229867\.86"/);
+    // The difference of the two own totals.
+    expect(words).toContain("Diferența față de locul 2: 1,2 mld. lei");
+    expect(words).not.toContain("din total");
+    expect(words).not.toContain("%");
+    expect(markup).not.toContain("ec-stack");
+    expect(words).not.toContain("celelalte");
+    expect(words).not.toContain("în asociere");
+    // Places 2 and 3: the own total, the second part in a tag where there is one, no share before the records.
+    expect(words).toContain("2. Spedition Umb sediul în județul Bacău cu alți câștigători: 57,2 mld. lei 58,8 mld. lei 28 de înregistrări →");
+    expect(words).toContain("3. Farmexim S.A. sediul în București 3,5 mld. lei 25.590 de înregistrări →");
+    // The selection's sum is the institutions' side: not „Din …”, which would read as the sum of the places.
+    expect(words).toContain("Achiziții de 1.160,7 mld. lei, câștigate de 163.531 de firme");
+    expect(words).not.toContain("Din ");
+  });
+
+  it("draws no parts for a first place that won nothing with other winners", () => {
+    const markup = render({ card: card(), podium: { ...OWN, places: [OWN.places[2]!, { ...OWN.places[1]!, value: 1_000_000_000, joint: 400_000_000 }] } }, valueSpec, false);
+    expect(markup).not.toContain("ec-own");
+    expect(text(markup)).not.toContain("singură");
+    expect(text(markup)).toContain("cu alți câștigători: 400 mil. lei");
+    expect(text(markup)).not.toContain("din total");
+  });
+
+  it("under a band keeps the category's part of the selection, on shares and marked as an estimate", () => {
+    const band: Podium = { ...OWN, total: { value: 177_224_068_563, count: 90_000, entities: 94_298 }, selection: OWN.total! };
+    const words = text(render({ card: card(), podium: band }, { ...valueSpec, filters: { ...valueSpec.filters, minEmployees: 1, maxEmployees: 9 } }, false));
+    expect(words).toContain("94.298 de firme cu 1–9 angajați: 177.224.068.563 lei, 15,3% din 1.160.663.192.712 lei estimat");
+    expect(words).not.toContain("din categorie");
+  });
+
   it("without a total says no share and draws no bar", () => {
     const markup = render({ card: card(), podium: { ...PODIUM, total: null } }, valueSpec, false);
     expect(text(markup)).not.toContain("din total");
@@ -278,6 +328,24 @@ describe("the shown CSV", () => {
     expect(lines[3]).toBe('3,"FARMEXIM S.A.","București",3494973799,0.1321,25590');
     // 26.459.251.841 − 13.438.327.530 left over the other 1.464 firms, and their records.
     expect(lines[4]).toBe(',"celelalte 1464",,13020924311,0.4921,180961');
+  });
+
+  it("holds a firm's own total with its two parts in columns of their own, no percentage and no rest", () => {
+    const places = [
+      { entityId: "1", name: "ALFA", county: "Bacau", value: 60_051_731_294.75, count: 30, joint: 57_358_229_867.86 },
+      { entityId: "2", name: "GAMA", county: "Cluj", value: 1000, count: 2, joint: 0 },
+    ];
+    const own = { version: 2 as const, places, total: { value: 5000, count: 40, entities: 9 } };
+    const lines = answerCsv({ block: "entity_card", card: card(), podium: own }, spec, "Cine").text.split("\r\n").filter(Boolean);
+    expect(lines[0]).toBe("\uFEFFloc,nume,judet,valoare_lei,procent_din_total,inregistrari,singura_lei,cu_alti_castigatori_lei");
+    expect(lines[1]).toBe('1,"ALFA","Bacău",60051731294.75,,30,2693501426.89,57358229867.86');
+    expect(lines[2]).toBe('2,"GAMA","Cluj",1000,,2,1000,0');
+    // The selection's sum of shares, a row of its own: the places are not parts of it.
+    expect(lines.slice(3)).toEqual([',"toată selecția: 9",,5000,,40,,']);
+    // Under a band, the category's and the selection's.
+    const band = answerCsv({ block: "entity_card", card: card(), podium: { ...own, selection: { value: 11804, count: 90, entities: 60 } } }, spec, "Cine").text.split("\r\n").filter(Boolean);
+    expect(band[0]).toContain("procent_din_categorie,inregistrari,singura_lei,cu_alti_castigatori_lei");
+    expect(band.slice(3)).toEqual([',"categoria: 9",,5000,,40,,', ',"toată selecția: 60",,11804,,90,,']);
   });
 
   it("under a band of CÂȘTIGĂTORII names the share the category's and gives the selection's total a row", () => {

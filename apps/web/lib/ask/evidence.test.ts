@@ -70,15 +70,28 @@ describe("source arithmetic and export", () => {
     expect(evidenceLinks({ src: "contracts", refId: "99", caNoticeId: "42", tedPubnum: "123-2026" }).seap).toContain("ca-notices/view-c/42");
     expect(evidenceLinks({ src: "da", refId: "42", caNoticeId: null, tedPubnum: null }).seap).toContain("direct-acquisition/view/42");
   });
-  it("exports original numeric precision, split values, state and direct links while neutralizing formula text", () => {
-    const row: DrillRow = { daCode: '=HYPERLINK("x")', date: "2026-01-01", authorityId: "1", authority: "\t=2+2", supplierId: "2", supplier: "Firma, SA", county: "Cluj", cpvName: "Servicii", cpvCode: "12345678-9", value: 0.3333333333333333, valueExact: "0.333333333333333333", src: "contracts", refId: "3", caNoticeId: "4", tedPubnum: null, estimatedValueRon: null, valueSuspect: false, state: null, nWinners: 3, contractValueFull: "1" };
-    const csv = evidenceCsv([row]);
+  it("exports original numeric precision, a contract's whole value with its other winners, state and direct links while neutralizing formula text", () => {
+    // One line per contract (15 December 2026): the whole value, the first winner in `furnizor`, the others by name.
+    const row: DrillRow = { daCode: '=HYPERLINK("x")', date: "2026-01-01", authorityId: "1", authority: "\t=2+2", supplierId: "2", supplier: "Firma, SA", county: "Cluj", cpvName: "Servicii", cpvCode: "12345678-9", value: 1000000.3333333334, valueExact: "1000000.333333333333333333", src: "contracts", refId: "3", caNoticeId: "4", tedPubnum: null, estimatedValueRon: null, valueSuspect: false, state: null, nWinners: 3, contractValueFull: "1000000.333333333333333333", shareExact: "333333.444444444444444444", coWinners: [{ id: "5", name: 'Firma "B", SRL' }, { id: null, name: "Firma C SA" }] };
+    const alone: DrillRow = { ...row, daCode: "DA1", authority: "Spitalul X", supplier: "=Firma D", src: "da", refId: "9", caNoticeId: null, valueExact: "3250", value: 3250, state: "Oferta acceptata", nWinners: null, contractValueFull: null };
+    delete alone.coWinners;
+    const csv = evidenceCsv([row, alone]);
+    const [header, first, second] = csv.replace(/^\uFEFF/, "").split("\r\n");
     expect(csv).toContain('"\'=HYPERLINK(""x"")"');
     expect(csv).toContain('"\'\t=2+2"');
-    expect(csv).toContain(",0.333333333333333333,");
-    expect(csv).toContain('"3",3,1,');
+    expect(csv).toContain(",1000000.333333333333333333,");
+    expect(csv).toContain('"3",3,"Firma ""B"", SRL; Firma C SA","5; ",333333.444444444444444444,');
     expect(csv).toContain("ca-notices/view-c/4");
     expect(csv).toContain("stare,sursa");
+    // The entity table's column names (lib/entity-tx-csv.ts): the whole value, then the winners and the estimated part.
+    expect(header!.endsWith(",valoare_ron,stare,sursa,id_sursa,numar_castigatori,alti_castigatori,id_alti_castigatori,parte_egala_estimata_ron,link_seap,link_ted")).toBe(true);
+    expect(header).not.toContain("valoare_contract_integral");
+    // A record with one winner: the columns are there, empty; a name that starts a formula is neutralised as any text.
+    expect(second).toContain('"9",,"","",,');
+    // A row stored at one winner's share (a capture) states that part; one without the share leaves the column empty.
+    expect(evidenceCsv([{ ...row, valueExact: "333333.444444444444444444", shareExact: undefined as never }])).toContain('"5; ",333333.444444444444444444,');
+    expect(second).toContain('"\'=Firma D"');
+    expect(evidenceCsv([{ ...row, coWinners: [{ id: "5", name: "=SUM(A1)" }] }])).toContain('"\'=SUM(A1)"');
   });
 });
 
@@ -130,7 +143,11 @@ describe("source query regression", () => {
     const result = await runSpec(db.sql, { block: "stat", dataset, measure: "value", filters: {} }, {});
     expect(result).toMatchObject({ data: { block: "stat", stat: dataset === "all" ? { count: 5, value: 50.03 } : dataset === "da" ? { count: 2, value: 20.01 } : { count: 3, value: 30.02 } } });
     expect(db.statements.some((q) => q.includes("marts.agg_national"))).toBe(true);
-    expect(db.statements.some((q) => q.includes("marts.da_transactions") || q.includes("marts.contract_transactions"))).toBe(false);
+    // The sums never read the records. A count of contracts takes out the rows beyond one per contract (joint.ts): one
+    // grouped read of the contracts with several winners, kept per build of the mart; nothing of the direct acquisitions.
+    const records = db.statements.filter((q) => (q.includes("marts.da_transactions") || q.includes("marts.contract_transactions")) && !q.includes("pg_relation_filenode"));
+    expect(records.every((q) => q.includes("c.n_winners > 1") && q.includes("count(distinct c.contract_id)") && !q.includes("marts.da_transactions"))).toBe(true);
+    if (dataset === "da") expect(records).toEqual([]);
     if (dataset !== "all") expect(result).not.toHaveProperty("data.stat.byStream");
   });
   // Regression (audit F01, 21 Oct 2026): a count question used the unbounded
@@ -316,7 +333,7 @@ describe("source query regression", () => {
     expect(page.match(/order by d.ref_id/g)?.length).toBe(3);
     expect(page.match(/limit /g)?.length).toBe(3);
   });
-  it("earlier annual pages fetch bounded reference keys and preserve each consortium supplier", async () => {
+  it("earlier annual pages fetch bounded reference keys and list a contract with several winners once", async () => {
     const db = database();
     await runRows(db.sql, { block: "breakdown", dataset: "all", measure: "value", filters: { yearFrom: 2025, yearTo: 2025 } }, {}, 0);
     const page = db.statements.find((s) => s.includes("select d.da_code"))!;
@@ -327,7 +344,15 @@ describe("source query regression", () => {
     expect(page).toContain("d.supplier_id is not distinct from selected_key.supplier_id");
     expect(page).toContain("d.src, d.ref_id, d.supplier_id nulls first");
     expect(page.match(/limit /g)?.length).toBe(3);
-    expect(db.statements.find((s) => s.includes("group by d.state"))).not.toContain("limit");
+    // One row per contract: the keys keep the first winner the list selects, the row its whole value and the others.
+    expect(page.match(/not exists \(select 1 from marts\.contract_transactions o\s+where d\.src = 'contracts' and d\.n_winners > 1 and o\.contract_id = d\.ref_id and o\.supplier_id < d\.supplier_id\)/g)?.length).toBe(3);
+    expect(page).toContain("coalesce(d.contract_value_full, d.closing_value)::text closing_value");
+    expect(page).toContain("co_winners");
+    // The totals count a contract once, at its whole value (group by q.state since 15 December 2026).
+    const totals = db.statements.find((s) => s.includes("group by q.state"))!;
+    expect(totals).toContain("count(*) filter (where j.one)");
+    expect(totals).toContain("row_number() over (partition by r.ref_id order by r.supplier_id) = 1 one");
+    expect(totals).not.toContain("limit");
   });
   it("latest-year source pages retain the quick reference-index path", async () => {
     const db = database();

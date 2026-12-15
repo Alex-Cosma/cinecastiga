@@ -2,7 +2,7 @@ import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  ABA_NONE, BUZAU_URBAN, CLUJ_2026, ORADEA_FRAMEWORK, SARAIU_EXCLUDED, TIMISOARA_UNDATED, factSpec,
+  ABA_NONE, BUZAU_URBAN, BUZAU_URBAN_STORED, CLUJ_2026, ORADEA_FRAMEWORK, SARAIU_EXCLUDED, TIMISOARA_UNDATED, factSpec,
 } from "../../lib/ask/fixtures/fact-check-screen";
 import type { FactCheckData } from "../../lib/ask/fact-check-shared";
 import type { AskSpec } from "../../lib/ask/spec";
@@ -13,13 +13,15 @@ import FactCheckAnswer, { factLead, wholeRelationSpec } from "./FactCheckAnswer"
 /*
  * fact_check-2 as markup (plan §4.10, final fact_check §4–§5): the three
  * verdicts with their lines, the identity, the weight, the profile and its
- * sources, "De reținut", the list, the edge answers, and the shown CSV. The
+ * sources, "De reținut", the list, the edge answers, and the shown CSV; the
+ * firm's own total with its two parts, the estimate mark on the buyer's side
+ * and a record's other winners (owner, 15 December 2026). The
  * clicks that open the drawer, the person's firms and the phone layout are
  * checked in the browser (par-f6a/factcheck/flow.mjs).
  */
 
-/** The visible words: the (?) tips' definitions and marks left out. */
-const text = (markup: string) => markup.replace(/<span[^>]*role="tooltip"[^>]*>.*?<\/span>(<\/span>)?/g, " ").replace(/<span class="term-mark"[^>]*>\?<\/span>/g, " ")
+/** The visible words: the (?) tips' definitions (also the ones written in lines) and marks left out. */
+const text = (markup: string) => markup.replace(/<span class="tip-(?:li|p)">[^<]*<\/span>/g, "").replace(/<span[^>]*role="tooltip"[^>]*>.*?<\/span>(<\/span>)?/g, " ").replace(/<span class="term-mark"[^>]*>\?<\/span>/g, " ")
   .replace(/<span class="d-sr-only">[^<]*<\/span>/g, " ").replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").replace(/ ([:,])/g, "$1").trim();
 const open = vi.fn();
 const render = (fact: FactCheckData, spec?: AskSpec, onWider?: (next: AskSpec) => void): string => {
@@ -31,15 +33,44 @@ afterEach(() => vi.clearAllMocks());
 describe("the verification's answer", () => {
   it("says „Da” with the records, the value, the months and the last day, then the two entities by CUI and county", () => {
     const shown = text(render(BUZAU_URBAN));
-    expect(shown).toMatch(/^Da .*58 de înregistrări · 51,1 mil\. lei valoare înregistrată iul\. 2018 – iun\. 2026 · ultima: 11\.06\.2026 Municipiul Buzău/);
+    // The total is the firm's own at this buyer, its two parts said once under it; then the months and the last day.
+    expect(shown).toMatch(/^Da .*58 de înregistrări · 98 mil\. lei valoare înregistrată singură 18,3 mil\. lei cu alți câștigători 79,6 mil\. lei → iul\. 2018 – iun\. 2026 · ultima: 11\.06\.2026 Municipiul Buzău/);
     // The records open from the answer's own "Vezi cele 58 de înregistrări" (AskPanel): no second button with the same words.
     expect(shown).not.toContain("Vezi cele");
     // The verdict's (?) opens over the whole row, not over the 86 px box.
     expect(render(BUZAU_URBAN)).toContain('class="fc-verdict-row qb-tipwrap"');
     expect(shown).toContain("Municipiul Buzău · CUI 4233874 · Buzău");
     expect(shown).toContain("Urban Scope · CUI 35752863 · București");
-    expect(shown).toContain("Pentru Urban Scope: al 2-lea client din 70 (14%)");
-    expect(shown).toContain("Pentru Municipiul Buzău: al 7-lea furnizor din 282 (3%)");
+    // The firm's side compares its own totals; the buyer's side divides the buyer's money between firms: an estimate, marked.
+    expect(shown).toContain("Pentru Urban Scope: al 4-lea client din 73 (9%)");
+    expect(shown).toContain("Pentru Municipiul Buzău: al 7-lea furnizor din 286 (3%) estimat");
+    expect(render(BUZAU_URBAN)).toMatch(/class="[^"]*fc-est[^"]*"/);
+    // Without a share of a contract with several winners in the buyer's sums, no mark.
+    const exact = { ...BUZAU_URBAN, share: { ...BUZAU_URBAN.share!, ofAuthority: { rank: 7, of: 286, share: 0.0325 } } };
+    expect(text(render(exact))).not.toContain("estimat");
+  });
+
+  it("says the total's two parts once, never a share: nothing when the firm won every contract alone, one part when none", () => {
+    const shown = text(render(BUZAU_URBAN));
+    expect(shown.match(/cu alți câștigători/g)).toHaveLength(1);
+    expect(shown).not.toMatch(/asociere|partea firmei|socotim|consorțiu|cot[ăe] /);
+    expect(render(BUZAU_URBAN)).not.toContain("De reținut");
+    const alone = { ...BUZAU_URBAN, value: 18_316_674, joint: { count: 0, value: 0 }, consortium: null };
+    expect(text(render(alone))).toMatch(/18,3 mil\. lei valoare înregistrată iul\. 2018/);
+    expect(render(alone)).not.toContain("fc-parts");
+    const allJoint = { ...BUZAU_URBAN, count: 6, value: 79_637_402.94 };
+    expect(text(render(allJoint))).toMatch(/6 înregistrări · 79,6 mil\. lei valoare înregistrată toate cu alți câștigători → iul\. 2018/);
+    expect(text(render({ ...allJoint, count: 1, joint: { count: 1, value: 79_637_402.94 } }))).toMatch(/valoare înregistrată cu alți câștigători → iul\. 2018/);
+  });
+
+  it("an answer stored with shares in its sums says they are an estimate, in the same place, and shows its records whole", () => {
+    const shown = text(render(BUZAU_URBAN_STORED));
+    expect(shown).toMatch(/58 de înregistrări · 51,1 mil\. lei valoare înregistrată 6 contracte cu alți câștigători → estimat iul\. 2018/);
+    expect(shown).toContain("Pentru Municipiul Buzău: al 7-lea furnizor din 282 (3%) estimat");
+    expect(shown).not.toMatch(/asociere|partea firmei|socotim|singură \d/);
+    // A record is the contract: its whole value, and how many other winners when their names were not kept.
+    expect(shown).toMatch(/Diverse utilaje cu utilizare specială cu încă un câștigător licitație deschisă 33\.358\.073 lei/);
+    expect(shown).toMatch(/Echipament de monitorizare a traficului cu încă 2 câștigători licitație deschisă 1 ofertă 18\.379\.470 lei/);
   });
 
   it("draws the profile: years as bars with the incomplete year marked, the channels, three domains and the rest, the competition", () => {
@@ -48,29 +79,36 @@ describe("the verification's answer", () => {
     expect(markup.match(/class="fc-yb[^"]*"/g)).toHaveLength(9);
     expect(markup.match(/class="fc-yb is-partial"/g)).toHaveLength(1);
     expect(shown).toContain("* 2026 e incomplet.");
-    expect(shown).toMatch(/Cum 38 de achiziții directe 6,9 mil\. → 20 de contracte din proceduri 44,2 mil\. →/);
-    expect(shown).toMatch(/Ce Echipamente industriale 1 · 16,7 mil\. → Arhitectură & inginerie 32 · 14,7 mil\. → Construcții 2 · 7,8 mil\. → \+2 domenii 23 · 11,9 mil\./);
+    expect(shown).toMatch(/Cum 38 de achiziții directe 6,9 mil\. → 20 de contracte din proceduri 91,1 mil\. →/);
+    expect(shown).toMatch(/Ce Echipamente industriale 1 · 33,5 mil\. → Construcții 2 · 23,3 mil\. → Echipamente de transport 1 · 18,4 mil\. → \+2 domenii 54 · 22,8 mil\./);
     expect(shown).toContain("7 contracte cu o singură ofertă");
     expect(shown).toContain("(TED) · 13 nu știm");
-    expect(shown).toContain("6 contracte în asociere → socotim partea firmei, 32,8 mil. lei din 79,5 mil. lei.");
-    // The list: the largest first, the most recent last, with its badge; "ofertă", never "ofertant".
+    // The list: the largest contract first, at its whole value, the other winners named as records name them (each a link
+    // to its page, one explanation); the most recent last, with its badge; "ofertă", never "ofertant".
     expect(shown).toMatch(/Cele mai mari 5 și cea mai recentă/);
-    expect(shown).toContain("în asociere · 2 firme · contract 33,4 mil.");
+    expect(shown).toMatch(/30\.12\.2024 Diverse utilaje cu utilizare specială cu Iridex-Group-Plastic licitație deschisă 33\.507\.819 lei/);
+    expect(shown).toMatch(/14\.09\.2021 Echipament de monitorizare a traficului cu Swarco Traffic România și SWARCO Traffic Systems GmbH licitație deschisă 1 ofertă 18\.379\.470 lei/);
+    expect(markup).toContain('href="/entitati/2126148');
+    expect(markup).toContain("Contract cu 3 câștigători");
+    expect(markup).toContain("SEAP nu publică partea fiecăruia; valoarea e a contractului întreg.");
     expect(shown).toContain("cea mai recentă");
-    expect(shown).not.toMatch(/ofertant/);
+    expect(shown).not.toMatch(/ofertant|în asociere/);
+    // More than two others: the first by name and how many more.
+    const five = { ...BUZAU_URBAN.samples[0]!, nWinners: 5, coWinners: ["CONCELEX", "Concelex Engineering S.R.L", "HELLIMED", "TERRA GAZ CONSTRUCT"].map((name, i) => ({ id: String(i + 1), name })) };
+    expect(text(render({ ...BUZAU_URBAN, samples: [five] }))).toMatch(/cu Concelex și încă 3 licitație deschisă/);
   });
 
-  it("opens each figure's records: a year, a channel (the drawer's filter), a domain, the rest, the single offers, the association", async () => {
+  it("opens each figure's records: a year, a channel (the drawer's filter), a domain, the rest, the single offers, the contracts with other winners", async () => {
     const markup = render(BUZAU_URBAN);
     expect(markup).toContain('aria-label="Vezi 11 înregistrări din 2024 · 8,8 mil. lei"');
     // The handlers are drawn by React on the client; here the scopes they send are the shared ones (evidence.ts).
     const { validateEvidenceScope } = await import("../../lib/ask/evidence");
-    for (const scope of [{ years: [2024] }, { cpvPrefixes: ["42"] }, { excludeCpvPrefixes: ["42", "71", "45"] }, { singleBid: true }, { consortium: true }])
+    for (const scope of [{ years: [2024] }, { cpvPrefixes: ["42"] }, { excludeCpvPrefixes: ["42", "45", "34"] }, { singleBid: true }, { consortium: true }])
       expect(validateEvidenceScope(scope)).toEqual(scope);
   });
 
   it("restricted to a year: says how much of the relation it is, with „Arată toată relația” dropping period, domain, channel and old conditions", () => {
-    const fact = { ...BUZAU_URBAN, count: 11, restricted: true, relation: { count: 58, value: 51_111_528.67, yearFirst: 2018, yearLast: 2026, frameworks: 0, excluded: 0 } };
+    const fact = { ...BUZAU_URBAN, count: 11, restricted: true, relation: { count: 58, value: 97_954_076.94, joint: 79_637_402.94, yearFirst: 2018, yearLast: 2026, frameworks: 0, excluded: 0 } };
     const spec = factSpec(fact, { dataset: "da", filters: { ...factSpec(fact).filters, yearFrom: 2024, yearTo: 2024, cpvTerm: "71", county: "Buzău" }, minimumRecords: { role: "supplier", count: 3 } });
     expect(text(render(fact, spec))).toContain("11 din 58 ale relației Arată toată relația");
     expect(wholeRelationSpec(spec)).toEqual({ block: "fact_check", measure: "value", filters: { authorityId: 2144364, authorityName: "MUNICIPIUL BUZAU", supplierId: 2064733, supplierName: "URBAN SCOPE" } });
@@ -85,6 +123,11 @@ describe("the verification's answer", () => {
     expect(shown).not.toContain("Arată toată relația");
     expect(shown).not.toContain("Vezi cele");
     expect(factLead(CLUJ_2026, spec)).toEqual({ lead: { key: "whole", label: "Arată toată relația", spec: wholeRelationSpec(spec) } });
+    // The band stays one line: when the relation's total holds contracts won with other winners, its two parts are in a (?).
+    const joint = { ...CLUJ_2026, relation: { ...CLUJ_2026.relation!, joint: 40_000_000 } };
+    expect(text(render(joint, spec))).toContain("În toată relația: da · 5 înregistrări · 70,2 mil. lei · 2022–2025 · și 3 acorduri-cadru Municipiul");
+    expect(render(joint, spec)).toContain("Singură: 30,2 mil. lei");
+    expect(render(CLUJ_2026, spec)).not.toContain("Singură:");
   });
 
   it("„Nu” with an old link's condition says so, with the same band", () => {
@@ -162,12 +205,17 @@ describe("the verification's answer", () => {
 describe("the verification's shown CSV", () => {
   it("lists the records on screen, then the ceilings and the rows outside the sums, each saying whether it is summed", () => {
     const yes = answerCsv({ block: "fact_check", fact: BUZAU_URBAN }, factSpec(BUZAU_URBAN), "A cumpărat").text.split("\r\n");
-    expect(yes[0]).toBe("﻿categorie,cod,data,ce,sursa,procedura,castigatori,valoare_contract_integral,oferte,in_sume,valoare_lei");
+    expect(yes[0]).toBe("﻿categorie,cod,data,ce,sursa,procedura,castigatori,oferte,in_sume,valoare_lei,alti_castigatori");
     expect(yes).toHaveLength(BUZAU_URBAN.samples.length + 2);
-    expect(yes[3]).toMatch(/^"cea mai recentă","DA40578469","2026-06-11",.*,achizitie_directa,.*,da,223000$/);
+    // A record is the contract: its whole value, with the other winners named in the last column.
+    expect(yes[2]).toMatch(/^"cele mai mari","C2","2021-09-14",.*,contract,"Licitatie deschisa",3,1,da,18379470\.29,"SWARCO TRAFFIC ROMANIA; SWARCO Traffic Systems GmbH"$/);
+    expect(yes[3]).toMatch(/^"cea mai recentă","DA40578469","2026-06-11",.*,achizitie_directa,.*,da,223000,""$/);
+    // An answer stored with the firm's share in `value` exports the whole value too.
+    const stored = answerCsv({ block: "fact_check", fact: BUZAU_URBAN_STORED }, factSpec(BUZAU_URBAN_STORED), "A cumpărat").text.split("\r\n");
+    expect(stored[1]).toMatch(/,2,,da,33358072\.8,""$/);
     const outside = answerCsv({ block: "fact_check", fact: SARAIU_EXCLUDED }, factSpec(SARAIU_EXCLUDED), "A cumpărat").text.split("\r\n");
-    expect(outside[1]).toBe('"exclus: peste filtrul de 2 mil. lei","DA33516874","2023-06-22","Studiu de fezabilitate",achizitie_directa,"",,,,nu,135000000');
+    expect(outside[1]).toBe('"exclus: peste filtrul de 2 mil. lei","DA33516874","2023-06-22","Studiu de fezabilitate",achizitie_directa,"",,,nu,135000000,""');
     const framework = answerCsv({ block: "fact_check", fact: ORADEA_FRAMEWORK }, factSpec(ORADEA_FRAMEWORK), "A cumpărat").text.split("\r\n");
-    expect(framework[1]).toMatch(/^"acord-cadru",.*,nu,28160000$/);
+    expect(framework[1]).toMatch(/^"acord-cadru",.*,nu,28160000,""$/);
   });
 });

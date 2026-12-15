@@ -18,7 +18,11 @@ type Fragment = ReturnType<DbSql>;
 export const asksSharedPartners = (spec: AskSpec, ctx: { comparison: { role: string } | null }): boolean =>
   spec.block === "compare" && spec.filters.sharedPartners === true && ctx.comparison?.role === "supplier";
 
-/** The pre-step's answer: the shared clients, and each firm's selection without them (the card's "59% din totalul firmei", "15 din 73"). */
+/**
+ * The pre-step's answer: the shared clients, and each firm's selection without them (the card's "59% din totalul
+ * firmei", "15 din 73"). `whole.value` is on the basis of the card's own value: the firm's own total (each contract at
+ * its whole value) when the comparison reads it so, the sum of its shares otherwise.
+ */
 export interface SharedPrestep {
   ids: string[];
   whole: Map<string, { value: number; count: number; partners: number }>;
@@ -29,14 +33,16 @@ export interface SharedPrestep {
  * the question's conditions, an old link's record threshold included, without
  * P itself. `source` is the slim union of the answer (txAggFragment). Grouped
  * once per firm and institution: Erbașu and Terra Gaz, all years, 0.13 s.
+ * `value`: what a record adds to its firm's sum (compile.ts case "compare": the contract's whole value for a firm's
+ * own total, which `source` must then carry); the share without it. Which institutions are shared never depends on it.
  */
-export async function sharedPartnersPrestep(sql: DbSql, ctx: PredicateCtx, source: Fragment): Promise<SharedPrestep> {
+export async function sharedPartnersPrestep(sql: DbSql, ctx: PredicateCtx, source: Fragment, value: Fragment | null = null): Promise<SharedPrestep> {
   const own: PredicateCtx = { ...ctx, shared: null };
   const base = andAll(sql, rowPredicates(own));
   const where = andAll(sql, [base, ...groupPredicates(own, source, base)]);
   const rows = (await sql`
     with g as (
-      select d.supplier_id party, d.authority_id other, sum(d.closing_value) v, count(*)::int n
+      select d.supplier_id party, d.authority_id other, sum(${value ?? sql`d.closing_value`}) v, count(*)::int n
       from ${source} d where ${where} group by 1, 2)
     select g.party::text id, sum(g.v)::text value, sum(g.n)::int n, count(g.other)::int partners,
            (select coalesce(array_agg(p.other::text order by p.other), '{}') from (

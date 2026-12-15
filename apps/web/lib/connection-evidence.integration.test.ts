@@ -67,9 +67,11 @@ describe.skipIf(!url)("relationship source and capture identity (dedicated Postg
     const {capture}=await queued();await processCapture(uid,inv,capture.id,sql);
     const result=await getCapturedRows(uid,inv,capture.id,0,sql);
     expect(result?.capture.status,result?.capture.error??undefined).toBe("complete");
-    expect(result?.capture.totalExact).toBe("82.3450003");expect(result?.rows).toHaveLength(3);
+    // A kept record is the contract, at its whole value, with its winners named (owner, 15 December 2026).
+    expect(result?.capture.totalExact).toBe("132.3500003");expect(result?.rows).toHaveLength(3);
     expect(result?.rows.every(row=>row.supplierId===s)).toBe(true);
-    expect(result?.rows.find(row=>row.src==="contracts")).toMatchObject({refId:natural,valueExact:"50.005",contractValueFull:"100.01",sourceUrl:"https://e-licitatie.ro/pub/notices/ca-notices/view-c/887780088"});
+    expect(result?.rows.find(row=>row.src==="contracts")).toMatchObject({refId:natural,valueExact:"100.01",contractValueFull:"100.01",valueBasis:"contract",winners:expect.arrayContaining([expect.objectContaining({id:s})]),sourceUrl:"https://e-licitatie.ro/pub/notices/ca-notices/view-c/887780088"});
+    expect(result?.capture.methodology).toMatchObject({rowBasis:"contract"});
     expect(result?.capture.summary?.title).toBe("Legătură · Instituția A → Firma S ← Instituția B");
     expect(JSON.stringify(result?.capture.summary)).not.toContain("False browser title");
     const exported=await investigationExport(uid,inv,"https://example.invalid","md",sql);
@@ -79,14 +81,19 @@ describe.skipIf(!url)("relationship source and capture identity (dedicated Postg
     const es=await readConnectionEntity(sql,s,"supplier"),et=await readConnectionEntity(sql,t,"supplier"),ea=await readConnectionEntity(sql,a,"authority");
     const {capture}=await queued({...selection,pairs:[{authority:ea,supplier:es},{authority:ea,supplier:et}]});
     await processCapture(uid,inv,capture.id,sql);const result=await getCapturedRows(uid,inv,capture.id,0,sql);
-    expect(result?.capture.status,result?.capture.error??undefined).toBe("complete");expect(result?.rows).toHaveLength(4);
+    // The contract the two firms won together is one record, whole, naming both; each pair still has its sources.
+    expect(result?.capture.status,result?.capture.error??undefined).toBe("complete");expect(result?.rows).toHaveLength(3);
     expect(result?.capture.totalExact).toBe("119.3500004");
+    const pairs=(result?.capture.summary?.connectionContext as {sourcePairs:{supplierId:string;rowCount:number}[]}).sourcePairs;
+    expect(pairs.every(pair=>pair.rowCount>0)).toBe(true);
     expect(new Set(result?.rows.filter(row=>row.src==="contracts").map(row=>row.refId)).size).toBe(1);
   });
   it("protects the actual rows/CSV routes and rebuilds source scope even with a forged spec",async()=>{
     const body={spec:{block:"stat",measure:"value",filters:{}},connection:selection};
     const rows=await rowsRoute(new Request("http://localhost/api/ask/rows",{method:"POST",body:JSON.stringify(body)}));
-    const result=await rows.json();expect(rows.status).toBe(200);expect(result.ok).toBe(true);expect(result.total).toBe(3);expect(result.value).toBe("82.3450003");
+    const result=await rows.json();expect(rows.status).toBe(200);expect(result.ok).toBe(true);expect(result.total).toBe(3);
+    // A reader's list shows a record at its whole value (owner, 15 December 2026): the contract of two winners is 100.01, not the firm's half.
+    expect(result.value).toBe("132.3500003");
     const csv=await csvRoute(new Request("http://localhost/api/ask/rows/csv",{method:"POST",body:JSON.stringify(body)}));
     expect(csv.status).toBe(200);expect(csv.headers.get("x-total-rows")).toBe("3");expect(await csv.text()).toContain("https://e-licitatie.ro/pub/notices/ca-notices/view-c/887780088");
     const stale={...selection,pairs:selection.pairs.map(pair=>({...pair,supplier:{...pair.supplier,identity:"f".repeat(64)}}))};

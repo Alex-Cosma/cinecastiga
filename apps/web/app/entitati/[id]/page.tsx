@@ -19,9 +19,10 @@ import {
   getEntityRegistered,
   type Role,
   type EntityFlagRow,
+  type EntityActivity,
 } from "@/lib/marts";
 import EntityYears from "./EntityYears";
-import { bucharestYear, entityTitle, ledgerTotals, RISK_SCALE_SLAB, signalNames, yearsModel } from "./entity-top";
+import { bucharestYear, contractsOnce, entityTitle, ledgerTotals, ownFacts, RISK_SCALE_SLAB, signalNames, yearsModel } from "./entity-top";
 import { signalTip } from "@/lib/ask/signal-tips";
 import { SIGNAL_GUIDANCE } from "@/lib/signal-guidance";
 import InfoMark from "@/components/InfoMark";
@@ -46,12 +47,13 @@ import { GLOSSARY } from "@/lib/glossary";
 import Term from "@/components/Term";
 import Lei from "@/components/Lei";
 import { StillSum } from "@/components/still/Still";
+import Sum from "@/components/sums/Sum";
 import { atBasePrices } from "@/lib/price-index";
 import { encodeSpec } from "@/lib/ask/permalink";
 import { entityChannelSpec, personFirmsSpec } from "@/lib/ask/site-links";
 import TxTable from "./TxTable";
 import { getEntityTransactions } from "@/lib/entity-tx";
-import { txColumns } from "@/lib/entity-tx-columns";
+import { txColumns, WINNERS, WON_ALONE, WON_WITH_OTHERS } from "@/lib/entity-tx-columns";
 import { readFilters, writeFilters } from "@/lib/table-filters/codec";
 import { PartnersPair } from "./PartnersTable";
 import ScoreSignals from "./ScoreSignals";
@@ -71,6 +73,7 @@ import ExportButton from "./ExportButton";
 import { countWords } from "@/lib/ask/answer-text";
 import { glossaryEntry } from "@/lib/glossary";
 import { roCount } from "@/lib/ro-count";
+import { WITH_OTHERS_TIP } from "@/lib/consortium";
 import "./entity.css";
 import { parseRoleParam } from "@/lib/role-param";
 
@@ -122,6 +125,15 @@ export async function generateMetadata({
   const wanted: Role | null = parseRoleParam(sp["rol"]);
   const role = wanted && roles.includes(wanted) ? wanted : roles[0]!;
   return { title: entityTitle(titleName(name), role, countyKnown(flags.find((f) => f.county)?.county ?? profile?.county)) };
+}
+
+/**
+ * An entity's records in a role, as its tabs and its ledger count them (owner, 15 December 2026): an institution's
+ * contract once, whatever the number of its winners; a firm's row is a contract. `listed` adds the contracts the
+ * records table lists, marked, although the totals leave them out, so a tab's number is the table's.
+ */
+function recordCount(c: EntityActivity, role: Role, listed = false): number {
+  return c.nDa + (role === "authority" ? c.nContracts : c.nCt) + (listed ? c.nHeld : 0);
 }
 
 /** The direct acquisitions' share of the money, one decimal under 10% ("0,4%"), whole above ("35%"). */
@@ -259,18 +271,32 @@ export default async function EntityPage({
   ];
   // rf-2026.22 (S4b, S9b, S10): why a profile with signals has no score.
   const noScoreReason = hasRiskScore ? riskNoScoreReason({ nDas: row.nDas, scoreNote: row.scoreNote, score: row.score }) : null;
+  const isAuth = role === "authority";
+  // A firm that won contracts with other winners (owner, 15 December 2026): its total is two facts, what it won alone
+  // and the whole value of those contracts, in the ledger, the chart, its domains and its institutions. Read from the
+  // records themselves, so it is right before the first run that writes the rollups' columns. Any other firm, and
+  // every institution, keeps its sums: an institution's total is the shares added up, unchanged.
+  const own = !isAuth && txCounts.nJoint > 0;
+  // An institution's years and ledger count a contract once, whatever the number of its winners.
+  const yearRows = isAuth ? activityYears.years.map(contractsOnce) : activityYears.years;
+  const undatedRow = isAuth ? contractsOnce(activityYears.undated) : activityYears.undated;
   // The top's ledger per channel and its years chart; the bars and the undated rest add up to txCounts' value.
-  const ledger = ledgerTotals(activityYears.years, activityYears.undated);
+  const ledger = ledgerTotals(yearRows, undatedRow);
   // The chart from two years with records up; one year is the ledger alone (UX audit Z5-14, 16 November 2026).
-  const years = activityYears.years.filter((y) => y.nDa + y.nCt > 0).length >= 2 ? yearsModel(activityYears.years, turnover, bucharestYear()) : null;
+  const years = yearRows.filter((y) => y.nDa + y.nCt > 0).length >= 2 ? yearsModel(yearRows, turnover, bucharestYear(), undefined, own) : null;
   // The same figures at the base year's prices (lib/price-index.ts): each year by its factor; the year in progress and
   // the undated rest stay as they are. A firm's turnover shares the chart's axis, so its line is adjusted with the bars.
-  const realYears = activityYears.years.map((y) => ({ ...y, valueDa: atBasePrices(y.valueDa, y.year).toFixed(2), valueCt: atBasePrices(y.valueCt, y.year).toFixed(2) }));
-  const ledgerReal = ledgerTotals(realYears, activityYears.undated);
-  const totalReal = Number(ledgerReal.valueDa) + Number(ledgerReal.valueCt);
-  const yearsReal = years ? yearsModel(realYears, turnover?.map((t) => ({ year: t.year, value: atBasePrices(t.value, t.year) })) ?? null, bucharestYear(), years.turnoverApart !== null) : null;
+  const atBase = (value: string | undefined, year: number) => atBasePrices(value ?? "0", year).toFixed(2);
+  const realYears = yearRows.map((y) => ({ ...y, valueDa: atBase(y.valueDa, y.year), valueCt: atBase(y.valueCt, y.year),
+    jointPart: atBase(y.jointPart, y.year), jointFull: atBase(y.jointFull, y.year) }));
+  const ledgerReal = ledgerTotals(realYears, undatedRow);
+  // The firm's two facts in both readings; their sum is its total.
+  const facts = own ? ownFacts(ledger) : null, factsReal = own ? ownFacts(ledgerReal) : null;
+  // The page's total: an institution's shares added up, a firm's own total (the same sum where it always won alone).
+  const totalExact = own ? txCounts.ownExact : txCounts.valueExact;
+  const totalReal = factsReal ? factsReal.total : Number(ledgerReal.valueDa) + Number(ledgerReal.valueCt);
+  const yearsReal = years ? yearsModel(realYears, turnover?.map((t) => ({ year: t.year, value: atBasePrices(t.value, t.year) })) ?? null, bucharestYear(), years.turnoverApart !== null, own) : null;
   const county = flagRows.find((r) => r.county)?.county ?? null;
-  const isAuth = role === "authority";
   // Every signal type in /semnale for this entity and role, CRI or not (audit F24):
   // the CRI section alone hid procedure, MF and ONRC signals from the profile.
   // The criteria of the risk score first, in the role's order, then every other signal.
@@ -300,8 +326,11 @@ export default async function EntityPage({
   const rolQuery = bothRoles ? `?rol=${rolParam}` : "";
   // What each analysis shows, on hover, focus or a long press; with few records Radiografie and Legături are quieter and
   // say so, never hidden (UX audit Z5-21, 16 November 2026).
-  const fewRecords = txCounts.nDa + txCounts.nCt < 10;
-  const few = fewRecords ? ` Puține date: ${countWords(txCounts.nDa + txCounts.nCt, "înregistrare", "înregistrări")}.` : "";
+  const nRecords = recordCount(txCounts, role);
+  // The records the table lists: the tabs' number.
+  const nListed = recordCount(txCounts, role, true);
+  const fewRecords = nRecords < 10;
+  const few = fewRecords ? ` Puține date: ${countWords(nRecords, "înregistrare", "înregistrări")}.` : "";
   const views: { href: string; label: string; icon: AnalysisKey; note?: string; noteWords?: string; band?: string; hint: string; thin?: boolean }[] = [
     ...(firstSignal ? [{ href: entitySignalsUrl(firstSignal), label: "Semnale", icon: "semnale" as const,
       note: formatInt(signalTypes.length), noteWords: signalTypes.length === 1 ? "un tip de semnal" : `${signalTypeCountLabel(signalTypes.length)} de semnale`,
@@ -316,12 +345,17 @@ export default async function EntityPage({
   ];
   // A small profile does not repeat itself (UX audit Z5-14): with at most 5 records, each from another partner, the
   // partner list would be the records table again, so it is left out.
-  const nRecords = txCounts.nDa + txCounts.nCt;
   const partnersRepeatTable = nRecords > 0 && nRecords <= 5 && topPartners.total === nRecords;
+  // A firm's two ledger rows open the records table on their records (owner, 15 December 2026): the address keeps
+  // the role of an entity that both buys and sells, as the page's other addresses do.
+  const wonLink = (how: typeof WON_ALONE | typeof WON_WITH_OTHERS, label: string) => (
+    <TableLink href={`?${new URLSearchParams({ ...(bothRoles ? { rol: rolParam } : {}), castigatori: how }).toString()}#achizitii`}
+      filter={{ [WINNERS]: { kind: "options", values: [how] } }}>{label}</TableLink>
+  );
   const packagesHref = packages ? `/entitati/${id}?${new URLSearchParams({ ...(bothRoles ? { rol: rolParam } : {}), pachet: "da", an: `${packages.from},${packages.to}` }).toString().replace("%2C", ",")}#achizitii` : "";
   // "Pe scurt": the KPI numbers above, the same selection by CPV division, the partner list's top rows.
   const summary = composeEntitySummary({
-    role, totalExact: txCounts.valueExact, nDa: txCounts.nDa, nContracts: txCounts.nContracts,
+    role, totalExact, withOthers: own, nDa: txCounts.nDa, nContracts: txCounts.nContracts,
     dateFrom: txCounts.dateFrom, dateTo: txCounts.dateTo, divisions: subjects.divisions,
     nConsortium: subjects.nConsortium, partners: topPartners.rows.slice(0, 3),
     aboveCap,
@@ -336,26 +370,25 @@ export default async function EntityPage({
     : aboveCap;
   // A domain that is the whole total in SEAP's values is the whole adjusted total too: the total is added up per year
   // here and the domains row by row in the query, and a few bani of rounding must not read „>99%”.
-  const wholeDomain = subjects.divisions.find((d) => Number(d.valueExact) === Number(txCounts.valueExact))?.code;
+  const wholeDomain = subjects.divisions.find((d) => Number(d.valueExact) === Number(totalExact))?.code;
   const divisionsReal = subjectsReal?.divisions.map((d) => (wholeDomain !== undefined && d.code === wholeDomain ? { ...d, valueExact: totalReal.toFixed(2) } : d));
   // „Pe scurt” at the base year's prices: the same sentence and lists over the adjusted total, domains and partners.
   const summaryReal = summary && divisionsReal && topPartnersReal ? composeEntitySummary({
-    role, totalExact: totalReal.toFixed(2), nDa: txCounts.nDa, nContracts: txCounts.nContracts,
+    role, totalExact: totalReal.toFixed(2), withOthers: own, nDa: txCounts.nDa, nContracts: txCounts.nContracts,
     dateFrom: txCounts.dateFrom, dateTo: txCounts.dateTo, divisions: divisionsReal,
     nConsortium: subjects.nConsortium, partners: topPartnersReal.rows.slice(0, 3), aboveCap: aboveCapReal,
     packages: packages ? { ...packages, goodsValue: packages.goodsValueReal, packageValue: packages.packageValueReal, href: packagesHref } : null,
   }) : null;
-  // The notes under the top; the count of contracts in a consortium is in the total's (?) (owner, 17 November 2026).
-  const topNotes = (s: typeof summary) => s?.notes.filter((note) => !note.some((seg) => typeof seg !== "string" && seg.tip === "consortiu")) ?? [];
-  // How much of the recorded value the score reads, in both readings.
-  const coverage = coverageWords(Number(ledger.valueDa), Number(ledger.valueCt));
-  const coverageReal = coverageWords(Number(ledgerReal.valueDa), Number(ledgerReal.valueCt));
+  // How much of the recorded value the score reads, in both readings: the direct acquisitions against the page's total.
+  const coverage = coverageWords(Number(ledger.valueDa), facts ? facts.total - Number(ledger.valueDa) : Number(ledger.valueCt));
+  const coverageReal = coverageWords(Number(ledgerReal.valueDa), factsReal ? factsReal.total - Number(ledgerReal.valueDa) : Number(ledgerReal.valueCt));
   const scoreReads = (share: string) => `${GLOSSARY["scor-risc"].text}\n– Citește doar achizițiile directe: ${share} din valoarea înregistrată. Contractele prin proceduri nu intră în el.`;
 
   return (
     <>
       {/* Identity */}
-      <div className="ehead" id="top">
+      {/* The role is marked for the site's footer, whose note on contracts with several winners follows it (approved.css). */}
+      <div className="ehead" id="top" data-entity-role={role}>
         <div className="ehead-main">
           <div className="ehead-role">
           {/* An entity that both buys and sells: its two roles are tabs in the role line's place, each with its records
@@ -367,9 +400,9 @@ export default async function EntityPage({
                 return (
                   <Link key={r} href={q(base, { rol: r === "supplier" ? "furnizor" : "autoritate", p: undefined })}
                     aria-current={r === role ? "page" : undefined}
-                    title={counts ? `${ROLE_LABEL[r]}: ${countWords(counts.nDa + counts.nCt, "înregistrare", "înregistrări")}` : ROLE_LABEL[r]}>
+                    title={counts ? `${ROLE_LABEL[r]}: ${countWords(recordCount(counts, r, true), "înregistrare", "înregistrări")}` : ROLE_LABEL[r]}>
                     <span>{r === "authority" ? "Cumpără · autoritate" : "Vinde · furnizor"}</span>
-                    {counts && <span className="n">{formatInt(counts.nDa + counts.nCt)}</span>}
+                    {counts && <span className="n">{formatInt(recordCount(counts, r, true))}</span>}
                   </Link>
                 );
               })}
@@ -490,7 +523,7 @@ export default async function EntityPage({
           // Then the partners and the acquisitions (owner, 4 November 2026); the signals are their own page, "Semnale →"
           // among the analyses, and the score's parts are in the top (owner, 6 November 2026).
           ...(partnersRepeatTable ? [] : [{ id: "parteneri", label: isAuth ? "Furnizori" : "Autorități" }]),
-          { id: "achizitii", label: "Achiziții", count: formatInt(txCounts.nDa + txCounts.nCt), countWords: countWords(txCounts.nDa + txCounts.nCt, "înregistrare", "înregistrări") },
+          { id: "achizitii", label: "Achiziții", count: formatInt(nListed), countWords: countWords(nListed, "înregistrare", "înregistrări") },
           ...(reps.length === 0 && holderTwin ? [{ id: "conducere", label: "Titular" }] : []),
           ...views,
         ]}
@@ -573,6 +606,23 @@ export default async function EntityPage({
         <table className="ent-ledger">
           <thead><tr><th scope="col"><span className="sr-only">Felul achiziției</span></th><th scope="col">Înregistrări</th><th scope="col">Valoare</th></tr></thead>
           <tbody>
+            {facts && factsReal ? <>
+              {/* A firm that won contracts with other winners (owner, 15 December 2026): its two facts in the channels'
+                  place, so the ledger is no taller; they add up to the total, and their swatches are the chart's legend.
+                  Each label opens the records table on its records, a quiet link like „Total înregistrat” (no arrow:
+                  with one the second label wraps on a phone and the ledger grows). The "?" never starts a line of its
+                  own: the space before it does not break. */}
+              <tr>
+                <th scope="row"><span className="ent-ledger-label"><i className="ent-sw ent-sw-alone" data-only="complet" />{facts.nAlone > 0 ? wonLink(WON_ALONE, "Singură") : <span>Singură</span>}</span></th>
+                <td className="ent-ledger-n">{formatInt(facts.nAlone)}</td>
+                <td><StillSum nominal={formatRon(facts.alone)} real={formatRon(factsReal.alone)} /></td>
+              </tr>
+              <tr>
+                <th scope="row"><span className="ent-ledger-label"><i className="ent-sw ent-sw-joint" data-only="complet" /><span className="ent-tip">{wonLink(WON_WITH_OTHERS, "Cu alți câștigători")}<span className="ent-keep">&nbsp;<Term tip title={WITH_OTHERS_TIP.title} text={WITH_OTHERS_TIP.text} /></span></span></span></th>
+                <td className="ent-ledger-n">{formatInt(facts.nJoint)}</td>
+                <td><StillSum nominal={formatRon(facts.joint)} real={formatRon(factsReal.joint)} /></td>
+              </tr>
+            </> : <>
             <tr>
               <th scope="row"><span className="ent-ledger-label"><i className="ent-sw ent-sw-da" data-only="complet" />{ledger.nDa > 0
                 ? <TableLink href="?tip=directe#achizitii" filter={{ tip: { kind: "options", values: ["directe"] } }}>Achiziții directe&nbsp;→</TableLink>
@@ -587,13 +637,15 @@ export default async function EntityPage({
                 <td><StillSum nominal={formatRon(Number(ledger.valueCt))} real={formatRon(Number(ledgerReal.valueCt))} /></td>
               </tr>
             )}
+            </>}
             <tr className="ent-ledger-total">
-              <th scope="row"><span className="ent-ledger-label"><i className="ent-sw" data-only="complet" /><span className="ent-tip"><TableLink href="#achizitii" filter={{}}>Total înregistrat</TableLink> {subjects.nConsortium > 0
-                // The contracts in a consortium join this explanation (owner, 17 November 2026; before: a line of their own under the top).
-                ? <Term tip title={glossaryEntry("valoare-inregistrata").title} text={`${glossaryEntry("valoare-inregistrata").text} ${roCount(subjects.nConsortium, "Un contract", "contracte")} în consorțiu.`} />
+              <th scope="row"><span className="ent-ledger-label"><i className="ent-sw" data-only="complet" /><span className="ent-tip"><TableLink href="#achizitii" filter={{}}>Total înregistrat</TableLink> {isAuth && subjects.nConsortium > 0
+                // An institution's contracts with several winners join this explanation (owner, 17 November 2026; before:
+                // a line of their own under the top). Its total does not depend on how they divide between the winners.
+                ? <Term tip title={glossaryEntry("valoare-inregistrata").title} text={`${glossaryEntry("valoare-inregistrata").text} ${roCount(subjects.nConsortium, "Un contract are", "contracte au")} mai mulți câștigători.`} />
                 : <Term tip id="valoare-inregistrata" />}</span></span></th>
               <td className="ent-ledger-n">{formatInt(ledger.nDa + ledger.nCt)}</td>
-              <td><StillSum nominal={formatRon(Number(txCounts.valueExact))} real={formatRon(totalReal)} /></td>
+              <td><StillSum nominal={formatRon(Number(totalExact))} real={formatRon(totalReal)} /></td>
             </tr>
             {/* A firm's employees and turnover from its balance sheet: Complet's (owner, 18 November 2026). */}
             {role === "supplier" && registryCui !== null && profile?.employees != null && (
@@ -616,8 +668,8 @@ export default async function EntityPage({
         {years && <EntityYears model={years} real={yearsReal} title={isAuth ? "Cât a atribuit, pe ani" : "Cât a câștigat, pe ani"} />}
       </div>
 
-      {/* Only the contracts above the cap: the count of contracts in a consortium is in the total's (?) (owner, 17 November 2026). */}
-      {summary && <SummaryNotes notes={topNotes(summary)} real={summaryReal ? topNotes(summaryReal) : null} />}
+      {/* What the top's figures leave out; an institution's contracts with several winners are counted in the total's (?). */}
+      {summary && <SummaryNotes notes={summary.notes} real={summaryReal ? summaryReal.notes : null} />}
       {summary && <EntityBrief summary={summary} real={summaryReal} />}
 
       {/* Legal representatives (ONRC snapshot). A register filler is never a person (UX audit Z5-26); the „other firms”
@@ -699,6 +751,7 @@ export default async function EntityPage({
           entityName={cleanName(row.name)}
           role={rolParam as "furnizor" | "autoritate"}
           isAuth={isAuth}
+          own={own}
           initial={topPartners}
           initialReal={topPartnersReal}
         />
@@ -716,7 +769,7 @@ export default async function EntityPage({
           first={txFirst}
           initialPage={txPage}
           askHref={entityTxSearchUrl(id, cleanName(row.name), role, "all")}
-          count={txCounts.nDa + txCounts.nCt}
+          count={nListed}
         />
       </section>
 
@@ -754,7 +807,14 @@ export default async function EntityPage({
           total's (?) and in the footer. The score's parts are on the score, at the top. */}
       <p className="ent-how" data-only="complet">
         <Term tip hold="line" title="Ce includ cifrele" text={<>
-          {txCounts.nCt > 0 && <span className="ent-how-n">{countWords(txCounts.nContracts, "contract distinct apare", "contracte distincte apar")} în {countWords(txCounts.nCt, "înregistrare", "înregistrări")} contract–furnizor.</span>}
+          {/* A contract with several winners (owner, 15 December 2026): what each role's figures do with it. A firm's
+              two facts took the channels' place in the ledger, so the channels of what it won alone are said here (in
+              a box over the page, so each reading is written at its own width). */}
+          {facts && factsReal && <>
+            <span className="ent-how-n">Singură: {countWords(ledger.nDa, "achiziție directă", "achiziții directe")} (<Sum nominal={formatRon(Number(ledger.valueDa))} real={formatRon(Number(ledgerReal.valueDa))} />) și {countWords(ledger.nCt - ledger.nJoint, "contract", "contracte")} (<Sum nominal={formatRon(facts.alone - Number(ledger.valueDa))} real={formatRon(factsReal.alone - Number(ledgerReal.valueDa))} />).</span>
+            <span className="ent-how-n">Cu alți câștigători: valoarea întreagă a fiecărui contract. Totalul firmei nu se adună cu al altor firme.</span>
+          </>}
+          {isAuth && subjects.nConsortium > 0 && <span className="ent-how-n">{roCount(subjects.nConsortium, "Un contract are", "contracte au")} mai mulți câștigători: totalul instituției {subjects.nConsortium === 1 ? "îl" : "le"} numără o dată; între firme, valoarea e împărțită egal, ca estimare.</span>}
           <span className="ent-how-n">Înregistrări datate: {txCounts.dateFrom ? formatCalendarDate(txCounts.dateFrom) : "dată necunoscută"} — {txCounts.dateTo ? formatCalendarDate(txCounts.dateTo) : "dată necunoscută"}.</span>
           {txCounts.excludedDa > 0 && <span className="ent-how-n">{txCounts.excludedDa === 1 ? "O achiziție directă cu valoare nulă, nepozitivă sau peste plafon este separată" : `${countWords(txCounts.excludedDa, "", "achiziții directe")} cu valori nule, nepozitive sau peste plafon sunt separate`} de total.</span>}
           {aboveCap.count > 0 && <span className="ent-how-n">Contractele cu valoare probabil greșită nu intră în totaluri și nici în lista partenerilor; în tabelul de mai sus sunt marcate.</span>}

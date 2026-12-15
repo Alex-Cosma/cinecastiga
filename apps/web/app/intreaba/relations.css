@@ -16,6 +16,12 @@
 .qb-net .qb-net-svg { width: 100%; max-width: 640px; height: auto; align-self: center; }
 .qb-net .qb-net-spoke { stroke: var(--accent-line); }
 .qb-net .qb-net-node { fill: var(--accent); }
+/* A firm's own numbers (owner, 15 December 2026; as the entity page's bars): what it won alone is the solid colour; the
+   whole value of the contracts won with other winners is a lighter tint of the same colour inside its outline, so it
+   reads as part of the same sum, never as another category. The chart's rings, the flow's nodes and bars, their key. */
+.qb-net .qb-net-node.is-joint, .qb-sankey .qb-flow-node--p.is-joint { fill: color-mix(in srgb, var(--accent) 30%, var(--surface)); stroke: var(--accent); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.qb-own-sw { display: inline-block; width: 10px; height: 10px; margin-right: 5px; border-radius: 2px; vertical-align: -1px; background: color-mix(in srgb, var(--accent) 30%, var(--surface)); box-shadow: inset 0 0 0 1px var(--accent); }
+.qb-own-sw.is-alone { background: var(--accent); box-shadow: none; }
 .qb-net .qb-net-label { fill: currentColor; }
 .qb-net .qb-net-centre { fill: var(--accent); }
 .qb-net .qb-net-centre-label { fill: var(--surface); }
@@ -61,10 +67,16 @@
 .qb-sankey .qb-flow-row .qb-arow-name { font-size: 13.5px; }
 .qb-sankey .qb-flow-row-main { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .qb-sankey .qb-flow-bar { display: block; height: 6px; border-radius: 3px; background: var(--accent); }
+.qb-sankey .qb-flow-bar--own { display: flex; background: none; }
+.qb-sankey .qb-flow-bar--own > i { display: block; flex: 1 0 0; min-width: 0; }
+.qb-sankey .qb-flow-bar--own > i:first-child { border-top-left-radius: 3px; border-bottom-left-radius: 3px; }
+.qb-sankey .qb-flow-bar--own > i:last-child { border-top-right-radius: 3px; border-bottom-right-radius: 3px; }
+.qb-sankey .qb-flow-bar--own > .is-alone { background: var(--accent); }
+.qb-sankey .qb-flow-bar--own > .is-joint { background: color-mix(in srgb, var(--accent) 30%, var(--surface)); box-shadow: inset 0 0 0 1px var(--accent); }
 .qb-sankey .qb-flow-bar.is-rest { background: repeating-linear-gradient(135deg, var(--faint) 0 3px, transparent 3px 6px); border: 1px dashed var(--line2); }
 .qb-sankey .qb-flow-row.is-rest .qb-arow-name { font-style: italic; font-weight: 400; }
 .qb-sankey .qb-flow-row-domains, .qb-sankey .qb-flow-row-joint { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-.qb-sankey .qb-flow-note { margin: 0; color: var(--muted); font-size: 12.5px; }
+.qb-sankey .qb-flow-note { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 0; color: var(--muted); font-size: 12.5px; }
 
 @media (max-width: 560px) {
   /* The radial chart is unreadable here: under „Arată graficul”, the list first (final network §4 „Telefon”). */

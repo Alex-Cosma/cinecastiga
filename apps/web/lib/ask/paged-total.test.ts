@@ -8,6 +8,11 @@ import type { AskSpec } from "./spec";
 // national supplier ranking (slower still on custom plans). The ranking's own
 // count(*) over () window counts the same groups before LIMIT/OFFSET.
 
+/**
+ * The separate statement that counts a ranking's entities. Not the reads that take the rows beyond one per contract out
+ * of a count of records (joint.ts, on the rows with n_winners > 1), which also count distinct contracts: here they find none.
+ */
+const pagingCount = (text: string): boolean => text.includes("count(distinct") && !text.includes("n_winners");
 /** SQL tag harness: the ranking returns `ranked`, a separate count returns 37. */
 function database(ranked: Record<string, string>[]) {
   const statements: string[] = [];
@@ -16,8 +21,8 @@ function database(ranked: Record<string, string>[]) {
     then(resolve: (value: unknown[]) => unknown) {
       statements.push(this.text);
       if (this.text.includes("marts.national_stats")) return Promise.resolve(resolve([{ year: 2025 }, { year: 2026 }]));
-      if (this.text.includes("count(distinct")) return Promise.resolve(resolve([{ t: "37" }]));
       if (this.text.includes("count(*) over ()")) return Promise.resolve(resolve(ranked));
+      if (pagingCount(this.text)) return Promise.resolve(resolve([{ t: "37" }]));
       return Promise.resolve(resolve([]));
     }
   }
@@ -55,7 +60,7 @@ describe("paged ranking total", () => {
     const db = database([row]);
     const data = await table(db.sql, spec, opts, 2);
     expect(data).toMatchObject({ total: 23, page: 2, pageSize: TABLE_PAGE_SIZE });
-    expect(db.statements.filter((s) => s.includes("count(distinct"))).toEqual([]);
+    expect(db.statements.filter((s) => pagingCount(s))).toEqual([]);
     // A national ranking is planned first (withoutWholeIndexScan: an EXPLAIN, never run): one statement runs.
     expect(db.statements.filter((s) => s.includes("count(*) over ()") && !s.startsWith("explain"))).toHaveLength(1);
   });
@@ -64,19 +69,19 @@ describe("paged ranking total", () => {
     const db = database([]);
     const data = await table(db.sql, spec, opts, 9);
     expect(data).toMatchObject({ rows: [], total: 37, page: 9 });
-    expect(db.statements.filter((s) => s.includes("count(distinct"))).toHaveLength(1);
+    expect(db.statements.filter((s) => pagingCount(s))).toHaveLength(1);
   });
 
   it.each(RANKINGS)("%s: an empty first page is 0 without a count", async (_label, spec, opts) => {
     const db = database([]);
     expect(await table(db.sql, spec, opts, 0)).toMatchObject({ rows: [], total: 0, page: 0 });
-    expect(db.statements.filter((s) => s.includes("count(distinct"))).toEqual([]);
+    expect(db.statements.filter((s) => pagingCount(s))).toEqual([]);
   });
 
   it("a top-N table has no paged total", async () => {
     const db = database([row]);
     const data = await table(db.sql, { block: "table", dataset: "all", dim: "supplier", measure: "value", topN: 10, filters: { yearFrom: 2025 } }, {}, 0);
     expect(data.total).toBeUndefined();
-    expect(db.statements.filter((s) => s.includes("count(distinct"))).toEqual([]);
+    expect(db.statements.filter((s) => pagingCount(s))).toEqual([]);
   });
 });

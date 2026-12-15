@@ -1,6 +1,7 @@
 import { countWords, formatShare } from "./answer-text";
 import { DOMINANT_LABEL, employeesWords } from "./filters/words";
 import { JOINT_TAG_FROM } from "./entity-card-shared";
+import { ESTIMATED_SHARES, ESTIMATED_SHARES_TIP, WITH_OTHERS } from "../consortium";
 import type { FirmFacts, InstitutionFacts, WinnerFacts } from "./winners";
 import type { NewScope } from "./spec";
 
@@ -14,7 +15,8 @@ import type { NewScope } from "./spec";
 /** A question as the engine and the builder hold it (AskSpec, QuestionSpec). */
 type Spec = { block: string; dim?: string | undefined; dataset?: string | undefined; filters: { [key: string]: unknown } };
 /** One fact tag (app/intreaba/answer/RowFacts.tsx RowFact): neutral, accent (what the question picked out), caveat (amber). */
-export interface WinnerTag { text: string; tone?: "accent" | "caveat"; /** A partner the words name: a link in the tag. */ entity?: { id: string; name: string } }
+export interface WinnerTag { text: string; tone?: "accent" | "caveat"; /** A partner the words name: a link in the tag. */ entity?: { id: string; name: string };
+  /** What the tag explains on a resting mouse or a tap. */ tip?: { title: string; text: string }; className?: string }
 
 const newOf = (spec: Pick<Spec, "filters">): { scope: NewScope; since: number } | null =>
   spec.filters.newSince !== undefined && typeof spec.filters.newScope === "string" ? { scope: spec.filters.newScope as NewScope, since: Number(spec.filters.newSince) } : null;
@@ -22,7 +24,8 @@ const banded = (spec: Spec) => spec.filters.minEmployees !== undefined || spec.f
 
 /**
  * The rankings whose rows have facts to read: institutions (their largest firm, always), firms with a chip of their
- * row, and any ranking of firms with contracts („în asociere”, S6; direct acquisitions have no consortium).
+ * row, and any ranking of firms with contracts („din străinătate”, and „cu alți câștigători” where the bar does not
+ * draw that part, S6; direct acquisitions have one winner).
  */
 export function rowFactsWanted(spec: Spec): boolean {
   if (spec.block !== "table") return false;
@@ -49,9 +52,13 @@ export function newFirmTag(spec: Pick<Spec, "filters">, f: Pick<FirmFacts, "firs
 /**
  * A row's facts (kit P8, at most three, why it is there): on firms the chips the question set, "prima dată aici:
  * 02.10.2024", "prima dată în 2025", "înmatriculată în 2024", "0 angajați · bilanț 2024" (a filing more than two years
- * old in amber), "principalul client public", then "în asociere" from a quarter of the row's `value` (S6; the total
- * line's „în asociere: cote egale (?)” explains the share) and "din străinătate"; on institutions their largest firm
- * in the selection, "cel mai mare furnizor: X · 17%", in accent where it takes half from three records or more.
+ * old in amber), "principalul client public", then "cu alți câștigători" from a quarter of the row's `value` (S6) and
+ * "din străinătate"; on institutions their largest firm in the selection, "cel mai mare furnizor: X · 17%", in accent
+ * where it takes half from three records or more.
+ *
+ * `value` is the row's sum of shares, the measure the facts' `joint` is a part of. A row that is the firm's own total
+ * draws what it won with other winners in its bar (owner, 15 December 2026): its caller passes no `value`, and the
+ * tag is left out.
  */
 export function winnerFactTags(spec: Spec, facts: WinnerFacts | undefined, year = new Date().getFullYear(), value: number | null = null): WinnerTag[] {
   if (!facts) return [];
@@ -62,7 +69,7 @@ export function winnerFactTags(spec: Spec, facts: WinnerFacts | undefined, year 
   if (banded(spec) && f.employees !== null)
     tags.push({ text: `${countWords(f.employees, "angajat", "angajați")}${f.filed !== null ? ` · bilanț ${f.filed}` : ""}`, ...(f.filed !== null && f.filed < year - 2 ? { tone: "caveat" as const } : {}) });
   if (spec.filters.mainClient && f.main) tags.push({ text: "principalul client public", tone: "accent" });
-  if (f.joint && value !== null && value > 0 && f.joint / value >= JOINT_TAG_FROM) tags.push({ text: "în asociere" });
+  if (f.joint && value !== null && value > 0 && f.joint / value >= JOINT_TAG_FROM) tags.push({ text: WITH_OTHERS });
   if (f.foreign) tags.push({ text: "din străinătate" });
   return tags;
 }
@@ -70,7 +77,9 @@ function institutionTags(facts: InstitutionFacts): WinnerTag[] {
   const top = facts.top;
   if (!top) return [];
   const half = top.share >= 0.5 && top.count >= 3;
-  return [{ text: `cel mai mare furnizor: ${top.name} · ${formatShare(top.share)}`, entity: { id: top.id, name: top.name }, ...(half ? { tone: "accent" as const } : {}) }];
+  return [{ text: `cel mai mare furnizor: ${top.name} · ${formatShare(top.share)}`, entity: { id: top.id, name: top.name }, ...(half ? { tone: "accent" as const } : {}) },
+    // qb-tag--est: on a phone the tag would take a line of its own, so it is shown from the width where it fits (question-results.css).
+    ...(facts.estimated ? [{ text: ESTIMATED_SHARES, tip: ESTIMATED_SHARES_TIP, className: "qb-tag--est" }] : [])];
 }
 
 /**

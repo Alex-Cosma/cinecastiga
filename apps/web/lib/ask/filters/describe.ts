@@ -140,15 +140,15 @@ const LIST_NOUNS = {
 } as const;
 const dayOf = (iso: string) => /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso.split("-").reverse().join(".") : iso;
 /**
- * One condition of a precise selection in a chip's few words ("valoarea pe
- * câștigător ≥ 100.000 lei", "fără CPV 45"). Institutions and firms are named
+ * One condition of a precise selection in a chip's few words ("valoarea
+ * achiziției ≥ 100.000 lei", "fără CPV 45"). The value is the whole purchase's (owner, 15 December 2026). Institutions and firms are named
  * from the link's labels or `known` (names the caller looked up), else
  * counted: never a bare id. A chip names at most two; `full` (the answer's
  * caveat and the sources' note) names every one it knows.
  */
 function conditionWords(c: PopulationCondition, known: Readonly<Record<string, string>> = {}, full = false): string {
   if ("value" in c) return c.field === "value"
-    ? `valoarea pe câștigător ${c.op === "gte" ? "≥" : "≤"} ${formatExactDecimal(c.value)} lei`
+    ? `valoarea achiziției ${c.op === "gte" ? "≥" : "≤"} ${formatExactDecimal(c.value)} lei`
     : `data ${c.op === "gte" ? "≥" : "≤"} ${dayOf(c.value)}`;
   const [theOne, theMany, one, many] = LIST_NOUNS[c.field];
   const looked = c.values.every((v) => known[v]) ? c.values.map((v) => known[v]!) : null;
@@ -399,7 +399,7 @@ const DESCRIBE: Partial<Record<FilterId, Describe>> = {
     const range = { purchaseValueMin: numberOrUndefined(spec.filters.purchaseValueMin), purchaseValueMax: numberOrUndefined(spec.filters.purchaseValueMax) };
     const words = valueWords(range);
     if (!words) return null;
-    const whole = "Mărimea e valoarea întregului contract sau a achiziției directe, nu cota fiecărui câștigător; sumele rămân pe cote.";
+    const whole = "Mărimea e valoarea întregului contract sau a achiziției directe, oricâți câștigători are.";
     return {
       words: `doar cele ${words}`, chip: `Doar cele ${words}`, pills: [`doar achizițiile ${words}`],
       scope: [{ label: "Mărimea achiziției", value: capitalFirst(words) }], summary: capitalFirst(words), caveat: whole, note: whole,
@@ -438,7 +438,7 @@ const DESCRIBE: Partial<Record<FilterId, Describe>> = {
       pills: [`${authority ? "instituții" : "firme"} cu ≥ ${n} în selecție`],
       scope: [{ label: "Populație minimă", value: `${authority ? "Instituții" : "Firme"} cu cel puțin ${n} în selecție` }],
       summary: `Minimum ${n}`,
-      caveat: `Păstrăm ${authority ? "instituțiile" : "firmele"} cu cel puțin ${n} în selecția filtrată. O atribuire pe câștigător este o înregistrare; pragul nu numără contracte distincte.`,
+      caveat: `Păstrăm ${authority ? "instituțiile" : "firmele"} cu cel puțin ${n} în selecția filtrată.${authority ? " La prag, un contract cu mai mulți câștigători se numără pentru fiecare dintre ei." : ""}`,
       note: `Pragul de ${n} pentru ${authority ? "instituții" : "firme"} se calculează înainte de selecția unui grup și filtrele locale ale surselor.`,
     };
   },
@@ -454,7 +454,7 @@ const DESCRIBE: Partial<Record<FilterId, Describe>> = {
       return {
         origin, words: origin.words, chip: text, pills: [text], summary: text, detail: populationDetail(p, entities),
         scope: [{ label: origin.label, value: origin.words }],
-        caveat: `${text}. Valorile se referă la cota alocată fiecărui furnizor.`, note: `${text}.`,
+        caveat: `${text}.`, note: `${text}.`,
       };
     }
     const { excluded, rest } = splitExcluded(p);
@@ -473,7 +473,7 @@ const DESCRIBE: Partial<Record<FilterId, Describe>> = {
       ...(excluded.length ? { scope: [{ label: "Scoase din calcul", value: excluded.map((e) => `Fără ${e.label}${e.label !== e.value ? ` (${e.value})` : ""}`).join(", ") }] } : {}),
       summary: precise,
       caveat: [
-        ...(restPrecise ? [`Selecție precisă aplicată: ${restPrecise}. Datele și limitele sunt inclusive; valorile se referă la cota alocată fiecărui furnizor.`] : []),
+        ...(restPrecise ? [`Selecție precisă aplicată: ${restPrecise}. Datele și limitele sunt inclusive; o limită de valoare se aplică achiziției întregi.`] : []),
         ...(out ? [`Scoase din calcul: ${out}.`] : []),
       ].join(" "),
       note: [...(restPrecise ? [`Selecție precisă aplicată: ${restPrecise}.`] : []), ...(out ? [`Scoase din calcul: ${out}.`] : [])].join(" "),

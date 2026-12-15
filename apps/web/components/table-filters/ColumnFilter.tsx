@@ -4,12 +4,25 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties
 import { createPortal } from "react-dom";
 import { isActive } from "../../lib/table-filters/codec";
 import type { ColumnDef, Facet, FilterValue } from "../../lib/table-filters/types";
+import { alsoOffered } from "../../lib/table-filters/values";
 import { DatesBody, ListBody, RangeBody } from "./FilterBodies";
 import { useFacet } from "./useFacet";
 import "./table-filters.css";
 
 /** The window's width by the kind of filter: a name list needs more room than a type list. */
 const WIDTH: Record<ColumnDef["kind"], number> = { pick: 360, dates: 320, range: 300, options: 280 };
+
+/**
+ * A second column filtered from the same window, under its own sub-title (a firm's records „singură” / „cu alți
+ * câștigători” beside the record's type): a short fixed list that has no header of its own to hold a funnel.
+ */
+export interface AlsoFilter {
+  column: ColumnDef;
+  value: FilterValue | undefined;
+  onChange: (value: FilterValue | null) => void;
+  facetUrl: () => string;
+  onFacet?: (facet: Facet) => void;
+}
 
 /**
  * A column's funnel (owner decision of 4 November 2026): a button in the header and, open, a window with the column's
@@ -24,6 +37,7 @@ export default function ColumnFilter({
   localFacet,
   onFacet,
   align = "start",
+  also,
 }: {
   column: ColumnDef;
   value: FilterValue | undefined;
@@ -36,6 +50,8 @@ export default function ColumnFilter({
   onFacet?: (facet: Facet) => void;
   /** Which edge of the funnel the window lines up with: the last columns open leftwards. */
   align?: "start" | "end";
+  /** A second column's choices under this one's; the funnel is marked and cleared for both. */
+  also?: AlsoFilter | undefined;
 }) {
   const [open, setOpen] = useState(false);
   const [term, setTerm] = useState("");
@@ -44,13 +60,18 @@ export default function ColumnFilter({
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const id = useId();
-  const active = isActive(value);
+  const active = isActive(value) || isActive(also?.value);
   const remote = useFacet(open && !localFacet && facetUrl ? facetUrl(searched) : null);
   const facet = open && localFacet ? localFacet(searched) : remote.facet;
   const { loading, error } = localFacet ? { loading: false, error: false } : remote;
+  // Asked with the first, and the window waits for both, so it opens at its height. Without an answer it is left out.
+  const second = useFacet(open && also ? also.facetUrl() : null);
+  const group = also ? alsoOffered(also.column, second.facet, also.value) : null;
+  const waiting = Boolean(also) && second.facet === null && !second.error;
 
   // A server's answer is reported once, so the band can name its values; a local facet's names are the caller's own.
   useEffect(() => { if (remote.facet) onFacet?.(remote.facet); }, [remote.facet]); // eslint-disable-line react-hooks/exhaustive-deps -- reported once per answer
+  useEffect(() => { if (second.facet) also?.onFacet?.(second.facet); }, [second.facet]); // eslint-disable-line react-hooks/exhaustive-deps -- reported once per answer
   // A search is asked 200 ms after the last key.
   useEffect(() => {
     const timer = setTimeout(() => setSearched(term.trim()), 200);
@@ -94,7 +115,7 @@ export default function ColumnFilter({
     return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", escape); };
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps -- `close` only reads refs and setters
 
-  const body = !facet
+  const body = !facet || waiting
     ? <p className="tf-wait">{error ? "Opțiunile nu au putut fi încărcate." : "Se încarcă opțiunile…"}</p>
     : facet.kind === "dates" ? <DatesBody facet={facet} value={value} onChange={onChange} />
       : facet.kind === "range" ? <RangeBody column={column} facet={facet} value={value} onChange={onChange} />
@@ -128,8 +149,14 @@ export default function ColumnFilter({
               </label>
             )}
             {body}
+            {also && group && facet && (
+              <>
+                <p className="tf-sub">{also.column.label}</p>
+                <ListBody column={also.column} facet={group} value={also.value} onChange={also.onChange} stale={second.loading} />
+              </>
+            )}
             <div className="tf-foot">
-              <button type="button" className="tf-clear" disabled={!active} onClick={() => onChange(null)}>Șterge filtrul</button>
+              <button type="button" className="tf-clear" disabled={!active} onClick={() => { onChange(null); also?.onChange(null); }}>Șterge filtrul</button>
               <button type="button" className="tf-done" onClick={() => close()}>Gata</button>
             </div>
           </div>

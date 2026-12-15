@@ -2,13 +2,14 @@ import { countyName } from "../../lib/counties";
 import { countWords, fileSlug, formatShare } from "../../lib/ask/answer-text";
 import type { EvidenceScope } from "../../lib/ask/evidence";
 import {
-  FIRM_SHARE_MIN, JOINT_SHARE, NETWORK_CHART, NETWORK_LISTS, NETWORK_LIST_LABELS, NETWORK_ORDER_WORDS, NETWORK_SIGNALS_RULE, RELATION_SIGNAL_LABELS,
+  FIRM_SHARE_MIN, NETWORK_CHART, NETWORK_LISTS, NETWORK_LIST_LABELS, NETWORK_ORDER_WORDS, NETWORK_SIGNALS_RULE, RELATION_SIGNAL_LABELS,
   networkGroupRule, networkList, networkOrder, networkShow,
   type NetworkData, type NetworkGroup, type NetworkList, type NetworkListData, type NetworkOrder, type NetworkPartner, type NetworkRow,
 } from "../../lib/ask/network-shared";
 import type { AskSpec } from "../../lib/ask/spec";
 import { cleanName, formatInt, formatRon, formatRonFull } from "../../lib/format";
 import { networkGroupLabel } from "../../lib/ask/filters/defs/network";
+import { ESTIMATED_SHARES, ESTIMATED_SHARES_TIP, WITH_OTHERS, WITH_OTHERS_TIP } from "../../lib/consortium";
 import { groupWatchBlocked } from "./trend-answer";
 import type { RowFact } from "./answer/RowFacts";
 import type { CountGroup } from "./builder/CountGroups";
@@ -98,20 +99,26 @@ export function orderedRows(data: NetworkData, list: NetworkList, order: Network
 }
 
 /**
- * The summary under the groups (final §3.7): "primii 15 au 75% din valoare (i)", and "95% în asociere (?)" when more
- * than half the value is. How many partners is the group's button („Toți 282”); the partners with one record are in
- * the (i)'s box, `oneOff` (owner, 17 November 2026: less small print).
+ * The summary under the groups (final §3.7): "primii 15 au 75% din valoare (i)" and, around a firm read as its own
+ * numbers (`firmOwn`, NetworkData.own), the part of the list's value it won with other winners, "77,5% cu alți
+ * câștigători (?)" (owner, 15 December 2026). Around an institution the estimate is said on each row that holds one.
+ * How many partners is the group's button („Toți 282”); the partners with one record are in the (i)'s box, `oneOff`
+ * (owner, 17 November 2026: less small print).
  */
-export function networkSummary(own: NetworkListData, shownValue: number, shown: number): { parts: string[]; oneOff: string | null; joint: string | null } {
+export function networkSummary(own: NetworkListData, shownValue: number, shown: number, firmOwn = false): { parts: string[]; oneOff: string | null; joint: string | null } {
   const parts: string[] = [];
   if (own.partners > shown && own.value > 0) parts.push(`primii ${formatInt(shown)} au ${formatShare(shownValue / own.value)} din valoare`);
   return {
     parts,
     oneOff: own.oneOff > 0 ? `${partners(own.oneOff)} cu o singură achiziție sau un singur contract în selecție. Ordonarea după valoare îi coboară în listă.` : null,
-    joint: own.value > 0 && own.joint / own.value > JOINT_SHARE ? `${formatShare(own.joint / own.value)} în asociere` : null,
+    joint: firmOwn && own.value > 0 && own.joint > 0 ? withOthersWords(own.joint / own.value) : null,
   };
 }
-export const JOINT_TIP: KitTip = { title: "În asociere", text: "Contracte cu mai mulți câștigători: valoarea fiecăruia e împărțită egal între ei." };
+/** "77,5% cu alți câștigători"; the words alone when it is all of the value. */
+export const withOthersWords = (share: number): string => share >= 0.9995 ? WITH_OTHERS : `${formatShare(share)} ${WITH_OTHERS}`;
+/** The (?) of a firm's part won with other winners, and of a row whose value holds estimated shares (lib/consortium.ts). */
+export const WITH_OTHERS_KIT_TIP: KitTip = WITH_OTHERS_TIP;
+export const ESTIMATED_KIT_TIP: KitTip = ESTIMATED_SHARES_TIP;
 
 /** The band of years of a row (final §3.7): ≤2018 … the archive's last year, a gap before the reference year, partial years hatched. */
 export interface YearCell { year: number; label: string; on: boolean; partial: boolean; gap: boolean }
@@ -152,25 +159,29 @@ export interface NetworkRowView {
 }
 
 /**
- * The facts of a row (final §3.7, kit P8), at most two, in order: the official signal (orange, the
- * short label), „în asociere” from half the row's value, „65% din ce a câștigat firma” (an institution
- * in the centre, from 50% and 50.000 lei, without a dependence signal: relations.ts).
+ * The facts of a row (final §3.7, kit P8), in order: the official signal (orange, the short label); what the row's
+ * value holds from contracts with several winners; „65% din ce a câștigat firma” (an institution in the centre, from
+ * 50% and 50.000 lei, without a dependence signal: relations.ts). The second (owner, 15 December 2026): around a firm
+ * read as its own numbers (`firmOwn`) the part won with other winners, „77,5% cu alți câștigători”; otherwise the
+ * value is a sum of equal shares, marked „estimat” on every row that holds one, so that mark is never the fact left out.
  */
-export function rowFacts(row: NetworkRow, partner: NetworkPartner): RowFact[] {
+export function rowFacts(row: NetworkRow, partner: NetworkPartner, firmOwn = false): RowFact[] {
   const facts: RowFact[] = [];
   const signal = partner.signals[0];
   if (signal) facts.push({
     text: `${RELATION_SIGNAL_LABELS[signal] ?? signal}${partner.signals.length > 1 ? ` +${partner.signals.length - 1}` : ""}`, tone: "signal",
     tip: { title: "Semnal pe relație", text: `${partner.signals.map((code) => RELATION_SIGNAL_LABELS[code] ?? code).join(", ")}. Semnal oficial pe această relație; e o pistă, nu o dovadă.` },
   });
-  if (row.value > 0 && row.joint / row.value >= JOINT_SHARE) facts.push({ text: "în asociere", tip: JOINT_TIP });
+  if (row.value > 0 && row.joint > 0) facts.push(firmOwn ? { text: withOthersWords(row.joint / row.value), tip: WITH_OTHERS_KIT_TIP } : { text: ESTIMATED_SHARES, tip: ESTIMATED_KIT_TIP });
   // A share: Esențial leaves it out by its class (esential-intreaba.css; owner, 18 November 2026).
   if (partner.firmShare !== null && partner.firmShare >= FIRM_SHARE_MIN) facts.push({
     text: `${formatShare(partner.firmShare)} din ce a câștigat firma`, className: "qb-tag--share",
     tip: { title: "Pondere în ce a câștigat firma", text: "Din tot ce a câștigat firma pe SEAP (toată arhiva, toate achizițiile). Firma poate avea și clienți privați." },
   });
-  return facts.slice(0, 2);
+  return facts.slice(0, MAX_ROW_FACTS);
 }
+/** A signal, the mark of the value and the firm's share: the three kinds a row can hold (RowFacts draws at most three). */
+const MAX_ROW_FACTS = 3;
 
 /** One row as drawn (final §4 „Telefon”: name; seat and employees; facts; value and share; years; records and ⋯). */
 /** `tagsFrom`: the same relation as the source states it, while `data` is drawn adjusted for inflation: the row's tags are decided there. */
@@ -186,8 +197,8 @@ export function networkRowView(row: NetworkRow, data: NetworkData, list: Network
   const years = data.relation !== "pending";
   return {
     key: row.entityId, entityId: row.entityId, name, place,
-    facts: tagsFrom === data ? rowFacts(row, partner)
-      : rowFacts(tagsFrom.lists.all.rows.find((r) => r.entityId === row.entityId) ?? tagsFrom.lists[list].rows.find((r) => r.entityId === row.entityId) ?? row, tagsFrom.partners[row.entityId] ?? partner),
+    facts: tagsFrom === data ? rowFacts(row, partner, data.own === true)
+      : rowFacts(tagsFrom.lists[list].rows.find((r) => r.entityId === row.entityId) ?? tagsFrom.lists.all.rows.find((r) => r.entityId === row.entityId) ?? row, tagsFrom.partners[row.entityId] ?? partner, data.own === true),
     value: formatRonFull(row.value), share: `${own.value > 0 ? formatShare(row.value / own.value) : "—"} din total`,
     count: row.count, records: countWords(row.count, "înregistrare", "înregistrări"),
     band: years ? yearBand(partner, data, last) : [], yearsText: years ? yearsWords(partner, group) : "",
@@ -233,13 +244,14 @@ export const NETWORK_LIST_CSV = Object.fromEntries(NETWORK_LISTS.map((list) => [
 
 /**
  * The shown CSV's rows (final §Surse, export): the rows on screen in their order, with the group, the
- * first and last year, the years, the share of the total, the value in association, the share of the
- * firm's winnings and the signals.
+ * first and last year, the years, the share of the total, what the value holds from contracts with several
+ * winners (their whole value around a firm read as its own numbers, the estimated shares otherwise: the column says
+ * which), the share of the firm's winnings and the signals.
  */
 export function networkCsvRows(data: NetworkData, spec: Pick<AskSpec, "network">, csvQ: (value: unknown) => string): string[] {
   const list = shownList(spec), { rows } = networkPage(data, spec, list);
   const own = data.lists[list];
-  const head = "partener,judet,valoare_lei,inregistrari,grupa,primul_an,ultimul_an,ani,procent_din_total,valoare_in_asociere_lei,pondere_in_castigurile_firmei,semnale";
+  const head = `partener,judet,valoare_lei,inregistrari,grupa,primul_an,ultimul_an,ani,procent_din_total,${data.own ? "cu_alti_castigatori_lei" : "parti_estimate_lei"},pondere_in_castigurile_firmei,semnale`;
   // A group is named with its reference year, as the strip and the file name say it („Noi din 2025”).
   const group = list === "all" ? NETWORK_LIST_LABELS[list] : `${NETWORK_LIST_LABELS[list]} din ${data.since}`;
   return [head, ...rows.map((row) => {

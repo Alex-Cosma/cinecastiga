@@ -16,6 +16,7 @@ import { executeMonitoringStages, type MonitoringStage, type RefreshScope } from
 import { validateBatch1Snapshot } from "./validate.js";
 import { monitoringSourceCoverage, validateCoverageCounts } from "./coverage.js";
 import { validatePriceTwins } from "./price-twins.js";
+import { validateJointValues } from "./joint-values.js";
 
 export const MONITORING_METHODOLOGY = {
   contractIdentity: "verified-publications-3-discovery", contractReporting: CONTRACT_REPORTING_VERSION, contractMoney: "source-currency-1", monitoring: "monitoring-refresh-1", flags: METHODOLOGY_VERSION,
@@ -89,6 +90,11 @@ async function refreshWork(db: Db, sql: DbSql, options: RefreshOptions, previous
       checks.push(await validateCoverageCounts(q));
       // The sums stored at the base year's prices (price-twins.ts). entity_flags is rebuilt only by a full run.
       for (const check of await validatePriceTwins(q, { flagMartsRebuilt: options.mode !== "baseline" && scope === "full" })) {
+        log(`${check.passed ? "passed" : "FAILED"}: ${check.check}`);
+        checks.push(check);
+      }
+      // The sums kept for contracts with several winners, and the split beside them (joint-values.ts).
+      for (const check of await validateJointValues(q)) {
         log(`${check.passed ? "passed" : "FAILED"}: ${check.check}`);
         checks.push(check);
       }

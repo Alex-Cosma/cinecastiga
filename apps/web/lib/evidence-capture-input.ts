@@ -63,11 +63,33 @@ export function freezeRow(row: DrillRow, valueOverride?: string | null): FrozenR
     contractValueFull: row.contractValueFull, valueSuspect: row.valueSuspect, sourceUrl: links.seap, tedUrl: links.ted };
 }
 
-/** The captured contract's full value never comes from an arbitrary supplier share. */
+/**
+ * The records of a contract's or a notice's capture from the rows of its winners (one per winner, at the winner's
+ * share): a contract once, at its whole value, with all its winners named. The row of the first winner by name
+ * carries the contract's fields.
+ */
+export function contractRecords(rows: readonly DrillRow[]): FrozenRecord[] {
+  const byContract = new Map<string, DrillRow[]>();
+  for (const row of rows) {
+    const key = row.refId ?? `row:${byContract.size}`;
+    byContract.set(key, [...(byContract.get(key) ?? []), row]);
+  }
+  return [...byContract.values()].map((winners) => {
+    const sorted = [...winners].sort((a, b) => (a.supplier ?? "").localeCompare(b.supplier ?? "", "ro") || String(a.supplierId ?? "").localeCompare(String(b.supplierId ?? "")));
+    const first = sorted[0]!;
+    return { ...freezeRow(first, first.contractValueFull ?? first.valueExact), valueBasis: "contract" as const,
+      ...((first.nWinners ?? 1) > 1 ? { winners: sorted.map((w) => ({ id: w.supplierId, name: w.supplier })) } : {}) };
+  });
+}
+
+/**
+ * The captured contract's full value never comes from an arbitrary supplier share. Its winners are named, without a
+ * part each: the source publishes none.
+ */
 export function contractSnapshot(fullValue: string | null, currency: string | null, allocations: DrillRow[], title: string | null) {
   return { title, valueExact: fullValue, valueRon: currency?.toUpperCase().includes("RON") ? fullValue : null,
     currency, contractValueFull: fullValue, authority: allocations[0]?.authority ?? null,
     supplier: allocations.map(r => r.supplier ?? "Necunoscut").join("; "),
-    suppliers: allocations.map(r => ({ id: r.supplierId, name: r.supplier, shareExact: r.valueExact })),
+    suppliers: allocations.map(r => ({ id: r.supplierId, name: r.supplier })),
     nWinners: allocations[0]?.nWinners ?? null, date: allocations[0]?.date ?? null };
 }

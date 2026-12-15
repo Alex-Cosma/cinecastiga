@@ -1,5 +1,6 @@
 import { cleanName, countyLabel, formatCalendarDate, formatInt, formatRon, formatRonFull } from "../format";
 import { countWords } from "../ask/answer-text";
+import { coWinnersText, ESTIMATED_SHARES, WITH_OTHERS } from "../consortium";
 import { outsideWords } from "../outside-totals-words";
 import { procedureLabel } from "../record-labels";
 import { titleName } from "../tidy-name";
@@ -11,6 +12,11 @@ import { fit, font, INK, Layout, PAGE, registerExportFonts, render, setFont, tab
  * An institution's or a firm's export as a PDF (owner, 6 December 2026). A PDF travels without the site around it, so
  * every page says whose it is, where it came from, when, and that the amounts are contracted values, not payments.
  * Persons (a firm's administrators) are never in it; signals are the reader's choice and carry „piste, nu dovezi”.
+ *
+ * Contracts with several winners follow the entity's page (owner, 15 December 2026). A firm's figures are its own:
+ * „singură” and „cu alți câștigători”, the second at the contracts' whole value and drawn lighter, inside an outline;
+ * its institutions are ranked by their sum, without a part of a total. An institution's figures are unchanged, and a
+ * firm's part of them that includes equal shares is marked „estimat”. A record shows the contract's whole value.
  */
 
 const SITE = "cinecastiga.ro";
@@ -30,39 +36,62 @@ function heading(l: Layout, title: string, sub: string | null, keep = 60): void 
   l.gap(4);
 }
 
+/** What a firm won with other winners, apart from what it won alone: the same colour, lighter, inside an outline. */
+function jointRect(l: Layout, x: number, y: number, w: number, h: number, color: string, alpha = 1): void {
+  l.rect(x, y, w, h, color, 0, 0.3 * alpha);
+  l.add((ctx) => { ctx.save(); ctx.globalAlpha = alpha; ctx.strokeStyle = color; ctx.lineWidth = 0.75; ctx.strokeRect(x + 0.375, y + 0.375, Math.max(0, w - 0.75), Math.max(0, h - 0.75)); ctx.restore(); });
+}
+
 /** The years as columns, in the page's own colours: direct purchases (dark) under contracts (light), the value over
- * each; years outside the period are faint, and the year still running is marked. */
+ * each; years outside the period are faint, and the year still running is marked. A firm's contracts won with other
+ * winners stand on top at their whole value, drawn apart. */
 function yearsChart(l: Layout, data: EntityExportData, o: ExportOptions, generatedAt: Date): void {
   const years = data.years;
   if (years.length === 0) return;
   const height = 132, top = l.y + 16, base = top + height, slot = l.width / years.length, bar = Math.min(34, slot * 0.62);
-  const totals = years.map((y) => Number(y.valueDa) + Number(y.valueCt)), max = Math.max(...totals, 1);
+  // A firm's year: alone (its direct purchases and contracts with one winner) and with other winners (whole value).
+  const firm = data.role === "supplier";
+  const parts = years.map((y) => {
+    const joint = firm ? Number(y.jointFull ?? 0) : 0;
+    return { da: Number(y.valueDa), ct: Number(y.valueCt) - (firm ? Number(y.jointPart ?? 0) : 0), joint };
+  });
+  const anyJoint = parts.some((p) => p.joint > 0);
+  const totals = parts.map((p) => p.da + p.ct + p.joint), max = Math.max(...totals, 1);
   const small = font("text", years.length > 12 ? 6.5 : 7.5, 600), axis = font("text", years.length > 14 ? 7 : 8, 400);
   const running = Number(new Intl.DateTimeFormat("en", { timeZone: "Europe/Bucharest", year: "numeric" }).format(generatedAt));
   l.need(height + 58);
   l.line(l.left, base, l.left + l.width, base, INK.line2);
   years.forEach((y, i) => {
     const inPeriod = (o.from === null || y.year >= o.from) && (o.to === null || y.year <= o.to), alpha = inPeriod ? 1 : 0.3;
-    const x = l.left + i * slot + (slot - bar) / 2, hDa = Number(y.valueDa) / max * height, hCt = Number(y.valueCt) / max * height;
+    const x = l.left + i * slot + (slot - bar) / 2, hDa = parts[i]!.da / max * height, hCt = parts[i]!.ct / max * height, hJoint = parts[i]!.joint / max * height;
+    if (hJoint > 0) jointRect(l, x, base - hDa - hCt - hJoint, bar, hJoint, INK.slate, alpha);
     if (hCt > 0) l.rect(x, base - hDa - hCt, bar, hCt, INK.slate, 0, alpha);
     if (hDa > 0) l.rect(x, base - hDa, bar, hDa, INK.accent, 0, alpha);
-    if (totals[i]! > 0) l.text(formatRon(totals[i]!).replace(" lei", ""), small, inPeriod ? INK.ink : INK.faint, x + bar / 2, base - hDa - hCt - 4, "center");
+    if (totals[i]! > 0) l.text(formatRon(totals[i]!).replace(" lei", ""), small, inPeriod ? INK.ink : INK.faint, x + bar / 2, base - hDa - hCt - hJoint - 4, "center");
     l.text(`${years.length > 14 ? `’${String(y.year).slice(2)}` : String(y.year)}${y.year === running ? "*" : ""}`, axis, inPeriod ? INK.ink2 : INK.faint, x + bar / 2, base + 12, "center");
   });
   l.y = base + 24;
-  const legend: [string, string][] = [[INK.accent, "achiziții directe"], [INK.slate, "contracte prin proceduri"]];
+  const legend: [string, string, boolean][] = [[INK.accent, "achiziții directe", false], [INK.slate, anyJoint ? "contracte, singură" : "contracte prin proceduri", false]];
+  if (anyJoint) legend.push([INK.slate, `contracte ${WITH_OTHERS}`, true]);
   let x = l.left;
-  for (const [color, label] of legend) {
-    l.rect(x, l.y, 8, 8, color, 2);
+  for (const [color, label, joint] of legend) {
+    if (joint) jointRect(l, x, l.y, 8, 8, color); else l.rect(x, l.y, 8, 8, color, 2);
     l.text(label, NOTE, INK.ink2, x + 12, l.y + 7.5);
-    x += 12 + textWidth(label, NOTE) + 18;
+    x += 12 + textWidth(label, NOTE) + 14;
   }
-  l.text(`valori în lei, pe anul finalizării sau al semnării${years.some((y) => y.year === running) ? ` · * ${running}: an în curs` : ""}`, NOTE, INK.muted, l.left + l.width, l.y + 7.5, "right");
+  const basis = `valori în lei, pe anul finalizării sau al semnării${years.some((y) => y.year === running) ? ` · * ${running}: an în curs` : ""}`;
+  // With three keys the line is full: what the amounts are goes under them.
+  if (anyJoint) { l.y += 14; l.text(basis, NOTE, INK.muted, l.left, l.y + 7.5); }
+  else l.text(basis, NOTE, INK.muted, l.left + l.width, l.y + 7.5, "right");
   l.y += 16;
 }
 
-/** The largest partners as bars on one scale, the value and the share at the right. */
-function partnerBars(l: Layout, partners: readonly ExportPartner[]): void {
+/**
+ * The largest partners as bars on one scale. An institution's firms: the value and the part of the total, marked
+ * where it includes estimated shares. A firm's institutions: the value alone, its part won with other winners drawn
+ * apart at the end of the bar.
+ */
+function partnerBars(l: Layout, partners: readonly ExportPartner[], isAuth: boolean): void {
   const top = partners.slice(0, 10), max = Math.max(...top.map((p) => p.value), 1);
   const name = font("text", 8.5, 500), value = font("text", 8.5, 600), nameW = 190, valueW = 112, barW = l.width - nameW - valueW - 16;
   l.need(top.length * 17 + 8);
@@ -70,8 +99,10 @@ function partnerBars(l: Layout, partners: readonly ExportPartner[]): void {
     const y = l.y + i * 17;
     l.text(fit(p.name ? titleName(p.name) : "Partener neidentificat", name, nameW - 8), name, INK.ink, l.left, y + 10);
     l.rect(l.left + nameW, y + 2.5, barW, 9, INK.sunk, 2);
-    l.rect(l.left + nameW, y + 2.5, Math.max(1.5, barW * p.value / max), 9, INK.accent, 2);
-    l.text(`${formatRon(p.value)} · ${percent(p.share)}`, value, INK.ink, l.left + l.width, y + 10, "right");
+    const whole = Math.max(1.5, barW * p.value / max), joint = isAuth ? 0 : Math.min(whole, barW * p.joint / max);
+    if (whole - joint > 0) l.rect(l.left + nameW, y + 2.5, whole - joint, 9, INK.accent, joint > 0 ? 0 : 2);
+    if (joint > 0) jointRect(l, l.left + nameW + whole - joint, y + 2.5, joint, 9, INK.accent);
+    l.text(isAuth ? `${formatRon(p.value)} · ${percent(p.share)}${p.estimated ? "*" : ""}` : formatRon(p.value), value, INK.ink, l.left + l.width, y + 10, "right");
   });
   l.y += top.length * 17 + 4;
 }
@@ -92,6 +123,8 @@ export function buildEntityPdf(data: EntityExportData, o: ExportOptions, generat
   const l = new Layout();
   const want = (s: ExportOptions["sections"][number]) => o.sections.includes(s);
   const s = data.summary, records = s.nDa + s.nCt;
+  // A firm with contracts won with other winners: its total is two facts.
+  const twoFacts = !isAuth && s.joint > 0;
 
   // ── Whose document this is ───────────────────────────────────────────────────────────────────────────────────────
   l.text(isAuth ? "AUTORITATE CONTRACTANTĂ" : "FURNIZOR", LABEL, INK.muted, l.left, l.y + 6);
@@ -118,6 +151,10 @@ export function buildEntityPdf(data: EntityExportData, o: ExportOptions, generat
   l.y += 62;
   l.line(l.left, l.y, l.left + l.width, l.y, INK.line2);
   l.gap(4);
+  if (twoFacts) {
+    l.gap(4);
+    l.paragraph(`Valoarea contractată: ${formatRon(s.alone)} singură și ${formatRon(s.joint)} ${WITH_OTHERS} (${countWords(s.nJoint, "contract", "contracte")}, la valoarea întreagă: SEAP nu publică partea fiecăruia).`, NOTE, INK.ink2, 12);
+  }
 
   if (records === 0) {
     l.gap(16);
@@ -129,32 +166,49 @@ export function buildEntityPdf(data: EntityExportData, o: ExportOptions, generat
     if (data.partners.length > 0) {
       const n = Math.min(10, data.partners.length);
       heading(l, isAuth ? `Primii ${n === 1 ? "furnizor" : `${n} furnizori`}` : `${n === 1 ? "Prima autoritate" : `Primele ${n} autorități`}`,
-        `După valoarea contractată, ${period}. Procentul e din valoarea totală a perioadei.`, n * 17);
-      partnerBars(l, data.partners);
+        isAuth
+          ? `După valoarea contractată, ${period}. Procentul e din valoarea totală a perioadei.${data.partners.slice(0, n).some((p) => p.estimated) ? " * Include părți estimate din contracte cu mai mulți câștigători." : ""}`
+          : `După valoarea contractată de firmă, ${period}${data.partners.slice(0, n).some((p) => p.joint > 0) ? `. Partea deschisă: ${WITH_OTHERS}, la valoarea întreagă a contractelor` : ""}.`, n * 17);
+      partnerBars(l, data.partners, isAuth);
     }
   }
 
   if (want("parteneri") && data.partners.length > 0) {
     heading(l, isAuth ? "Furnizori, după valoarea contractată" : "Autorități, după valoarea contractată",
-      `${period[0]!.toUpperCase()}${period.slice(1)} · achiziții directe și contracte din proceduri. La un contract cu mai mulți câștigători, fiecare cu partea lui egală.`);
-    const columns: Column<ExportPartner>[] = [
+      isAuth
+        ? `${period[0]!.toUpperCase()}${period.slice(1)} · achiziții directe și contracte din proceduri. La un contract cu mai mulți câștigători, SEAP nu publică partea fiecăruia: valoarea e împărțită egal între ei, o estimare.`
+        : `${period[0]!.toUpperCase()}${period.slice(1)} · achiziții directe și contracte din proceduri. Valoarea: ce a câștigat firma singură sau ${WITH_OTHERS}; contractele ${WITH_OTHERS} intră cu valoarea întreagă, fiindcă SEAP nu publică partea fiecăruia.`);
+    // An institution's firms are parts of its total; a firm's institutions are not parts of a whole, so no percentage.
+    const columns: Column<ExportPartner>[] = isAuth ? [
       { label: "Nr.", width: 30, text: (_r, i) => String(i + 1) },
-      { label: isAuth ? "Furnizor" : "Autoritate", width: l.width - 30 - 70 - 110 - 56, text: (r) => r.name ? titleName(r.name) : "Partener neidentificat", lines: 2, strong: true },
+      { label: "Furnizor", width: l.width - 30 - 70 - 110 - 56, text: (r) => r.name ? titleName(r.name) : "Partener neidentificat", lines: 2, strong: true,
+        sub: (r) => r.estimated ? `${ESTIMATED_SHARES}: include părți din contracte cu mai mulți câștigători` : null },
       { label: "Înregistrări", width: 70, align: "right", text: (r) => formatInt(r.n) },
       { label: "Valoare", width: 110, align: "right", text: (r) => formatRonFull(r.value), strong: true },
       { label: "Din total", width: 56, align: "right", text: (r) => percent(r.share) },
+    ] : [
+      { label: "Nr.", width: 30, text: (_r, i) => String(i + 1) },
+      { label: "Autoritate", width: l.width - 30 - 62 - 112 - 112, text: (r) => r.name ? titleName(r.name) : "Partener neidentificat", lines: 2, strong: true },
+      { label: "Înregistrări", width: 62, align: "right", text: (r) => formatInt(r.n) },
+      { label: "Cu alți câștigători", width: 112, align: "right", text: (r) => r.joint > 0 ? formatRonFull(r.joint) : "—" },
+      { label: "Valoare", width: 112, align: "right", text: (r) => formatRonFull(r.value), strong: true },
     ];
     table(l, columns, data.partners);
     cutNote(l, data.partners.length, s.partners, o, isAuth ? ["furnizor", "furnizori"] : ["autoritate", "autorități"]);
   }
 
   if (want("inregistrari") && data.records.length > 0) {
-    heading(l, "Înregistrări", `${period[0]!.toUpperCase()}${period.slice(1)} · ${o.order === "data" ? "cele mai noi întâi" : "de la cea mai mare valoare"}. La un contract cu mai mulți câștigători, valoarea e partea egală a fiecăruia.`);
+    heading(l, "Înregistrări", `${period[0]!.toUpperCase()}${period.slice(1)} · ${o.order === "data" ? "cele mai noi întâi" : "de la cea mai mare valoare"}. La un contract cu mai mulți câștigători, valoarea e a contractului întreg.`);
+    const others = (r: ExportRecord) => r.src === "contract" ? coWinnersText(r.others.map((n) => titleName(n)), r.nWinners) : null;
     const columns: Column<ExportRecord>[] = [
       { label: "Data", width: 58, text: (r) => r.date ? formatCalendarDate(r.date) : "fără dată" },
       { label: "Tip", width: 52, text: (r) => r.src === "da" ? "directă" : "contract" },
-      { label: isAuth ? "Furnizor" : "Autoritate", width: 165, text: (r) => r.partner ? titleName(r.partner) : "—", lines: 2 },
-      { label: "Obiect", width: l.width - 58 - 52 - 165 - 96, text: (r) => r.object ?? "—", lines: 2, sub: (r) => r.src === "contract" ? [procedureLabel(r.procedure), r.nWinners > 1 ? `${r.nWinners} câștigători` : null].filter(Boolean).join(" · ") || null : null },
+      // The other winners of a contract stand where they read as such: under the firm the row names on an
+      // institution's list, with the contract's own facts on a firm's.
+      { label: isAuth ? "Furnizor" : "Autoritate", width: 165, text: (r) => r.partner ? titleName(r.partner) : "—", lines: 2,
+        sub: (r) => isAuth ? others(r) : null, subLines: 2 },
+      { label: "Obiect", width: l.width - 58 - 52 - 165 - 96, text: (r) => r.object ?? "—", lines: 2, subLines: 3,
+        sub: (r) => r.src === "contract" ? [procedureLabel(r.procedure), isAuth ? null : others(r)].filter(Boolean).join(" · ") || null : null },
       { label: "Valoare", width: 96, align: "right", text: (r) => formatRonFull(r.value), strong: true },
     ];
     table(l, columns, data.records);
@@ -189,13 +243,15 @@ export function buildEntityPdf(data: EntityExportData, o: ExportOptions, generat
   }
 
   // ── What the figures are, once, at the end ────────────────────────────────────────────────────────────────────────
-  l.need(74);
+  l.need(86);
   l.gap(20);
   l.line(l.left, l.y, l.left + l.width, l.y, INK.line2);
   l.gap(8);
   l.text("Ce includ cifrele", font("text", 8.5, 600), INK.ink2, l.left, l.y + 8);
   l.y += 14;
-  l.paragraph(`Achiziții directe acceptate, cu valoare peste 0 și de cel mult 2 milioane lei, și contracte și comenzi subsecvente din proceduri, cu valoare în lei. Acordurile-cadru sunt plafoane și nu se adună. Sumele sunt valori contractate, publicate în SEAP (e-licitatie.ro) și TED, nu plăți. Datele se schimbă zilnic: pagina la zi e la ${address}. Cum se formează totalurile: ${SITE}/metodologie.`, font("text", 8, 400), INK.muted, 11.5);
+  l.paragraph(`Achiziții directe acceptate, cu valoare peste 0 și de cel mult 2 milioane lei, și contracte și comenzi subsecvente din proceduri, cu valoare în lei. Acordurile-cadru sunt plafoane și nu se adună. ${isAuth
+    ? "Un contract cu mai mulți câștigători se numără o dată; între firme e împărțit egal, o estimare, fiindcă SEAP nu publică partea fiecăruia."
+    : `Totalul firmei: ce a câștigat singură plus valoarea întreagă a contractelor câștigate ${WITH_OTHERS}, fiindcă SEAP nu publică partea fiecăruia.`} Sumele sunt valori contractate, publicate în SEAP (e-licitatie.ro) și TED, nu plăți. Datele se schimbă zilnic: pagina la zi e la ${address}. Cum se formează totalurile: ${SITE}/metodologie.`, font("text", 8, 400), INK.muted, 11.5);
 
   const chrome = (ctx: Ctx, page: number, pages: number) => {
     // Head: the site's name as its header writes it, and whose document this is.

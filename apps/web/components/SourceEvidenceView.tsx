@@ -4,7 +4,8 @@ import type { SourceEvidence } from "@/lib/source-evidence";
 import { evidenceLinks } from "@/lib/ask/evidence";
 import Lei from "./Lei";
 import { countWords } from "@/lib/ask/answer-text";
-import { cleanName, formatCalendarDate, formatInt } from "@/lib/format";
+import { cleanName, formatCalendarDate, formatInt, formatRon } from "@/lib/format";
+import { ESTIMATED_SHARES_TIP } from "@/lib/consortium";
 import { groupSourceRecords, sharedTitleStart, sourcePage } from "@/lib/source-groups";
 import ClipButton from "./ClipButton";
 import EntityName from "./EntityName";
@@ -14,13 +15,20 @@ import "./source-evidence.css";
 
 /*
  * The records behind a finding (a signal's sources, a Radiografie pattern's), owner 7 November 2026: one row per
- * record, a consortium contract's halves under one contract; each row opens its own page here first (a direct
+ * record, the winners of one contract under that contract; each row opens its own page here first (a direct
  * acquisition /achizitii, a contract /contracte), with SEAP and TED beside it as the external sources. Dates
  * dd.mm.yyyy, values in lei to the leu with the exact amount on hover or tap (Decision A, owner, 20 November 2026),
  * recorded and not payments.
+ *
+ * A finding's numbers stay on each winner's equal share of a contract with several winners (owner, 15 December 2026:
+ * signals, their evidence and the score are unchanged), so the column still adds up to the finding's sum. What a row
+ * shows is said as it is: a winner's amount is an estimated part, a row with one firm's part names the contract's
+ * whole value beside it, and a row with every winner is the whole contract.
  */
 
 const amount = (value: string) => <Lei value={value} unit={false} />;
+/** „ din 9 mil. lei”: the whole value of the contract a row shows a part of, when the source has it. */
+const whole = (value: string | null | undefined) => (value != null && Number(value) > 0 ? ` din ${formatRon(Number(value))}` : "");
 
 /** What every record of a selection has in common (one institution, one notice, one CPV): said once above its table. */
 function commonFacts(records: SourceEvidence["records"]) {
@@ -101,8 +109,8 @@ export default function SourceEvidenceView({ evidence, href, page: requestedPage
     </div>}
     <a className="source-evidence-csv" {...complet} href={`/api/evidence/sources?${csvQuery}`} download>Descarcă înregistrările · CSV <span aria-hidden="true">↓</span></a>
     {evidence.warnings.length > 0 && <details className="source-evidence-notes" open={notesOpen}><summary>Ce trebuie verificat înainte de a cita{!notesOpen && <span className="source-evidence-n"> · {countWords(evidence.warnings.length, "punct", "puncte")}</span>}</summary><ul>{evidence.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></details>}
-    {/* „Valori înregistrate, nu plăți” is the site footer's (owner, 17 November 2026); a consortium's shares stay said here. */}
-    {grouped && <p className="hint source-evidence-basis">La o asociere, fiecare câștigător are cota lui <Term tip id="consortiu" /></p>}
+    {/* „Valori înregistrate, nu plăți” is the site footer's (owner, 17 November 2026); the estimated parts stay said here. */}
+    {grouped && <p className="hint source-evidence-basis">La contractele cu mai mulți câștigători, fiecare are o parte estimată <Term tip title={ESTIMATED_SHARES_TIP.title} text={ESTIMATED_SHARES_TIP.text} /></p>}
     {shared && <p className="source-evidence-shared">{shared.lots ? <>Titlul comun al loturilor: „{shared.start}”.</> : <>Titlurile încep la fel: „{shared.start} …”. Rândurile arată continuarea.</>}</p>}
     {/* Without the codes the line keeps the institution every row shares (the rows do not name it), else it goes. */}
     {commonLine.length > 0 && <p className="source-evidence-common" {...(commonAuthority ? {} : complet)}>Toate rândurile: {commonLine.map((f, i) => <span key={i} {...(commonAuthority && i === 0 ? {} : complet)}>{i > 0 && " · "}{f}</span>)}</p>}
@@ -131,13 +139,15 @@ export default function SourceEvidenceView({ evidence, href, page: requestedPage
             {group.records.map((r, i) => <span className="se-party" key={`${r.supplierId ?? r.supplier}:${i}`}>
               {(!same.authority || winners > 1) && <span className="se-role">{winners > 1 ? (group.records.length > 1 ? `Câștigătorul ${i + 1} din ${winners}` : `Unul din ${countWords(winners, "câștigător", "câștigători")}`) : row.src === "da" ? "Furnizorul" : "Câștigătorul"}</span>}
               {r.supplier ? <EntityName id={r.supplierId} role="supplier">{cleanName(r.supplier)}</EntityName> : "Neidentificat"}
-              {winners > 1 && <span className="se-share"> · cotă {r.originalValueExact === null ? "nepublicată" : <Lei value={r.valueExact} />}</span>}
+              {/* Each listed winner's part, where the row lists several; one firm's part is the row's value, said under it. */}
+              {winners > 1 && group.records.length > 1 && <span className="se-share"> · {r.originalValueExact === null ? "valoare nepublicată" : <>parte estimată <Lei value={r.valueExact} /></>}</span>}
             </span>)}
           </td>
           <td data-label="Data">{row.date ? formatCalendarDate(row.date.slice(0, 10)) : "Neprecizată"}</td>
           <td className="num" data-label="Valoare · lei">{group.missingValue && group.records.length === 1 ? "Valoare lipsă" : amount(group.valueExact)}
-            {winners > 1 && <span className="se-note">{group.records.length >= winners ? `${countWords(winners, "cotă egală", "cote egale")}` : group.records.length > 1 ? `${countWords(group.records.length, "cotă", "cote")} din ${formatInt(winners)}` : "cota firmei"}</span>}
-            {group.missingValue && group.records.length > 1 && <span className="se-note">fără cotele nepublicate</span>}</td>
+            {winners > 1 && <span className="se-note">{group.records.length >= winners ? "contractul întreg"
+              : `${group.records.length > 1 ? `${countWords(group.records.length, "parte estimată", "părți estimate")} din ${formatInt(winners)}` : "parte estimată"}${whole(row.contractValueFull)}`}</span>}
+            {group.missingValue && group.records.length > 1 && <span className="se-note">fără valorile nepublicate</span>}</td>
         </tr>;
       })}
     </tbody></table></div> : <p className="source-evidence-empty">Nu există înregistrări verificabile în selecția curentă. Contextul și limitele rămân; lipsa surselor e spusă, nu ascunsă.</p>}

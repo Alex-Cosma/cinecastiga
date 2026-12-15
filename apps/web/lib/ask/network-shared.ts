@@ -105,22 +105,27 @@ export interface NetworkPartner {
   signals: string[];
   /**
    * The relation's share of everything the firm won on SEAP (an institution in the centre), shown from 50% and
-   * 50.000 lei of the firm's total, without a dependence signal (final §3.7); null otherwise.
+   * 50.000 lei of the firm's total, without a dependence signal (final §3.7); null otherwise. Both sides are the
+   * firm's own numbers: its contracts at their whole value, here and in all (owner, 15 December 2026).
    */
   firmShare: number | null;
 }
 
-/** A partner's row in one list: the value and the records of the list's selection, and the value from contracts with several winners. */
+/**
+ * A partner's row in one list: the value and the records of the list's selection, and of that value what comes from
+ * contracts with several winners: their whole value around a firm (NetworkData.own), the estimated shares otherwise.
+ */
 export interface NetworkRow { entityId: string; value: number; count: number; joint: number }
 
 export interface NetworkListData {
   /** Partners in the list, every one (not only the rows held). */
   partners: number;
   value: number;
+  /** The list's records; around an institution a contract with several winners is one record, whichever of its winners are listed. */
   count: number;
   /** Partners with a single record in the list's selection (final §3.7, the summary). */
   oneOff: number;
-  /** Value from contracts with several winners (shared equally). */
+  /** Of `value`, what comes from contracts with several winners (as NetworkRow.joint). */
   joint: number;
   /** The first NETWORK_ROWS of every order, by value. */
   rows: NetworkRow[];
@@ -130,6 +135,12 @@ export interface NetworkListData {
 export interface NetworkData {
   block: "network";
   focal: { entityId: string; name: string; role: string };
+  /**
+   * A firm in the centre, read as its own numbers (owner, 15 December 2026): every value is of the firm's records at
+   * their contracts' whole value, so `joint` is what it won with other winners. Absent: the values are sums of the
+   * estimated equal shares (an institution in the centre, an answer stored before, a build without the firms' totals).
+   */
+  own?: true;
   /** The reference year the groups are counted from. */
   since: number;
   /** The list the question asked for (its group): what a watch compares (answer-core.ts); the screen shows the applied question's. */
@@ -176,7 +187,7 @@ export const DEPENDENCE_PAIR_SHARE = 0.85;
 /** The firm-share label: from this share of the firm's total and this total (final §3.7, decision network-4). */
 export const FIRM_SHARE_MIN = 0.5;
 export const FIRM_SHARE_TOTAL = 50_000;
-/** „în asociere” on a row from this share of its value from contracts with several winners (final §3.7). */
+/** The summary says the part from contracts with several winners from this share of the list's value (final §3.7). */
 export const JOINT_SHARE = 0.5;
 
 /** What each group holds, for its (?) and the window's rows (final §3.1, kit §4). */

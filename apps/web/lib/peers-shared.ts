@@ -23,8 +23,24 @@ export interface PeerPopulation {
 }
 export interface PeerFilters { dataset: Dataset; year: PeerYear | null; cpv: string | null; county?: string; page: number;
   method?: PeerMethod; populationVersion?: string; members?: PeerSelectionMember[] }
+/**
+ * What a comparison measures (owner, 15 December 2026), by the role compared:
+ *   - a firm's total is its own number: what it won alone plus the whole value of the contracts it won with other
+ *     winners (SEAP publishes no part per winner), so firms are ranked by it; `jointExact` is the second part;
+ *   - an institution's total is what it contracted (the winners' shares of a contract add up to its value);
+ *   - „pe înregistrare” is a statistic of records: the total over the records, a contract counted once on an
+ *     institution's side (`count`), each at its whole value;
+ *   - the activity group's band is on that same count.
+ * `recordCount`, `totalExact` and `meanRounded` stay the sums of the rows as the sources list them (one row per
+ * winner, each with its equal share): a saved comparison is checked against its rows by them.
+ */
+export interface PeerShown { totalExact: string; jointExact: string; meanRounded: string; count: number }
+/** A member's numbers as the page shows them; those of a comparison saved before 15 December 2026 are its rows' sums. */
+export const peerShown = (m: Pick<PeerMember, "shown" | "totalExact" | "meanRounded" | "recordCount">): PeerShown =>
+  m.shown ?? { totalExact: m.totalExact, jointExact: "0", meanRounded: m.meanRounded, count: m.recordCount };
 export interface PeerMember {
   entity: ConnectionEntity; recordCount: number; totalExact: string; meanRounded: string;
+  shown?: PeerShown;
   daRows: number; contractRows: number; distinctContracts: number; firstDate: string | null; lastDate: string | null;
   spec: AskSpec;
   population?: PeerPopulation; selectionReason?: "population" | "manual";
@@ -33,7 +49,9 @@ export interface PeerMember {
  * One member of the group as a dot (owner, 6 November 2026, "Șirul"): its name, total, mean per record and record
  * count; the floats draw, the exact strings show on hover (sum of closing values; mean rounded to two decimals).
  */
-export interface PeerPoint { id: string; name: string; total: number; mean: number; records: number; totalExact: string; meanExact: string }
+export interface PeerPoint { id: string; name: string; total: number; mean: number; records: number; totalExact: string; meanExact: string;
+  /** Of a firm's `total`: the whole value of the contracts it won with other winners. */
+  joint?: number }
 /** At most this many dots; a larger group sends an even sample by rank plus its top, and says so. */
 export const PEER_POINTS_LIMIT = 3000;
 export interface PeersResult {
@@ -73,6 +91,11 @@ export function peerSourceSpec(entity: Pick<ConnectionEntity, "id" | "name" | "r
 
 export type PeersResponse = PeersResult;
 export const peerMemberSpec = peerSourceSpec;
+
+/** How a contract with several winners enters a comparison, said in „Detalii tehnice” (the rule of PeerShown). */
+export const peerJointNote = (role: ConnectionRole) => role === "supplier"
+  ? "La o firmă, un contract cu mai mulți câștigători intră cu valoarea lui întreagă: SEAP nu publică partea fiecăruia."
+  : "Un contract cu mai mulți câștigători se numără o singură dată, cu valoarea lui întreagă.";
 
 /** Explicit all-selection semantics; numeric-year/single-division receipts keep their historic prose. */
 export function peerScopeDescriptions(descriptions: string[], year: PeerYear | null, cpv: string | null): string[] {

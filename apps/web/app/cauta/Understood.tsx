@@ -22,6 +22,7 @@ import {TownHallPicker} from '../TownHallTile';
 import {scrollMotion} from '../../components/motion/scroll';
 import {realShort,realSum,type ShortTwin} from '@/lib/topic-search/short-answer-real';
 import {useSumMode} from '@/components/sums/sum-engine';
+import {WITH_OTHERS,WITH_OTHERS_TIP,jointRecordTip} from '@/lib/consortium';
 import BothReadings from '@/components/discover/BothReadings';
 
 const capital=(s:string)=>s.charAt(0).toLocaleUpperCase('ro-RO')+s.slice(1);
@@ -230,8 +231,13 @@ export function Understood({scope,effective,t,place}:{scope:TopicScope;effective
  </section>;
 }
 
-type Side={entityId:string|null;name:string;value:number;count:number};
-type AskData={block:'stat';stat:{value:number;count:number}}|{block:'table';rows:Side[];totals?:{value:number;count:number;entities:number}}|{block:'timeseries';series:{year:number;value:number;count:number}[]}|{block:'compare';entities:Side[]}|MapData;
+/**
+ * `joint` (owner, 15 December 2026): on a firm's own number (a firm's row, the total of one firm, one of its years), the
+ * part of `value` that is the whole value of the contracts it won with other winners; SEAP publishes no part per winner.
+ * Such a number is no part of a whole: it is shown with its second part named and without a percentage.
+ */
+type Side={entityId:string|null;name:string;value:number;count:number;joint?:number};
+type AskData={block:'stat';stat:{value:number;count:number;joint?:number}}|{block:'table';rows:Side[];totals?:{value:number;count:number;entities:number}}|{block:'timeseries';series:{year:number;value:number;count:number;joint?:number}[]}|{block:'compare';entities:Side[]}|MapData;
 /** One record of /api/ask/rows: the largest records of the selection. */
 type RecordRow={title:string|null;cpvName:string|null;date:string|null;authorityId?:string|null;authority:string|null;supplierId?:string|null;supplier:string|null;value:number|null;src:'da'|'contracts';refId:string|null;contractValueFull?:string|null;nWinners?:number|null};
 /** A party of a record: its name, linked to its page when the registry identifies it. */
@@ -313,6 +319,8 @@ const yearRows=(answer:Answer)=>{const f=answer.top?.spec.filters;return Math.ma
 const partialLikely=(answer:Answer,i:number)=>{const year=(answer.top?.spec.filters.yearFrom??FIRST_YEAR)+i;return year===FIRST_YEAR||year===new Date().getFullYear();};
 const shareText=(n:number)=>n<0.005?'sub 1%':`${Math.round(n*100)}%`;
 const recordsWord=(n:number)=>countWords(n,'înregistrare','înregistrări');
+/** After a firm's own number, its second part: „ · 4,6 mld. lei cu alți câștigători”; nothing for a firm that won alone. */
+const withOthers=(joint:number|undefined)=>joint!==undefined&&joint>0?` · ${formatRon(joint)} ${WITH_OTHERS}`:'';
 /** „Iluminat exterior (31527200-8)”: the class, with its code kept on one line. */
 function CpvLine({label}:{label:string}){const m=/^(.*) \((\d{8}-\d)\)$/.exec(label);return m?<>{m[1]} <code>{m[2]}</code></>:<>{label}</>;}
 /** A „?” drawn inside a ghost: the same mark, nothing to focus. */
@@ -416,12 +424,17 @@ export function SubjectAnswer({answer,scope,notes=[],literalHref,titles,onCount,
  // A period of one year needs no year on each purchase.
  const oneYear=filters.yearFrom!==undefined&&filters.yearFrom===filters.yearTo;
  const partial=new Map(((ready.top?.ok?ready.top.partialYears:undefined)??(ready.total?.ok?ready.total.partialYears:undefined)??[]).map(p=>[p.year,p.note]));
- const bar=(fraction:number,i:number,extra='')=><span className="topic-answer-bar" aria-hidden="true"><span className={`cm-x${extra}`} style={{width:`${Math.max(0,Math.min(100,fraction*100))}%`,'--i':i} as React.CSSProperties}/></span>;
+ // `joint` (0..1): how much of a firm's own number was won with other winners, drawn as a lighter tint of the bar inside its outline.
+ const bar=(fraction:number,i:number,extra='',joint=0)=><span className="topic-answer-bar" aria-hidden="true"><span className={`cm-x${extra}${joint>0?' is-own':''}`} style={{width:`${Math.max(0,Math.min(100,fraction*100))}%`,'--i':i,...(joint>0?{'--a':`${Math.round((1-Math.min(1,joint))*1000)/10}%`}:{})} as React.CSSProperties}/></span>;
+ // A firm's own numbers (the firms of a selection, or the institutions and years of one named firm) are no parts of a
+ // whole: no percentage beside them.
+ const ownRows=kind==='suppliers'||filters.supplierId!==undefined;
  /** The rows, the total and the two sides of a comparison in one reading of the sums (`id` names its list's label). */
  const drawn=(reading:{total:AskData|undefined;top:AskData|undefined},id:string)=>{
  const totalData=reading.total,topData=reading.top;
  const mapData=topData?.block==='map'?topData:null;
  const total=totalData?.block==='stat'?totalData.stat:answer.top?.kind==='counties'&&mapData?mapTotal(mapData):null;
+ const totalJoint=totalData?.block==='stat'?totalData.stat.joint??0:0;
  const sides=totalData?.block==='compare'?totalData.entities:null;
  const rows=topData?.block==='table'?topData.rows:null;
  const years=topData?.block==='timeseries'?topData.series.filter(y=>y.count>0):null;
@@ -434,14 +447,14 @@ export function SubjectAnswer({answer,scope,notes=[],literalHref,titles,onCount,
      {r.refId?<Link prefetch={false} className="topic-answer-title" title={title} href={r.src==='contracts'?`/contracte/i/${r.refId}`:`/achizitii/${r.refId}`}>{title}</Link>:<span className="topic-answer-title">{title}</span>}
      <small className="topic-answer-parties">{r.authority&&<span className="topic-answer-buyer"><EntityName id={r.authorityId} role="authority" title={titleName(r.authority)}>{cleanName(r.authority)}</EntityName></span>}
       {shown.length>0&&<> → {shown.map((x,k)=><Fragment key={x.name}>{k>0&&', '}<EntityName id={x.id} role="supplier">{cleanName(x.name)}</EntityName></Fragment>)}</>}
-      {more>0&&<> și încă {more}</>}{!oneYear&&r.date&&<> · {r.date.slice(0,4)}</>}</small>
+      {more>0&&<> și încă {more}</>}{winners>1&&<> <Term tip title={jointRecordTip(winners).title} text={jointRecordTip(winners).text}/></>}{!oneYear&&r.date&&<> · {r.date.slice(0,4)}</>}</small>
     </span>
-    <span className="topic-answer-amount">{value!=null?formatRon(value):'–'}{winners>1&&<small><Term hold="line" tip title="Contract întreg" text={`${winners} câștigători. Arătăm valoarea întregului contract, o singură dată, nu partea fiecăruia.`}>contract întreg</Term></small>}</span>
+    <span className="topic-answer-amount">{value!=null?formatRon(value):'–'}</span>
    </li>;}):null)
   :kind==='years'?(years&&years.length>1?(()=>{const max=Math.max(0,...years.map(y=>y.value));return years.map((y,i)=>{const note=partial.get(y.year);
    return <li key={y.year} className="topic-answer-row is-year">
     <span className="topic-answer-year">{y.year}{note&&<small><Term hold="line" tip title="An parțial" text={note}>parțial</Term></small>}</span>
-    {bar(max>0?y.value/max:0,i,note?' is-partial':'')}
+    {bar(max>0?y.value/max:0,i,note?' is-partial':'',y.value>0?(y.joint??0)/y.value:0)}
     <span className="topic-answer-amount">{formatRon(y.value)}</span><span className="topic-answer-n">{recordsWord(y.count)}</span>
    </li>;});})():null)
   :kind==='counties'?(counties?.length?counties.map((c,i)=>{const name=countyName(c.county),href=countyHref(answer.top!.spec,name);
@@ -452,11 +465,11 @@ export function SubjectAnswer({answer,scope,notes=[],literalHref,titles,onCount,
      <small data-only="complet">{measure==='count'?formatRon(c.value):recordsWord(c.count)}{part!=null&&<> · {shareText(part)} din total</>}</small></span>
     <span className="topic-answer-amount">{measure==='count'?recordsWord(c.count):measure==='value_per_capita'?<>{formatInt(Math.round(c.metric))} lei<small>pe locuitor</small></>:formatRon(c.value)}</span>
    </li>;}):null)
-  :kind&&rows?.length?rows.map((r,i)=>{const part=total&&total.value>0?r.value/total.value:null;
+  :kind&&rows?.length?rows.map((r,i)=>{const part=!ownRows&&total&&total.value>0?r.value/total.value:null;
    return <li key={r.entityId??r.name} className="topic-answer-row">
     <span className="topic-answer-rank" aria-hidden="true">{i+1}</span>
     <span className="topic-answer-what"><EntityName id={r.entityId} role={role}>{cleanName(r.name)}</EntityName>
-     <small data-only="complet">{recordsWord(r.count)}{part!=null&&<> · {shareText(part)} din total</>}</small></span>
+     <small data-only="complet">{recordsWord(r.count)}{part!=null&&<> · {shareText(part)} din total</>}{withOthers(r.joint)}</small></span>
     <span className="topic-answer-amount">{formatRon(r.value)}</span>
    </li>;}):null;
  // `data-answer` below: how „Pe scurt” ended. Under a whole question Esențial hides the word lists unless it failed or
@@ -468,6 +481,8 @@ export function SubjectAnswer({answer,scope,notes=[],literalHref,titles,onCount,
   {entities==null&&<p className="topic-answer-value">{shape==='value'?<><strong title={formatRonFull(total.value)}>{formatRon(total.value)}</strong><InfoMark title="Valoare înregistrată" text={`Valoarea înregistrată a contractelor și achizițiilor directe, nu plăți.${adjusted&&kept?' Neajustată la inflație.':''}`}/></>:<strong>{recordsWord(total.count)}</strong>}</p>}
   <p className="topic-answer-count">{shape==='value'&&(entities!=null?`${formatRon(total.value)} în `:'în ')}<Link prefetch={false} href={answer.evidenceHref}>{shape==='value'?recordsWord(total.count):total.count===1?'Vezi înregistrarea':'Vezi înregistrările'} <DiscoveryIcon name="arrow"/></Link></p>
   {shape!=='value'&&<p className="topic-answer-sub">fără valoare înregistrată</p>}
+  {/* One firm's own total: what it won alone and, at the contracts' whole value, with other winners. */}
+  {shape==='value'&&entities==null&&totalJoint>0&&<p className="topic-answer-sub topic-answer-own">{total.value-totalJoint>0&&<span>singură {formatRon(total.value-totalJoint)}</span>}<span>{WITH_OTHERS} {formatRon(totalJoint)} <Term tip title={WITH_OTHERS_TIP.title} text={WITH_OTHERS_TIP.text}/></span></p>}
  </div>;
  return {list,rail,sides};};
  const stated=drawn({total:totalData,top:topData},labelId),twinned=real?drawn(real,`${labelId}-r`):null;
@@ -484,7 +499,7 @@ export function SubjectAnswer({answer,scope,notes=[],literalHref,titles,onCount,
    :sides?both(d=>{const sides=d.sides??[],max=Math.max(0,...sides.map(x=>x.value));return <><ol className="topic-answer-sides" role="list" data-chart="">{sides.map((x,i)=><li key={x.entityId??x.name}>
      <EntityName id={x.entityId}>{cleanName(x.name)}</EntityName>
      <strong className="topic-answer-side-value">{x.count?formatRon(x.value):'nicio achiziție'}</strong>
-     <small>{x.count?`în ${recordsWord(x.count)}`:' '}</small>
+     <small>{x.count?`în ${recordsWord(x.count)}${withOthers(x.joint)}`:' '}</small>
      {bar(max>0?x.value/max:0,i)}
     </li>)}</ol></>;})
    :both(({list,rail})=><div className={`topic-answer-body${list?' has-list':''}${led&&list?' is-led':''}`}>{led?<>{list}{rail}</>:<>{rail}{list}</>}</div>)}

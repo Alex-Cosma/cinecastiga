@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type Keyboard
 import Link from "next/link";
 import Term from "@/components/Term";
 import { glossaryEntry } from "@/lib/glossary";
+import { ESTIMATED_SHARES, ESTIMATED_SHARES_TIP } from "@/lib/consortium";
 import { StillSum } from "@/components/still/Still";
 import { useSumMode } from "@/components/sums/sum-engine";
 import { chartPace } from "../../../../components/motion/pace";
@@ -204,13 +205,15 @@ export default function DependencyScatter({ rows: seapRows, rowsReal = null, win
  <svg viewBox="0 0 700 370" role="group" aria-label={`Furnizorii ${tidyName(authorityName)}`}><defs><clipPath id="rv-supplier-clip"><rect x="37" y="43" width="663" height="300"/></clipPath></defs>
  {[0, .25, .5, .75, 1].map(t => <g key={t}><line className="rv-grid" x1={62} x2={675} y1={68 + t * 250} y2={68 + t * 250}/><text className="rv-axis" x={50} y={72 + t * 250} textAnchor="end">{percent(Math.max(0, 1 - zoom.y - t / zoom.k))}</text><text className="rv-axis" x={62 + t * 613} y={342} textAnchor="middle">{percent((zoom.x + t / zoom.k) * maxX)}</text></g>)}
  <text className="rv-chart-label" x={62} y={17}>Cât din câștigurile publice ale firmei vin de aici</text><text className="rv-axis" x={350} y={367} textAnchor="middle">Furnizorul în valoarea atribuită de autoritate</text><g clipPath="url(#rv-supplier-clip)">{points.map(s => <SupplierDot key={s.id} born={!drawn ? "cm-pt" : fresh?.has(s.id) ? "cm-in" : ""} i={shown.indexOf(s)} selected={p.id === s.id} ring={chose && p.id === s.id} cx={X(s.shareHere)} cy={Y(s.shareLife)} r={R(s.all)}
-            aria={`${tidyName(s.name)}, ${sharePct(s.shareHere)} din autoritate, ${sharePct(s.shareLife)} din câștigurile publice ale firmei`} tip={tip.bind(shortName(s.name), formatRon(s.all), `${sharePct(s.shareHere)} din autoritate · ${sharePct(s.shareLife)} din câștigurile firmei`)} onSelect={() => select(s)}
+            aria={`${tidyName(s.name)}, ${sharePct(s.shareHere)} din autoritate, ${sharePct(s.shareLife)} din câștigurile publice ale firmei`} tip={tip.bind(shortName(s.name), formatRon(s.all), `${sharePct(s.shareHere)} din autoritate · ${sharePct(s.shareLife)} din câștigurile firmei${s.estimated ? ` · ${ESTIMATED_SHARES}` : ""}`)} onSelect={() => select(s)}
             label={p.id === s.id && <DotLabel first={!drawn} x={Math.min(470, Math.max(62, X(s.shareHere) - 60))} y={Y(s.shareLife) > 258 ? Y(s.shareLife) - R(s.all) - 10 : Y(s.shareLife) + R(s.all) + 20}>{(() => { const nm = shortName(s.name); return nm.length > 30 ? `${nm.slice(0, 29).trimEnd()}…` : nm; })()}</DotLabel>}/>)}</g></svg></div>
  {visible < shown.length && <p className="rv-small">{visible} din {countWords(shown.length, "furnizor", "furnizori")} în zona vizibilă</p>}</div></div>
  <aside ref={detail} tabIndex={-1} className="rv-selection" aria-live="polite"><p className="rv-small">Relația · {yearRange(p.y0, p.y1)}{inChart ? "" : " · în afara graficului"}</p><h3><Link prefetch={false} href={`/entitati/${p.id}`}>{shortName(p.name)}</Link></h3><dl>
- <div><dt>Valoare alocată <Term tip id="consortiu" /></dt><dd>{formatRon(p.all)}<small>{p.here > 0 && p.daHere > 0 ? `${formatRon(p.here)} contracte · ${formatRon(p.daHere)} achiziții directe` : p.here > 0 ? "doar contracte prin proceduri" : "doar achiziții directe"}</small></dd></div>
+ <div><dt>Valoare alocată <Term tip title="Valoare alocată" text={"Contractele și achizițiile directe ale firmei la această autoritate. La un contract cu mai mulți câștigători, partea firmei e estimată: SEAP nu publică partea fiecăruia, așa că valoarea e împărțită egal."} /></dt><dd>{formatRon(p.all)}<small>{p.here > 0 && p.daHere > 0 ? `${formatRon(p.here)} contracte · ${formatRon(p.daHere)} achiziții directe` : p.here > 0 ? "doar contracte prin proceduri" : "doar achiziții directe"}</small></dd></div>
 {/* The firm's dependence first, then its weight for the authority (owner, 19 November 2026). */}
- <div><dt>Cât din câștigurile publice ale firmei vin de aici</dt><dd>{sharePct(p.shareLife)}{p.daTotal != null && <small>din {formatRon(p.total)}, cu achizițiile directe ({formatRon(p.daTotal)})</small>}</dd></div>
+{/* The denominator is the sum of the firm's parts, not the total on its own page (alone plus the whole value of what
+     it won with other winners): where it includes estimated parts it carries the mark (owner, 15 December 2026). */}
+ <div><dt>Cât din câștigurile publice ale firmei vin de aici</dt><dd>{sharePct(p.shareLife)}{p.daTotal != null && <small>din {formatRon(p.total)}, cu achizițiile directe ({formatRon(p.daTotal)}){p.estimated && <> · <Term tip hold="line" title={ESTIMATED_SHARES_TIP.title} text={ESTIMATED_SHARES_TIP.text}>{ESTIMATED_SHARES}</Term></>}</small>}</dd></div>
  <div><dt>Din valoarea atribuită de autoritate</dt><dd>{sharePct(p.shareHere)}</dd></div>
  <div><dt>Înregistrări în relație</dt><dd>{formatInt(p.n + p.nDa)}<small>{recordWords(p)}</small></dd></div></dl><button className="rv-primary" onClick={() => setSources(true)}>Verifică relația în înregistrări</button>
  {/* A tag whose explanation opens over the page after a resting mouse, at once on a tap or from the keyboard

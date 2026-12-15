@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { calcWords, caveatKind, shownWords, splitCaveats } from "./caveat-kinds";
+import { calcWords, caveatKind, estimatedPart, estimateNote, keepsByFirm, shownWords, splitCaveats } from "./caveat-kinds";
 import { CONTRACT_CAP_CAVEAT, DA_PLAFOND_CAVEAT, PERIOD_UNKNOWN_CAVEAT, TREND_2018_NOTE, countyCaveat, partialYearsCaveat, seatNote, uatScopeCaveat } from "./compile";
 import { POPULATION_CARD_NOTE, perCapitaCaveat } from "./per-capita";
 import { kindLeftOutNote } from "./purchase";
@@ -79,5 +79,37 @@ describe("where an answer's notes are read", () => {
     expect(calcWords(uatScopeCaveat("Municipiul București", 1, 179132))).toMatch(/Primăriile celor șase sectoare sunt autorități separate și nu sunt incluse\.$/);
     expect(calcWords("Din „x” nu sunt numărate: y.")).toBe("Din „x” nu sunt numărate: y.");
     expect(splitCaveats(["Sursă: achiziții directe + contracte din proceduri, fără dubluri. TED nu se adună.", CONTRACT_CAP_CAVEAT])).toEqual({ shown: [], calc: [] });
+  });
+  it("says in „Cum am calculat” which figure is a sum of estimated shares, and only where one is on screen", () => {
+    const spec = (filters: AskSpec["filters"] = {}, extra: Partial<AskSpec> = {}) => ({ block: "table", measure: "value", filters, ...extra }) as AskSpec;
+    const firms = [{ joint: 5 }, { joint: 0 }], shares = [{}, {}];
+    // Firms' own totals are whole: nothing is estimated, until a category's total is set against the selection's.
+    expect(estimatedPart(spec({}, { dim: "supplier" }), { block: "table", rows: firms })).toBeNull();
+    expect(estimatedPart(spec({ maxEmployees: 9 }, { dim: "supplier" }), { block: "table", rows: firms, group: {} })).toBe("band");
+    // Rows of firms without their own totals (an answer from before the rule) are sums of shares.
+    expect(estimatedPart(spec({}, { dim: "supplier" }), { block: "table", rows: shares })).toBe("sums");
+    // The institutions' side holds whole contracts, unless the selection keeps only some firms.
+    expect(estimatedPart(spec({ county: "Cluj" }, { dim: "authority" }), { block: "table", rows: shares })).toBeNull();
+    expect(estimatedPart(spec({ firmSeat: "other" }, { dim: "authority" }), { block: "table", rows: shares })).toBe("sums");
+    // The map's lenses by something of the firm; one firm's own map otherwise.
+    expect(estimatedPart(spec(), { block: "map" }, "seat")).toBe("seat");
+    expect(estimatedPart(spec({ supplierId: 7 }), { block: "map" }, "share")).toBe("share");
+    expect(estimatedPart(spec({ supplierId: 7 }), { block: "map" }, "value")).toBeNull();
+    // One firm's total is its own, and so is what divides it; without its parts (before the rule) it is a sum of shares.
+    expect(estimatedPart(spec({ supplierId: 7 }), { block: "stat", stat: { joint: 5 } })).toBeNull();
+    expect(estimatedPart(spec({ supplierId: 7 }), { block: "stat", stat: {} })).toBe("sums");
+    expect(estimatedPart(spec({ seatCounty: "Cluj" }), { block: "stat", stat: {} })).toBe("sums");
+    expect(estimatedPart(spec(), { block: "stat", stat: {} })).toBeNull();
+    expect(estimatedPart(spec({ supplierId: 7 }), { block: "timeseries", series: [{ joint: 0 }] })).toBeNull();
+    // A direct acquisition has one winner: never an estimate.
+    expect(estimatedPart(spec({ firmSeat: "other" }, { dataset: "da" }), { block: "stat", stat: {} })).toBeNull();
+    expect(estimatedPart(spec({}, { dataset: "da" }), { block: "map" }, "seat")).toBeNull();
+    expect([keepsByFirm(spec({ county: "Cluj", cpvTerm: "drumuri" })), keepsByFirm(spec({ adminName: "X" }))]).toEqual([false, true]);
+    expect(estimateNote("seat")).toBe("„Firme din județ” include părți estimate din contracte cu mai mulți câștigători: SEAP nu publică partea fiecăruia, așa că valoarea e împărțită egal.");
+    expect(estimateNote("share", "Cota firmelor")).toMatch(/^„Cota firmelor” include părți estimate/);
+    expect(estimateNote("band")).toMatch(/^„Totalul categoriei” include părți estimate/);
+    expect(estimateNote("sums")).toBe("Include părți estimate din contracte cu mai mulți câștigători: SEAP nu publică partea fiecăruia, așa că valoarea e împărțită egal.");
+    // The note is this question's reading: in „Cum am calculat”, never dropped as a general rule.
+    expect(caveatKind(estimateNote("sums"))).toBe("calc");
   });
 });

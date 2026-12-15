@@ -14,6 +14,7 @@ import { countWords } from "@/lib/ask/answer-text";
 import { awardUrl } from "@/lib/elicitatie";
 import { FLAG_META, FLAG_ORDER, flagFindingLabel, flagLabel } from "@/lib/flags";
 import { GLOSSARY } from "@/lib/glossary";
+import { ESTIMATED_SHARES_TIP } from "@/lib/consortium";
 import { cleanName, countyLabel, formatRon } from "@/lib/format";
 import { titleName } from "../../../lib/tidy-name";
 import { tedNoticeUrl } from "@/lib/record-context";
@@ -223,9 +224,10 @@ function Shares({ d }: { d: SignalPageData }) {
   const SHOWN = 12;
   const title = d.code === "award_dependence" ? "Instituțiile firmei" : d.code === "net_shared_admin" ? "Firmele, la această instituție" : "Furnizorii instituției";
   const rest = shares.slice(SHOWN);
-  // What the shares count joins the consortium's "?", beside the title (owner, 17 November 2026: no line under it).
-  const counts = d.code === "net_shared_admin" ? "Achiziții directe și cote din contracte, înregistrate." : "Contracte prin proceduri; la o asociere, cota fiecărui câștigător.";
-  return <RecordSection id="parti" title={<>{title} <Term tip title="Ce se numără" text={`${counts} ${GLOSSARY.consortiu.title}: ${GLOSSARY.consortiu.text.charAt(0).toLowerCase()}${GLOSSARY.consortiu.text.slice(1)}`} /></>}>
+  // What the shares count, in the "?" beside the title (owner, 17 November 2026: no line under it). The parts add up to
+  // a whole, so a contract with several winners is split equally between them: an estimate, said as one (15 December 2026).
+  const counts = d.code === "net_shared_admin" ? "Achiziții directe și contracte, înregistrate." : "Contracte prin proceduri.";
+  return <RecordSection id="parti" title={<>{title} <Term tip title="Ce se numără" text={`${counts} ${ESTIMATED_SHARES_TIP.text}`} /></>}>
     <ShareList label={title} rows={shares.slice(0, SHOWN).map((s) => ({
       key: s.id ?? s.name, name: <Party party={s} role={side} />, share: s.share, shareText: shareWords(s.share),
       detail: <><Lei value={s.valueExact} /> · {d.code === "net_shared_admin" ? countWords(s.count, "înregistrare", "înregistrări") : countWords(s.count, "contract", "contracte")}</>,

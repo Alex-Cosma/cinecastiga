@@ -179,6 +179,15 @@ export const entityProfile = martsSchema.table(
     totalRonFull: numeric("total_ron_full"),
     /** Equal-split attribution — an ASSUMPTION (SICAP gives no per-member split). */
     totalRonSplit: numeric("total_ron_split"),
+    /** Contracts with several winners (0127; owner, 15 December 2026). `total_ron_full` has always been written equal
+     *  to `total_ron_split` and keeps many readers, so the whole value has its own columns: the part of
+     *  `total_ron_split` that is estimated shares of such contracts, and their whole value once per row of the
+     *  entity. A firm won alone `total_ron_split - joint_ron_part` and with other winners `joint_ron_full`; the
+     *  latter is not additive across firms, and means nothing on an authority row. 0 where there is none. */
+    jointRonPart: numeric("joint_ron_part").notNull().default("0"),
+    jointRonFull: numeric("joint_ron_full").notNull().default("0"),
+    /** How many of `n_contracts` have several winners. */
+    nContractsJoint: integer("n_contracts_joint").notNull().default(0),
     firstActivity: text("first_activity"),
     lastActivity: text("last_activity"),
     /** MF bilanț (reference.company_financials): latest filing with an employee
@@ -238,6 +247,11 @@ export const entityTopPartners = martsSchema.table(
     rank: integer("rank").notNull(),
     n: integer("n").notNull(),
     totalRon: numeric("total_ron"),
+    /** The part of `total_ron` that is estimated shares of contracts with several winners, and those contracts'
+     *  whole value once per row of the pair (0127): on a firm row, what it won from this institution with other
+     *  winners. `rank` stays the order of `total_ron`. */
+    jointRonPart: numeric("joint_ron_part").notNull().default("0"),
+    jointRonFull: numeric("joint_ron_full").notNull().default("0"),
   },
   (t) => [
     primaryKey({ columns: [t.entityId, t.role, t.partnerEntityId] }),
@@ -245,7 +259,11 @@ export const entityTopPartners = martsSchema.table(
   ],
 );
 
-/** Leaderboards: top entities per role by full-credit spend. */
+/**
+ * Leaderboards: top entities per role. Institutions by `total_ron_full`. Firms (0127; owner, 15 December 2026) by
+ * their own total: won alone plus the whole value of what they won with other winners
+ * (`total_ron_full - joint_ron_part + joint_ron_full`, the columns of entity_profile).
+ */
 export const topEntities = martsSchema.table(
   "top_entities",
   {
@@ -255,6 +273,9 @@ export const topEntities = martsSchema.table(
     entityId: bigint("entity_id", { mode: "bigint" }).notNull(),
     totalRonFull: numeric("total_ron_full"),
     nContracts: integer("n_contracts").notNull().default(0),
+    jointRonPart: numeric("joint_ron_part").notNull().default("0"),
+    jointRonFull: numeric("joint_ron_full").notNull().default("0"),
+    nContractsJoint: integer("n_contracts_joint").notNull().default(0),
   },
   (t) => [primaryKey({ columns: [t.role, t.rank] })],
 );

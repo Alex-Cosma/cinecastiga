@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ceilingWords, COMPETITION_PROCEDURES, coverageEnd, factConditions, factLegacy, factNoReason, factRestricted, factVerdict, monthSpan, noRecordsWords, procedureWords,
-  relationWords, OUTSIDE_WHY, roDay, sampleBadges, shareWords, shortLei, VERDICT_TIPS, VERDICT_WORDS,
+  relationWords, OUTSIDE_WHY, ownParts, partsTip, partsWords, roDay, sampleBadges, sampleValue, shareWords, shortLei, shownSamples, VERDICT_TIPS, VERDICT_WORDS,
 } from "./fact-check-shared";
 import { legacyConditions } from "./filters/legacy-conditions";
 import { shareLabel } from "../entity-summary";
@@ -82,11 +82,10 @@ describe("the words of a verification", () => {
     expect(relationWords({ count: 0, value: 0, yearFirst: null, yearLast: null, frameworks: 0, excluded: 2 })).toEqual({ verdict: "da", facts: ["2 rânduri excluse din sume"] });
   });
 
-  it("badge a record by its procedure, association, offers and a ceiling a build still sums; „ofertă”, never „ofertant”", () => {
-    expect(sampleBadges({ daCode: null, date: null, cpvName: null, value: 1, src: "contracts", procedure: "Licitatie deschisa", nWinners: 3, fullValue: 18_379_470, bids: 1 }))
-      .toEqual(["licitație deschisă", "în asociere · 3 firme · contract 18,4 mil.", "1 ofertă"]);
-    // Kit §4 „Asocieri”: „în asociere · 3 firme”, never „asociere · …”; a whole contract under a million keeps its unit.
-    expect(sampleBadges({ daCode: null, date: null, cpvName: null, value: 1, src: "contracts", nWinners: 2, fullValue: 850_000 })).toEqual(["în asociere · 2 firme · contract 850.000 lei"]);
+  it("badge a record by its procedure, offers and a ceiling a build still sums; „ofertă”, never „ofertant”; its other winners are not a badge", () => {
+    expect(sampleBadges({ daCode: null, date: null, cpvName: null, value: 18_379_470, src: "contracts", procedure: "Licitatie deschisa", nWinners: 3, fullValue: 18_379_470, bids: 1 }))
+      .toEqual(["licitație deschisă", "1 ofertă"]);
+    expect(sampleBadges({ daCode: null, date: null, cpvName: null, value: 850_000, src: "contracts", nWinners: 2, fullValue: 850_000 })).toEqual([]);
     expect(sampleBadges({ daCode: null, date: null, cpvName: null, value: 1, src: "da" })).toEqual(["achiziție directă"]);
     expect(sampleBadges({ daCode: null, date: null, cpvName: null, value: 1, src: "contracts", procedure: "Negociere fara publicare prealabila", kind: "framework", bids: 4 }))
       .toEqual(["negociere fără publicare", "plafon acord-cadru", "4 oferte"]);
@@ -94,6 +93,36 @@ describe("the words of a verification", () => {
     expect(procedureWords(null)).toBeNull();
     // The competition counts the open and restricted tenders only, as the signal award_single_bid.
     expect(COMPETITION_PROCEDURES).toEqual(["Licitatie deschisa", "Licitatie deschisa accelerata", "Licitatie restransa"]);
+  });
+
+  it("say the total's two parts once: alone and with other winners, the second at the contracts' whole value", () => {
+    // Buzău × URBAN SCOPE on the local copy of 15 December 2026: 58 records, 97,95 mil. lei, of which 6 contracts with other winners.
+    const parts = ownParts(97_954_076.94, 79_637_402.94)!;
+    expect(parts).toEqual({ alone: 18_316_674, joint: 79_637_402.94 });
+    expect(partsWords(parts)).toEqual({ alone: "singură 18,3 mil. lei", joint: "cu alți câștigători 79,6 mil. lei" });
+    expect(partsTip(parts)).toEqual({ title: "Cu alți câștigători",
+      text: "Singură: 18,3 mil. lei\nCu alți câștigători: 79,6 mil. lei\nValoarea întreagă a contractelor câștigate cu alți câștigători. SEAP nu publică partea fiecăruia." });
+    // Nothing won alone here: only the second part is said.
+    expect(partsWords(ownParts(2_000_000, 2_000_000)!)).toEqual({ alone: null, joint: "cu alți câștigători 2 mil. lei" });
+    expect(partsTip(ownParts(2_000_000, 2_000_000)!).text).toMatch(/^Cu alți câștigători: 2 mil\. lei\n/);
+    // No contract with other winners, or an answer stored when the sums held shares: no parts to say.
+    expect(ownParts(18_457.02, 0)).toBeNull();
+    expect(ownParts(51_111_528.67, undefined)).toBeNull();
+  });
+
+  it("show a record at the contract's whole value and order the list by it, also for an answer stored with shares", () => {
+    const base = { daCode: null, date: null, cpvName: null };
+    // Stored before 15 December 2026: `value` is the firm's share, `fullValue` the contract's.
+    const share = { ...base, value: 6_126_490.09, src: "contracts" as const, refId: "2", nWinners: 3, fullValue: 18_379_470.29 };
+    const alone = { ...base, value: 7_000_000, src: "contracts" as const, refId: "1", nWinners: 1, fullValue: 7_000_000 };
+    const da = { ...base, value: 223_000, src: "da" as const, refId: "3", fullValue: null, recent: true as const };
+    expect(sampleValue(share)).toBe(18_379_470.29);
+    expect(sampleValue(alone)).toBe(7_000_000);
+    expect(sampleValue(da)).toBe(223_000);
+    expect(shownSamples([alone, share, da]).map((s) => s.refId)).toEqual(["2", "1", "3"]);
+    // Since: `value` is the whole value already, the order the engine gave stays.
+    const whole = { ...share, value: 18_379_470.29 };
+    expect(shownSamples([whole, alone, da]).map((s) => s.refId)).toEqual(["2", "1", "3"]);
   });
 
   it("say a figure's unit under a million and a ceiling without a value in lei", () => {

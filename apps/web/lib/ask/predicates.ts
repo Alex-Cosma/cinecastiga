@@ -219,8 +219,16 @@ export function newFirmCond(sql: DbSql, scope: Exclude<NewScope, "buyer">, since
 /** `a and b and …` (the parts are never empty: rowPredicates starts with closing_value > 0). */
 export const andAll = (sql: DbSql, parts: readonly Fragment[]): Fragment => parts.reduce((a, b) => sql`${a} and ${b}`);
 
-/** Same alias and predicates for result, evidence, CSV and frozen captures. */
-export function populationSql(sql: DbSql, population?: QueryPopulation | null): Fragment {
+/** A precise selection that reads a record's value („valoarea achiziției ≥ X”): its rows must carry the contract's whole value. */
+export const populationReadsValue = (population?: QueryPopulation | null): boolean =>
+  Boolean(population?.groups.some((g) => g.conditions.some((c) => c.field === "value")));
+
+/**
+ * Same alias and predicates for result, evidence, CSV and frozen captures. `whole`: the rows carry
+ * contract_value_full (every dataset but the direct acquisitions alone), and a condition on the value reads the whole
+ * purchase, as its size does (owner, 15 December 2026: a record's value is the contract's, not a winner's share).
+ */
+export function populationSql(sql: DbSql, population?: QueryPopulation | null, whole = false): Fragment {
   if (!population) return sql`true`;
   const combine = (parts: Fragment[], operator: "and" | "or") => parts.reduce((a, b) => operator === "and" ? sql`(${a} and ${b})` : sql`(${a} or ${b})`);
   // Only included institutions and firms (a capture's entity, a relationship's pairs, chosen
@@ -233,7 +241,10 @@ export function populationSql(sql: DbSql, population?: QueryPopulation | null): 
     if (c.field === "date") {
       return c.op === "gte" ? sql`substr(d.finalization_date, 1, 10) >= ${c.value}` : sql`substr(d.finalization_date, 1, 10) <= ${c.value}`;
     }
-    if (c.field === "value") return c.op === "gte" ? sql`${recordValue(sql)} >= ${c.value}::numeric` : sql`${recordValue(sql)} <= ${c.value}::numeric`;
+    if (c.field === "value") {
+      const value: Fragment = whole ? sql`coalesce(d.contract_value_full, ${recordValue(sql)})` : recordValue(sql);
+      return c.op === "gte" ? sql`${value} >= ${c.value}::numeric` : sql`${value} <= ${c.value}::numeric`;
+    }
     // Explicit exclusion retains unknowns: missing is not a match to an excluded identity.
     if ("values" in c) {
       let matches: Fragment;
@@ -362,8 +373,8 @@ export function purchaseValueConds(ctx: Pick<PredicateCtx, "sql" | "plafond" | "
   return parts;
 }
 /** A union of both streams must carry contract_value_full: the size is asked over the direct acquisitions and the contracts. */
-export const fullValueUnion = (ctx: Pick<PredicateCtx, "plafond" | "purchaseValueMin" | "purchaseValueMax">): boolean =>
-  ctx.plafond === "da-branch" && (ctx.purchaseValueMin !== null || ctx.purchaseValueMax !== null);
+export const fullValueUnion = (ctx: Pick<PredicateCtx, "plafond" | "purchaseValueMin" | "purchaseValueMax"> & { population?: QueryPopulation | null }): boolean =>
+  ctx.plafond === "da-branch" && (ctx.purchaseValueMin !== null || ctx.purchaseValueMax !== null || populationReadsValue(ctx.population));
 
 /**
  * The conditions on the record (d.* of a transaction mart, or of their union
@@ -378,7 +389,7 @@ export function rowPredicates(ctx: PredicateCtx, opts: { years?: boolean; values
   const { sql } = ctx;
   const values = opts.values ?? true;
   const parts: Fragment[] = values ? [sql`${recordValue(sql)} > 0`] : [sql`true`];
-  if (ctx.population) parts.push(populationSql(sql, ctx.population));
+  if (ctx.population) parts.push(populationSql(sql, ctx.population, ctx.plafond !== "strict"));
   if (values && ctx.plafond === "strict") parts.push(sql`${recordValue(sql)} <= ${DA_PLAFOND_RON}`);
   if (values && ctx.plafond === "da-branch") parts.push(sql`(d.src = 'contracts' or ${recordValue(sql)} <= ${DA_PLAFOND_RON})`);
   if (ctx.cpvPrefixes.length > 0) parts.push(sql`(${cpvLike(sql, ctx.cpvPrefixes)})`);
@@ -597,7 +608,9 @@ export function displayPredicates(ctx: PredicateCtx, table: string): string[] {
   if (ctx.population) {
     const quote = (value: string) => `'${value.replaceAll("'", "''")}'`;
     conds.push(ctx.population.groups.map(group => "(" + group.conditions.map(c => {
-      if ("value" in c) return `${c.field === "date" ? "substr(finalization_date, 1, 10)" : "closing_value"} ${c.op === "gte" ? ">=" : "<="} ${quote(c.value)}${c.field === "value" ? "::numeric" : ""}`;
+      // A value bound reads the whole purchase (populationSql): a contract's value, a direct acquisition's own.
+      const recordValue = ctx.plafond === "strict" ? "closing_value" : "coalesce(contract_value_full, closing_value)";
+      if ("value" in c) return `${c.field === "date" ? "substr(finalization_date, 1, 10)" : recordValue} ${c.op === "gte" ? ">=" : "<="} ${quote(c.value)}${c.field === "value" ? "::numeric" : ""}`;
       const column = c.field === "authority" ? "authority_id" : c.field === "supplier" ? "supplier_id" : c.field === "cpv" ? "cpv_code" : "lower(unaccent(county))";
       const match = c.field === "cpv" ? `(${c.values.map(v => `${column} like ${quote(v + "%")}`).join(" or ")})` : `${column} in (${c.values.map(v => quote(c.field === "county" ? fold(v) : v)).join(", ")})`;
       return `${c.op === "not_in" ? "not " : ""}coalesce(${match}, false)`;
@@ -626,7 +639,7 @@ export function displayPredicates(ctx: PredicateCtx, table: string): string[] {
   if (ctx.purchaseValueMin !== null || ctx.purchaseValueMax !== null) {
     const value = ctx.plafond === "strict" ? "closing_value" : "coalesce(contract_value_full, closing_value)";
     const bounds = [ctx.purchaseValueMin !== null ? `${value} >= ${ctx.purchaseValueMin}` : null, ctx.purchaseValueMax !== null ? `${value} < ${ctx.purchaseValueMax}` : null];
-    conds.push(`${bounds.filter(Boolean).join(" and ")}  -- ${valueWords({ purchaseValueMin: ctx.purchaseValueMin ?? undefined, purchaseValueMax: ctx.purchaseValueMax ?? undefined })}: valoarea întregii achiziții, nu cota câștigătorului`);
+    conds.push(`${bounds.filter(Boolean).join(" and ")}  -- ${valueWords({ purchaseValueMin: ctx.purchaseValueMin ?? undefined, purchaseValueMax: ctx.purchaseValueMax ?? undefined })}: valoarea întregii achiziții`);
   }
   if (ctx.county) conds.push(`unaccent(county) ilike '${fold(ctx.county)}'`);
   if (ctx.kind) conds.push(`authority_id in (…)  -- doar ${KIND_LABEL[ctx.kind]}: ${countWords(ctx.kindIds!.length, "instituție", "instituții")} (${KIND_SOURCE[ctx.kind]})`);

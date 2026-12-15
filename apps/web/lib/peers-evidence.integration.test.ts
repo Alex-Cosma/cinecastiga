@@ -97,7 +97,9 @@ describe.skipIf(!url)("peer sources and immutable captures (isolated PostgreSQL)
   it("binds real rows and CSV handlers to cohort membership rather than a browser spec or buyer county",async()=>{
     const body={spec:{block:"stat",measure:"value",filters:{yearFrom:2024,county:"Buzau"}},peer:selection};
     const rows=await rowsRoute(new Request("http://localhost/api/ask/rows",{method:"POST",body:JSON.stringify(body)}));
-    const data=await rows.json();expect(rows.status).toBe(200);expect(data.total).toBe(8);expect(data.value).toBe("121.0106");
+    const data=await rows.json();expect(rows.status).toBe(200);
+    // A reader's list holds a contract once, at its whole value (owner, 15 December 2026): the contract two members won is one record of 100.01.
+    expect(data.total).toBe(7);expect(data.value).toBe("121.0106");
     // The spec carries only the group's division; the bound group names its note (describeConditions, origin hint).
     // Counted as the comparison page counts: the analysed entity and the others.
     expect(data.scopeNotes.filter((note:string)=>/Selecție precisă|Grupul de comparație/.test(note))).toEqual([expect.stringMatching(/^Grupul de comparație: .+ și 5 alți membri · CPV \d{2}\.$/)]);
@@ -105,7 +107,7 @@ describe.skipIf(!url)("peer sources and immutable captures (isolated PostgreSQL)
     const one=await rowsRoute(new Request("http://localhost/api/ask/rows",{method:"POST",body:JSON.stringify({...body,peer:await member("887791006")})}));
     expect(one.status).toBe(200);expect((await one.json()).scopeNotes.join(" ")).not.toContain("Grupul de comparație");
     const csv=await csvRoute(new Request("http://localhost/api/ask/rows/csv",{method:"POST",body:JSON.stringify(body)}));
-    expect(csv.headers.get("x-total-rows")).toBe("8");expect(await csv.text()).toContain("12345-2025");
+    expect(csv.headers.get("x-total-rows")).toBe("7");expect(await csv.text()).toContain("12345-2025");
     const scoped=await rowsRoute(new Request("http://localhost/api/ask/rows",{method:"POST",body:JSON.stringify({...body,scope:{entityIds:["887791007"],role:"supplier"}})}));expect(scoped.status).toBe(400);
   });
   it("allows an exact member and rejects a nonmember or reused member identity",async()=>{
@@ -163,7 +165,9 @@ describe.skipIf(!url)("peer sources and immutable captures (isolated PostgreSQL)
     try{
       const body={peer:marker,spec:{block:"stat",measure:"value",filters:{yearFrom:2025,yearTo:2025}}};
       const response=await rowsRoute(new Request("http://localhost/api/ask/rows",{method:"POST",body:JSON.stringify(body)}));
-      const data=await response.json();expect(response.status).toBe(200);expect(data.total).toBe(4);expect(data.value).toBe("828.0053");
+      const data=await response.json();expect(response.status).toBe(200);
+      // The reader's list shows the contract whole (100.01) though only one of its winners is in the group; the capture below keeps the member's share (rowBasis "share").
+      expect(data.total).toBe(4);expect(data.value).toBe("878.0103");
       const csv=await csvRoute(new Request("http://localhost/api/ask/rows/csv",{method:"POST",body:JSON.stringify(body)}));
       expect(csv.headers.get("x-total-rows")).toBe("4");const text=await csv.text();expect(text).toContain("DA-other-year");expect(text).toContain("DA-undated");
       const {capture,clipId}=await queued(marker);await processCapture(uid,inv,capture.id,sql);
@@ -180,7 +184,7 @@ describe.skipIf(!url)("peer sources and immutable captures (isolated PostgreSQL)
       values(887793097,'DA-missing-cpv',${authority},${focal},'Buzau',5.0001,'2024-03-01',null)`;
     try{
       const response=await rowsRoute(new Request("http://localhost/api/ask/rows",{method:"POST",body:JSON.stringify({peer:marker,spec:{block:"stat",measure:"value",filters:{cpvTerm:"45",yearFrom:2025}}})}));
-      const data=await response.json();expect(response.status).toBe(200);expect(data.total).toBe(10);expect(data.value).toBe("1043.0058");
+      const data=await response.json();expect(response.status).toBe(200);expect(data.total).toBe(10);expect(data.value).toBe("1093.0108");
       const {capture,clipId}=await queued(marker);await processCapture(uid,inv,capture.id,sql);
       const frozen=await getCapturedRows(uid,inv,capture.id,0,sql);expect(frozen?.capture.status,frozen?.capture.error??undefined).toBe("complete");
       expect(frozen?.capture.totalExact).toBe("1043.0058");expect(frozen?.capture.summary?.peerContext).toMatchObject({filters:{year:"all",cpv:"all"}});

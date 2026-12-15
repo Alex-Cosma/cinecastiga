@@ -1,4 +1,5 @@
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { perWinnerReadingForTests } from "./joint";
 import { buildAskRollups, createDb, TRANSACTION_MART_BUILD_INDEXES, type DbSql } from "@seap/db";
 import { CSV_MAX_ROWS, DA_PLAFOND_RON, DATA_CHANGED, runRows, runSpec, TABLE_PAGE_SIZE, type BlockData } from "./compile";
 import { employeesCond, trendGroupOf } from "./predicates";
@@ -20,7 +21,12 @@ import { forgetMartColumns } from "./mart-columns";
 const testUrl = process.env["TEST_DATABASE_URL"];
 if (testUrl && !/^seap_test_[a-z0-9_]+$/.test(new URL(testUrl).pathname.slice(1))) throw new Error("Rollup fixtures require a dedicated seap_test_* database");
 const connection = testUrl ? createDb(testUrl) : null;
-afterAll(async () => { await connection?.sql.end(); });
+// This file proves that each rollup function gives the rows of the live grouping it replaces: sums and counts of
+// per-winner rows on both sides. The engine's reading of contracts with several winners on top of them (a contract
+// counted once, a firm's own total, one row per contract in a list; owner, 15 December 2026) is off here, so the
+// comparison stays like with like; joint.integration.test.ts proves that reading, live and from the rollups.
+beforeAll(() => { perWinnerReadingForTests(true); });
+afterAll(async () => { perWinnerReadingForTests(false); await connection?.sql.end(); });
 
 // Spitals in Cluj and Iași, a commune, a municipality, an authority without county;
 // firms with 1–9, 50 and unknown employees; DAs at and above the 2M ceiling, a zero,

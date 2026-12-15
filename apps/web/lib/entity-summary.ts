@@ -1,6 +1,5 @@
 import { formatRon } from "./format";
 import { titleName } from "./tidy-name";
-import { consortiumRankingNote } from "./consortium";
 import type { GlossaryId } from "./glossary";
 import { roCount } from "./ro-count";
 
@@ -14,17 +13,25 @@ import { roCount } from "./ro-count";
 export interface SummaryDivision { code: string | null; name: string | null; valueExact: string; n: number }
 export interface SummaryPartner { partnerId: string; partnerName: string | null; totalRon: number; pct: number; nConsortium: number }
 
+/** The words that follow a firm's total when it holds the whole value of contracts won with other winners. */
+export const ALONE_OR_WITH_OTHERS = "singură sau cu alți câștigători";
+
 export interface SummaryInput {
   role: "authority" | "supplier";
-  /** Same exact total as the "Valoare înregistrată" KPI. */
+  /**
+   * Same exact total as the "Valoare înregistrată" KPI: an institution's total, or a firm's own total (what it won
+   * alone plus the whole value of the contracts won with other winners).
+   */
   totalExact: string;
+  /** A firm whose total holds contracts won with other winners (owner, 15 December 2026): the total is said as such. */
+  withOthers?: boolean;
   nDa: number;
   /** Distinct procedure contracts, as in the KPI. */
   nContracts: number;
   dateFrom: string | null;
   dateTo: string | null;
   divisions: readonly SummaryDivision[];
-  /** Distinct consortium contracts in the selection. */
+  /** Distinct contracts with several winners in the selection. */
   nConsortium: number;
   /** First page of the partner list, largest first. */
   partners: readonly SummaryPartner[];
@@ -79,15 +86,15 @@ export interface SummaryBar {
   /** 0–1 share of the entity total (bar width). */
   share: number;
   shareLabel: string;
-  /** Tooltip text when the value includes consortium shares. */
-  consortium?: string;
+  /** A part of an institution's total that includes estimated equal shares of contracts with several winners. */
+  estimated?: true;
 }
 
 export interface EntitySummary {
   sentences: Segment[][];
   /**
    * What the top strip's figures leave out or split, said right under it (owner, 2 November 2026: „Pe scurt” keeps
-   * only the domains): the contracts above the 1 bn lei cap, the contracts in a consortium.
+   * only the domains): the contracts held out of the total, the goods written as packages.
    */
   notes: Segment[][];
   subjectsTitle: string;
@@ -163,7 +170,8 @@ export function composeEntitySummary(input: SummaryInput): EntitySummary | null 
     isAuth ? "A atribuit " : "A câștigat ",
     // "Valoare înregistrată, nu plăți" is the amount's hover tip (owner, 1 November 2026), not words in the sentence.
     { text: formatRon(input.totalExact), strong: true, tip: "valoare-inregistrata" },
-    " ",
+    // A firm's total with the whole value of contracts won with other winners is said as both facts together.
+    !isAuth && input.withOthers ? `, ${ALONE_OR_WITH_OTHERS}, ` : " ",
     withPreposition(isAuth ? "prin" : "din", channelsPhrase(input.nDa, input.nContracts)),
     years ? `, ${years}.` : ".",
   ]);
@@ -177,9 +185,12 @@ export function composeEntitySummary(input: SummaryInput): EntitySummary | null 
   const second: Segment[] = [];
   // Short labels, so that the line fits the card (owner, 1 November 2026): the share says whether it is a majority.
   if (top && top.partnerId !== "0" && top.totalRon > 0) {
+    // A part of a whole is said only where the parts are shares that add up: an institution's firms (an estimate
+    // where a contract has several winners) and the institutions of a firm that always won alone. A firm's total
+    // with whole contracts in it is not set against shares in one sentence.
+    const part = !isAuth && input.withOthers ? "" : ` (${shareLabel(top.pct)}${isAuth && top.nConsortium > 0 ? ", cu părți estimate" : ""})`;
     second.push(isAuth ? "Cel mai mare furnizor: " : "Cel mai mare client: ",
-      { text: titleName(top.partnerName), href: `/entitati/${top.partnerId}` },
-      ` (${shareLabel(top.pct)}${top.nConsortium > 0 ? ", inclusiv părți din contracte în consorțiu" : ""}).`);
+      { text: titleName(top.partnerName), href: `/entitati/${top.partnerId}` }, `${part}.`);
   }
   if (topDivision) {
     const share = Number(topDivision.valueExact) / total;
@@ -187,12 +198,8 @@ export function composeEntitySummary(input: SummaryInput): EntitySummary | null 
   }
   if (second.length > 0) sentences.push(second);
 
-  // The equal split of consortium shares is explained by the glossary tip on these words.
-  if (input.nConsortium > 0) {
-    const consortium: Segment[] = [{ text: `${roCount(input.nConsortium, "Un contract", "contracte")} în consorțiu`, tip: "consortiu" }, "."];
-    sentences.push(consortium);
-    notes.push(consortium);
-  }
+  // An institution's contracts with several winners; a firm's are said with its total, above.
+  if (isAuth && input.nConsortium > 0) sentences.push([`${roCount(input.nConsortium, "Un contract are", "contracte au")} mai mulți câștigători.`]);
 
   const packages = packagesSentence(input.role, input.packages);
   if (packages) notes.push(packages);
@@ -208,7 +215,7 @@ export function composeEntitySummary(input: SummaryInput): EntitySummary | null 
     valueLabel: formatRon(p.totalRon),
     share: p.pct,
     shareLabel: shareLabel(p.pct),
-    ...(p.nConsortium > 0 ? { consortium: consortiumRankingNote(p.nConsortium) } : {}),
+    ...(isAuth && p.nConsortium > 0 ? { estimated: true as const } : {}),
   }));
 
   return {

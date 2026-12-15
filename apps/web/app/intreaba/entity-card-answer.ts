@@ -1,8 +1,9 @@
 import { countWords, formatShare } from "../../lib/ask/answer-text";
 import {
-  buyerForm, jointShare, levelWords, oneRecordShare, placeShare, RISK_SHOWN, signalsWords, tiesNotDistinct,
+  buyerForm, jointShare, levelWords, oneRecordShare, ownTotals, placeLargest, placeParts, placeShare, RISK_SHOWN, signalsWords, tiesNotDistinct,
   type LegacyTiePlace, type LegacyTies, type Podium, type PodiumFact, type PodiumPlace, type RiskPlace, type RiskRanking,
 } from "../../lib/ask/entity-card-shared";
+import { ESTIMATED_SHARES_TIP, WITH_OTHERS, WITH_OTHERS_TIP } from "../../lib/consortium";
 import { countyName } from "../../lib/counties";
 import { flagLabel } from "../../lib/flags";
 import { retarget } from "../../lib/ask/filters/retarget";
@@ -41,21 +42,42 @@ export function placeWords(place: Pick<PodiumPlace, "county">, spec: Spec, popul
 }
 
 /**
- * The tags of a place (P8, at most three, final §3.9): the share of its value that comes from contracts with
- * several winners (from a quarter), a single record with at least half of it (amber), and the band of
- * CÂȘTIGĂTORII the question set, with the year of the balance sheet it was read from (amber when old).
+ * The two parts of a firm's own total (owner, 15 December 2026; lib/consortium.ts): what it won alone and, at the
+ * contracts' whole value, what it won with other winners. Null for a place that is a sum of shares, or with nothing
+ * won with others (the total is then one fact, said by the value alone).
+ */
+export function partsWords(place: Pick<PodiumPlace, "value" | "joint">): { alone: string; joint: string; tag: RowFact } | null {
+  const parts = placeParts(place);
+  if (!parts || parts.joint <= 0) return null;
+  const alone = formatRon(parts.alone), joint = formatRon(parts.joint);
+  return {
+    alone, joint,
+    // The second part, in the row; both figures and the one explanation of it in the tag's (?).
+    tag: { text: `${WITH_OTHERS}: ${joint}`, tip: { title: WITH_OTHERS_TIP.title, text: `Singură: ${alone}\nCu alți câștigători: ${joint}\n${WITH_OTHERS_TIP.text}` } },
+  };
+}
+
+/**
+ * The tags of a place (P8, at most three, final §3.9): on a firm's own total, what it won with other winners (its
+ * second part; `parts: false` where the answer draws the two parts itself), a single record with at least half of the
+ * place's value (amber), and the band of CÂȘTIGĂTORII the question set, with the year of the balance sheet it was read
+ * from (amber when old).
  * „Firme noi” (F5, S6) puts its own tag first — „prima dată aici: 02.10.2024”, „prima dată în 2025”, „înmatriculată
  * în 2024” — as on the rows of "Cine câștigă?" (winner-words.ts newFirmTag).
- * „În asociere” is a firm's tag (plan P8: an institution's would be its largest supplier): a buyer has no share in a
- * contract of several winners, and its (?) speaks of firms.
+ * A firm's place that is a sum of shares (an answer stored before 15 December 2026) keeps the share of its value that
+ * is equal shares in contracts with several winners, from a quarter, said as the estimate it is. An institution has
+ * neither: it is no winner of a contract.
  */
-export function placeFacts(place: PodiumPlace, fact: PodiumFact | undefined, spec: Spec, lastYear: number | null): RowFact[] {
+export function placeFacts(place: PodiumPlace, fact: PodiumFact | undefined, spec: Spec, lastYear: number | null, opts: { parts?: boolean } = {}): RowFact[] {
   const tags: RowFact[] = [];
   const chosen = spec.dim === "supplier" && fact
     ? newFirmTag(spec, { first: fact.firstActivity, registered: fact.registeredYear ?? null, firstHere: fact.firstHere ?? null }) : null;
   if (chosen) tags.push(chosen);
-  const joint = spec.dim === "supplier" ? jointShare(place.value, fact) : null;
-  if (joint !== null) tags.push({ text: `${Math.round(joint * 100)}% în asociere`, tip: { id: "in-asociere" } });
+  const own = spec.dim === "supplier" && place.joint !== undefined;
+  const parts = own && opts.parts !== false ? partsWords(place) : null;
+  if (parts) tags.push(parts.tag);
+  const joint = spec.dim === "supplier" && !own ? jointShare(place.value, fact) : null;
+  if (joint !== null) tags.push({ text: `${Math.round(joint * 100)}% ${WITH_OTHERS}`, tip: ESTIMATED_SHARES_TIP });
   const one = oneRecordShare(place, fact);
   // A place of a single record says so too (final §3.9: ENERGOMONTAJ, one contract, 100%).
   if (one !== null) tags.push({
@@ -77,11 +99,14 @@ export function placeFacts(place: PodiumPlace, fact: PodiumFact | undefined, spe
 /** Place 1's distance from place 2, in lei, as the answer writes it. */
 export const leadWords = (lead: number): string => formatRon(lead);
 
-/** The largest record of a place, "452,9 mil. lei", or null while the facts load or without one. */
-export const largestWords = (fact: PodiumFact | undefined): string | null => fact?.largest ? formatRon(fact.largest.value) : null;
+/** The largest record of a place in the measure of its value (placeLargest), "452,9 mil. lei", or null while the facts load or without one. */
+export function largestWords(place: Pick<PodiumPlace, "joint">, fact: PodiumFact | undefined): string | null {
+  const largest = placeLargest(place, fact);
+  return largest ? formatRon(largest.value) : null;
+}
 
-/** A place's share of the total, "21,1%", or null without a total. */
-export function shareWords(place: Pick<PodiumPlace, "value">, podium: Pick<Podium, "total">): string | null {
+/** A place's share of the total, "21,1%", or null without a total and for a firm's own total (no part of a sum of shares). */
+export function shareWords(place: Pick<PodiumPlace, "value" | "joint">, podium: Pick<Podium, "total">): string | null {
   const share = placeShare(place, podium.total);
   return share === null ? null : formatShare(share);
 }
@@ -96,12 +121,17 @@ export function subjectNouns(spec: Spec): { one: string; many: string } {
 /**
  * The line under the podium: "Din 26,46 mld. lei, câștigați de 1.467 firme"; for institutions "Din 2,30 mld. lei, la 17 spitale"
  * (a purchase is not a payment, so no verb of spending). Under a band of CÂȘTIGĂTORII the total is the band's.
+ * Under firms' own totals the places are no parts of this sum (it is the selection's, on the institutions' side), so
+ * the line names it for what it is: "Achiziții de 26,46 mld. lei, câștigate de 1.467 firme".
  */
-export function totalLead(podium: Pick<Podium, "total">, spec: Spec): { value: string; link: string; who: string } | null {
+export function totalLead(podium: Pick<Podium, "total"> & Partial<Pick<Podium, "places">>, spec: Spec): { lead: string; value: string; link: string; who: string } | null {
   const total = podium.total;
   if (!total) return null;
-  const nouns = subjectNouns(spec);
-  return { value: formatRon(total.value), link: spec.dim === "supplier" ? ", câștigați de " : ", la ", who: countWords(total.entities, nouns.one, nouns.many) };
+  const nouns = subjectNouns(spec), own = spec.dim === "supplier" && ownTotals({ places: podium.places ?? [] });
+  return {
+    lead: own ? "Achiziții de " : "Din ", value: formatRon(total.value),
+    link: own ? ", câștigate de " : spec.dim === "supplier" ? ", câștigați de " : ", la ", who: countWords(total.entities, nouns.one, nouns.many),
+  };
 }
 
 /**

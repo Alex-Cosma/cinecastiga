@@ -1,6 +1,6 @@
 "use client";
 
-import EntityName from "../../components/EntityName";
+import EntityName, { linkNames } from "../../components/EntityName";
 import { tidyName } from "../../lib/tidy-name";
 import { formatRon } from "@/lib/format";
 import { countWords } from "@/lib/ask/answer-text";
@@ -12,7 +12,9 @@ import RowMenu, { type RowAction } from "./answer/RowMenu";
 import { entityRowActions } from "./answer/row-actions";
 import { exclusionBlocked } from "@/lib/ask/filters/exclusions";
 import type { FilterSpec } from "@/lib/ask/filters/types";
-import { JOINT_FLOW_TIP, flowGeometry, partnerDomainsWords, sankeyView, type FlowNode, type SankeyView } from "./sankey-answer";
+import { flowGeometry, partnerDomainsWords, sankeyView, type FlowNode, type SankeyView } from "./sankey-answer";
+import Term from "../../components/Term";
+import { ESTIMATED_SHARES, ESTIMATED_SHARES_TIP, WITH_OTHERS_TIP } from "../../lib/consortium";
 import { useChartMotion } from "./answer/chart-motion";
 import "./relations.css";
 
@@ -22,8 +24,12 @@ import "./relations.css";
  * five domains and theirs on the right, a band for each flow, each node with
  * its value, share and records and a "⋯" with „Vezi înregistrările →”,
  * „Scoate din calcul −” and „Detaliază ›” (a domain); a partner's name is
- * its page (owner, 2 November 2026); the note on
- * contracts with several winners. Under 560 px, and in „Tabel”, the partners
+ * its page (owner, 2 November 2026). Contracts with several winners (owner,
+ * 15 December 2026): around a firm read as its own numbers, a partner's bar
+ * has two parts (alone, and the whole value won with other winners, lighter
+ * inside an outline), named once under the flow; around an institution a firm
+ * whose value holds equal shares says „estimat”, with the firms it shares
+ * contracts with. Under 560 px, and in „Tabel”, the partners
  * are a list with their domains in words. No category palette: partners in
  * the accent, domains in slate, rests dotted (final §3.10).
  */
@@ -63,9 +69,16 @@ export default function SankeyAnswer({ data, spec, layout = "visual", deeperHref
         return <div key={node.id} className={`qb-arow qb-flow-row${node.rest ? " is-rest" : ""}`} role="listitem" tabIndex={-1} data-qb-arow="">
           <div className="qb-flow-row-main">
             <div className="qb-arow-name">{node.rest ? node.full : <EntityName id={node.id}>{node.full}</EntityName>}</div>
-            <span className={`qb-flow-bar${node.rest ? " is-rest" : ""}`} style={{ width: `${Math.max(2, node.value / max * 100)}%` }} aria-hidden="true" />
+            {node.withOthers && !node.rest
+              ? <span className="qb-flow-bar qb-flow-bar--own" style={{ width: `${Math.max(2, node.value / max * 100)}%` }} aria-hidden="true">
+                  {node.withOthers < node.value && <i className="is-alone" style={{ flexGrow: node.value - node.withOthers }} />}
+                  <i className="is-joint" style={{ flexGrow: node.withOthers }} />
+                </span>
+              : <span className={`qb-flow-bar${node.rest ? " is-rest" : ""}`} style={{ width: `${Math.max(2, node.value / max * 100)}%` }} aria-hidden="true" />}
             <small className="qb-flow-row-domains">{partnerDomainsWords(view, node.id)}</small>
-            {node.joint && <small className="qb-flow-row-joint qb-tipwrap">{node.joint}<HelpTip tip={JOINT_FLOW_TIP} /></small>}
+            {(node.estimated || node.joint) && <small className="qb-flow-row-joint qb-tipwrap">
+              {node.estimated && <Estimated />}{node.estimated && node.joint ? " · " : ""}{node.joint && node.jointNames ? linkNames(node.joint, node.jointNames) : node.joint}
+            </small>}
           </div>
           <div className="qb-arow-val">
             <span className="qb-num">{formatRon(node.value)}</span>
@@ -77,8 +90,17 @@ export default function SankeyAnswer({ data, spec, layout = "visual", deeperHref
         </div>;
       })}
     </div>
-    {view.joint && <p className="qb-flow-note qb-tipwrap">{view.joint}<HelpTip tip={JOINT_FLOW_TIP} /></p>}
+    {/* The two parts of a firm's own bars, named once; the one explanation of the second is on its "?". */}
+    {view.joint && <p className="qb-flow-note qb-tipwrap">
+      <span className="qb-nowrap"><i className="qb-own-sw is-alone" aria-hidden="true" />singură</span>{" "}
+      <span className="qb-nowrap"><i className="qb-own-sw" aria-hidden="true" />{view.joint}<HelpTip tip={WITH_OTHERS_TIP} /></span>
+    </p>}
   </div>;
+}
+
+/** „estimat”: the value holds equal shares of contracts with several winners; the word is its own explanation's button. */
+function Estimated() {
+  return <Term tip hold="line" title={ESTIMATED_SHARES_TIP.title} text={ESTIMATED_SHARES_TIP.text}>{ESTIMATED_SHARES}</Term>;
 }
 
 /**
@@ -105,7 +127,7 @@ function FlowChart({ view, menu }: { view: SankeyView; menu: (node: FlowNode, si
         {side === "partner" && !node.rest
           ? <EntityName id={node.id} className="qb-flow-name" title={tidyName(node.full)}>{node.name}</EntityName>
           : <span className="qb-flow-name" title={tidyName(node.full)}>{node.name}</span>}
-        <span className="qb-flow-fig">{formatRon(node.value)} · {node.share}</span>
+        <span className="qb-flow-fig">{formatRon(node.value)} · {node.share}{side === "partner" && node.estimated && <> · <Estimated /></>}</span>
         <span className="qb-flow-facts">{node.single ?? node.facts}</span>
       </div>
       {actions.length > 0 && <RowMenu name={tidyName(node.full)} actions={actions} only="complet" />}
@@ -120,7 +142,15 @@ function FlowChart({ view, menu }: { view: SankeyView; menu: (node: FlowNode, si
           <title>{`${band.link.label}\n${formatRon(band.link.value)}`}</title>
         </path>)}
       </g>
-      {view.partners.map((node) => { const p = geo.left.get(node.id)!; return <rect key={node.id} x={0} y={p.y} width={BAR} height={p.h} className={`qb-flow-node qb-flow-node--p${node.rest ? " is-rest" : ""}`} />; })}
+      {view.partners.map((node) => {
+        const p = geo.left.get(node.id)!;
+        // A firm's own numbers: the node is what it won alone, then, lighter inside its outline, what it won with other winners.
+        const joint = node.withOthers && !node.rest && node.value > 0 ? p.h * node.withOthers / node.value : 0;
+        return <g key={node.id}>
+          {p.h - joint > 0 && <rect x={0} y={p.y} width={BAR} height={p.h - joint} className={`qb-flow-node qb-flow-node--p${node.rest ? " is-rest" : ""}`} />}
+          {joint > 0 && <rect x={0} y={p.y + p.h - joint} width={BAR} height={joint} className="qb-flow-node qb-flow-node--p is-joint" />}
+        </g>;
+      })}
       {view.domains.map((node) => { const p = geo.right.get(node.id)!; return <rect key={node.id} x={W - BAR} y={p.y} width={BAR} height={p.h} className={`qb-flow-node qb-flow-node--d${node.rest ? " is-rest" : ""}`} />; })}
     </svg>
     <div className="qb-flow-side qb-flow-right" role="list" aria-label="Domeniile">{labels(view.domains, "domain", geo.right)}</div>

@@ -10,7 +10,8 @@ import { readFilters } from "@/lib/table-filters/codec";
 /**
  * GET /api/entity-tx/csv — the entity page's records table as a CSV (UX audit Z5-12, 16 November 2026): the same
  * parameters as /api/entity-tx (its funnels, sort and direction), every row up to ENTITY_CSV_MAX, exact values and links.
- * One of the process's export slots, as Întreabă's exports.
+ * The rows are the table's: an institution's contract with several winners once, with all of them (owner, 15 December
+ * 2026); the columns are explained in lib/entity-tx-csv.ts. One of the process's export slots, as Întreabă's exports.
  */
 export async function GET(req: Request) {
   const url = new URL(req.url);
@@ -27,6 +28,7 @@ export async function GET(req: Request) {
   try {
     const { rows, total } = await getEntityTransactions(id, role, {
       filters, sort: get("sort") === "date" ? "date" : "value", dir: get("dir") === "asc" ? "asc" : "desc", page: 1, pageSize: ENTITY_CSV_MAX,
+      wholeConsortia: true,
     });
     return new NextResponse(entityTxCsv(rows, url.origin), {
       headers: {

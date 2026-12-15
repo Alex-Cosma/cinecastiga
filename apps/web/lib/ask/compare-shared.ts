@@ -23,6 +23,10 @@ export const PAIR_DOMAINS = 6;
 /** The note "Pe coduri generale" shows from this share of one entity's value (final §3.2). */
 export const GENERAL_NOTE_SHARE = 0.1;
 
+/**
+ * One entity's value and records in a window's option. Two firms: the value is the firm's own total there, a contract
+ * at its whole value, once the answer's cards read it so (compare-engine.ts pairPass); the sum of its records otherwise.
+ */
 export interface PairSide { value: number; n: number }
 export interface PairYear { year: number; a: PairSide; b: PairSide }
 /** A CPV group (5 digits) both have: its catalogue name and each one's value. */

@@ -4,7 +4,7 @@ import { getInvestigationAccess, isWorkspaceId, type InvestigationAccess } from 
 import { readInvestigationWorkspace } from "./investigation-workspace";
 import { captureDatabase, CAPTURE_METHODOLOGY } from "./evidence-captures";
 import { textChunks, zip64, type ZipEntry } from "./evidence-zip";
-import { captureFailureWords, captureMethodWords, type FrozenRecord } from "./evidence-captures-shared";
+import { captureFailureWords, captureMethodWords, captureRowBasis, type FrozenRecord } from "./evidence-captures-shared";
 import { clipKindLabel, clipTitle, entityKindLabel } from "./evidence-clip";
 import { formatExactDecimal } from "./format";
 import { privateMoment } from "./private-format";
@@ -101,7 +101,8 @@ export function bundleMarkdown(data:BundleData,base:string):string{
       }
       const kept=summary.capturedAt??capture.completed_at;
       lines.push(`Păstrată la: ${privateMoment(kept instanceof Date?kept.toISOString():kept==null?null:String(kept),"moment necunoscut")} (ora României). Înregistrări: ${capture.row_count}.`,
-        `Suma exactă a cotelor / achizițiilor: ${capture.total_exact==null?"necunoscută (există valori lipsă)":`${formatExactDecimal(String(capture.total_exact))} lei`}.`,
+        // What a row of a contract is in this capture (the capture says; one kept before 15 December 2026 holds shares).
+        `${captureRowBasis(capture.methodology as Record<string,unknown>|null)==="contract"?"Suma exactă a înregistrărilor (contracte întregi și achiziții)":"Suma exactă a părților estimate din contracte și a achizițiilor"}: ${capture.total_exact==null?"necunoscută (există valori lipsă)":`${formatExactDecimal(String(capture.total_exact))} lei`}.`,
         `Metoda: ${md(captureMethodWords(capture.methodology as Record<string,unknown>|null)??"nedocumentată")}.`,
         `[Captură în aplicație](${base}/anchete/${inv.id}/dovezi/${capture.id})`,"",
         "Selecția exactă (inclusiv filtrele locale ale listei):","","```json",json(capture.request).trim(),"```","");
@@ -118,10 +119,25 @@ async function* capturedRows(q:DbSql,id:string):AsyncGenerator<{cursor:string;re
   for(;;){const rows=await q`select row_no::text cursor,record from app.evidence_capture_rows where capture_id=${id} and row_no>${after} order by row_no limit 2000`;
     if(!rows.length)return;for(const row of rows)yield row as {cursor:string;record:FrozenRecord};after=String(rows.at(-1)!.cursor);}
 }
+/**
+ * A capture's rows as a file. A capture kept before 15 December 2026 states no basis for its rows: its file is, byte
+ * for byte, what it always was (the columns below, `value_exact_ron` a winner's estimated share of a contract with
+ * several), so the fingerprints already cited stay true. A capture that states its basis (`rowBasis` in its
+ * methodology) has two columns more, at the end: `value_basis`, what `value_exact_ron` is on that row
+ * ("acquisition", "contract": the contract's whole value, "estimated_share": one winner's equal part of it), and
+ * `winners`, every winner the row keeps, by name.
+ */
 export async function* rowsCsv(q:DbSql,capture:Record<string,unknown>):AsyncGenerator<Uint8Array>{
-  yield Buffer.from(csvLine(["row","stream","reference_id","date","authority_id","authority","supplier_id","supplier","county","cpv","cpv_name","value_exact_ron","contract_full_value_ron","consortium_winners","state","seap_url","ted_url"]));
+  const methodology=(capture.methodology!==undefined?capture.methodology:(await q`select methodology from app.evidence_captures where id=${String(capture.id)}`)[0]?.methodology) as Record<string,unknown>|null|undefined;
+  const stated=typeof methodology?.rowBasis==="string",basis=captureRowBasis(methodology);
+  const columns=["row","stream","reference_id","date","authority_id","authority","supplier_id","supplier","county","cpv","cpv_name","value_exact_ron","contract_full_value_ron","consortium_winners","state","seap_url","ted_url"];
+  yield Buffer.from(csvLine(stated?[...columns,"value_basis","winners"]:columns));
   let n=0;
-  for await(const {cursor,record:r} of capturedRows(q,String(capture.id))){n++;yield Buffer.from(csvLine([cursor,r.src,r.refId,r.date,r.authorityId,r.authority,r.supplierId,r.supplier,r.county,r.cpvCode,r.cpvName,r.valueExact,r.contractValueFull,r.nWinners,r.state,r.sourceUrl,r.tedUrl],[0,2,4,6,11,12,13]));}
+  for await(const {cursor,record:r} of capturedRows(q,String(capture.id))){n++;
+    const cells=[cursor,r.src,r.refId,r.date,r.authorityId,r.authority,r.supplierId,r.supplier,r.county,r.cpvCode,r.cpvName,r.valueExact,r.contractValueFull,r.nWinners,r.state,r.sourceUrl,r.tedUrl];
+    const several=(r.nWinners??1)>1;
+    yield Buffer.from(csvLine(stated?[...cells,r.src==="da"?"acquisition":basis==="contract"||!several?"contract":"estimated_share",
+      r.src==="da"?"":r.winners?.length?r.winners.map(w=>w.name??"").join("; "):r.supplier??""]:cells,[0,2,4,6,11,12,13]));}
   if(n!==Number(capture.row_count))throw new Error("Frozen evidence row count mismatch");
 }
 /** A complete capture never changes, so its fingerprint is computed once per server. */

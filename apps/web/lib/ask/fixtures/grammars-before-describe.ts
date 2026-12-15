@@ -127,8 +127,8 @@ export function scopeBefore(input: Spec | AskSpec) {
 /** runSpec: the precise selection and the record threshold. */
 export function caveatsBefore(input: Spec | AskSpec): string[] {
   const spec = input as AskSpec, caveats: string[] = [];
-  if (spec.population) caveats.push(`Selecție precisă aplicată: ${describePopulationBefore(spec.population)}. Datele și limitele sunt inclusive; valorile se referă la cota alocată fiecărui furnizor.`);
-  if (spec.minimumRecords) caveats.push(`Păstrăm ${spec.minimumRecords.role === "authority" ? "instituțiile" : "firmele"} cu cel puțin ${spec.minimumRecords.count} înregistrări în selecția filtrată. O atribuire pe câștigător este o înregistrare; pragul nu numără contracte distincte.`);
+  if (spec.population) caveats.push(`Selecție precisă aplicată: ${describePopulationBefore(spec.population)}. Datele și limitele sunt inclusive; o limită de valoare se aplică achiziției întregi.`);
+  if (spec.minimumRecords) caveats.push(`Păstrăm ${spec.minimumRecords.role === "authority" ? "instituțiile" : "firmele"} cu cel puțin ${spec.minimumRecords.count} înregistrări în selecția filtrată.${spec.minimumRecords.role === "authority" ? " La prag, un contract cu mai mulți câștigători se numără pentru fiecare dintre ei." : ""}`);
   return caveats;
 }
 

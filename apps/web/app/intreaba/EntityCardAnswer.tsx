@@ -6,7 +6,8 @@ import { historicLeftOutWords } from "../../lib/ask/historic";
 import { useId, useRef, useState } from "react";
 import type { EntityCardData } from "../../lib/ask/compile";
 import { countWords, formatDecimal, formatShare } from "../../lib/ask/answer-text";
-import { leadOverSecond, podiumRest, riskPlaces, type LegacyTies, type Podium, type PodiumFact, type RiskPlace, type RiskRanking } from "../../lib/ask/entity-card-shared";
+import { leadOverSecond, ownTotals, placeParts, podiumRest, riskPlaces, type LegacyTies, type Podium, type PodiumFact, type RiskPlace, type RiskRanking } from "../../lib/ask/entity-card-shared";
+import { WITH_OTHERS, WITH_OTHERS_TIP } from "../../lib/consortium";
 import { retarget } from "../../lib/ask/filters/retarget";
 import { employeesWords } from "../../lib/ask/filters/words";
 import { flagLabel } from "../../lib/flags";
@@ -29,7 +30,7 @@ import HelpTip from "./builder/HelpTip";
 import { useAdjustedReading } from "./answer/reading";
 import Term from "../../components/Term";
 import {
-  categoryLead, largestWords, leadWords, legacyTieFacts, legacyTiesHeadline, legacyTiesRest, noneSources, placeFacts, placeWords, profilePlace, rankingHeadline,
+  categoryLead, largestWords, leadWords, legacyTieFacts, legacyTiesHeadline, legacyTiesRest, noneSources, partsWords, placeFacts, placeWords, profilePlace, rankingHeadline,
   rankingRest, restWords, riskCloudLink, riskFacts, scorePill, shareWords, showAllWords, shownRows, shownTied, totalLead,
 } from "./entity-card-answer";
 import { useChartMotion } from "./answer/chart-motion";
@@ -40,7 +41,13 @@ import "./entity-card.css";
  * By value: place 1 with its three figures, its tags (the part in joint contracts, a single large record, the band
  * of CÂȘTIGĂTORII it was chosen under), the distance from place 2, the bar of places 1–3 against the total, places 2
  * and 3 as rows, the total line, then "Vezi cele N înregistrări →" and "Tot clasamentul ›". The facts of the places
- * are asked once the podium is drawn (part `podium`): "…" until they come. On the risk axis (entity_card-3, the
+ * are asked once the podium is drawn (part `podium`): "…" until they come.
+ * A podium of firms holds each firm's own total (owner, 15 December 2026; lib/consortium.ts): what it won alone plus
+ * the whole value of the contracts it won with other winners. Those totals are no parts of a whole (the same contract
+ * is in the number of each of its winners), so there is no „din total”, no bar of the places against the rest and no
+ * rest: place 1 draws its two parts as the entity page does (solid, and the same colour lighter inside an outline),
+ * with their figures; places 2 and 3 say the second part in a tag. An institution's podium, and a firm's stored
+ * before, are sums of shares and keep the share, the bar and the rest. On the risk axis (entity_card-3, the
  * owner-approved mockup of 1 November 2026): the first profiles of the group by the risk score, "Primul: …, 71% ·
  * puternic." or "3 la egalitate pe primul loc", each row with its place, its score pill and its patterns, "Arată toate
  * cele 14" and "Pe harta riscului ›". A group of one (a county council), an answer stored as entity_card-2 (the group
@@ -100,10 +107,14 @@ function PodiumAnswer({ podium, spec, conditions }: { podium: Podium; spec: Ques
   const ranking = retarget(spec, "table");
   ranking.topN = 10;
   delete ranking.rankBy;
-  const stack = podium.total && podium.total.value > 0 ? podium.places.map((place) => place.value / podium.total!.value) : null;
+  // Firms' own totals: no share of the total, no bar against the rest (they do not add up to it).
+  const own = role === "supplier" && ownTotals(podium);
+  const stack = !own && podium.total && podium.total.value > 0 ? podium.places.map((place) => place.value / podium.total!.value) : null;
   const firstFact = facts?.get(first.entityId);
-  const tags = placeFacts(first, firstFact, spec, balanceYear);
-  const largest = largestWords(firstFact);
+  // Place 1 draws its two parts with their figures; nothing to draw when it won nothing with other winners.
+  const parts = own ? placeParts(first) : null, partWords = own ? partsWords(first) : null;
+  const tags = placeFacts(first, firstFact, spec, balanceYear, { parts: false });
+  const largest = largestWords(first, firstFact);
   const actions = menu(first, 0);
   return (
     <div className="qb ec">
@@ -117,9 +128,22 @@ function PodiumAnswer({ podium, spec, conditions }: { podium: Podium; spec: Ques
           <p className="ec-meta">{placeWords(first, spec)}</p>
           <div className="ec-kpis">
             <div className="ec-kpi"><b className="num">{formatRon(first.value)}</b><span>valoare înregistrată</span></div>
-            {podium.total && <div className="ec-kpi"><b className="num">{shareWords(first, podium)}</b><span>{podium.selection ? "din categorie" : "din total"}</span></div>}
+            {podium.total && !own && <div className="ec-kpi"><b className="num">{shareWords(first, podium)}</b><span>{podium.selection ? "din categorie" : "din total"}</span></div>}
             <div className="ec-kpi"><b className="num">{formatInt(first.count)}</b><span>înregistrări</span></div>
           </div>
+          {parts && partWords && (
+            <>
+              {/* The figures are in the key under it: the bar only draws them. */}
+              <div className={`ec-own ${motion.enter("cm-x")}`} {...motion.root} aria-hidden="true">
+                {parts.alone > 0 && <i ref={motion.join} className="ec-own-alone cm-tw" style={{ flexGrow: parts.alone }} />}
+                <i ref={motion.join} className="ec-own-joint cm-tw" style={{ flexGrow: parts.joint }} />
+              </div>
+              <p className="ec-own-key qb-tipwrap">
+                <span><i className="ec-sw ec-own-alone" aria-hidden="true" />singură <b className="num">{partWords.alone}</b></span>
+                <span><i className="ec-sw ec-own-joint" aria-hidden="true" />{WITH_OTHERS} <b className="num">{partWords.joint}</b> <HelpTip tip={WITH_OTHERS_TIP} /></span>
+              </p>
+            </>
+          )}
           <div className="ec-facts" aria-live="polite">
             <PlaceTags tags={tags} loading={loaded.status === "loading"} />
             {largest && <span>Cea mai mare înregistrare: <b className="num">{largest}</b></span>}
@@ -159,10 +183,12 @@ function PodiumAnswer({ podium, spec, conditions }: { podium: Podium; spec: Ques
         </AnswerList>
       )}
       {total && podium.total && (
-        <div className="qb ec-total"><TotalLine conditions={conditions}>
+        // Beside firms' own totals the (i) says they do not add up; the category's part of the selection is a breakdown
+        // by something of the firm, which stays on shares and is marked as an estimate.
+        <div className="qb ec-total"><TotalLine conditions={conditions} firms={own ? "own" : undefined} estimated={own && Boolean(podium.selection)}>
           {podium.selection
             ? <>{categoryLead(podium, spec)}: <span className="qb-num">{formatRonFull(podium.total.value)}</span>, {formatShare(podium.total.value / podium.selection.value)} din <span className="qb-num">{formatRonFull(podium.selection.value)}</span></>
-            : <>Din <span className="qb-num">{total.value}</span>{total.link}{total.who}</>}
+            : <>{total.lead}<span className="qb-num">{total.value}</span>{total.link}{total.who}</>}
         </TotalLine></div>
       )}
       <div className="ec-actions">

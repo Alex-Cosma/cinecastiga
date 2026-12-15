@@ -3,9 +3,9 @@ import { createDb, withMonitoringSnapshot, MonitoringRefreshUnavailableError, ty
 import { DA_PLAFOND_RON } from "./ask/compile";
 import { adjustedValueSql } from "./price-adjusted-sql";
 import { readConnectionEntity, readConnectionEntities, assertConnectionIdentity } from "./connections";
-import { peerSourceSpec, peerScopeDescriptions, type PeerInput, type PeerFilters, type PeersResult, type PeerMember, type PeerPopulation, type PeerCandidatesResult, type PeerYear } from "./peers-shared";
+import { peerJointNote, peerSourceSpec, peerScopeDescriptions, type PeerInput, type PeerFilters, type PeersResult, type PeerMember, type PeerPopulation, type PeerCandidatesResult, type PeerYear } from "./peers-shared";
 import type { ConnectionEntity, ConnectionsResult } from "./connections-shared";
-import { parsePeerInput as parseLegacyInput, getLegacyPeersInSnapshot, authorityPeerKind } from "./peers-legacy";
+import { parsePeerInput as parseLegacyInput, getLegacyPeersInSnapshot, authorityPeerKind, peerShownOf, peerSums } from "./peers-legacy";
 import { PeerError } from "./peer-errors";
 import { POPULATION_VERSION, governmentLevel, nearestPopulationMembers, readPopulationMappings, populationFold, populationSearchVariants, peerRolePredicate } from "./peer-population";
 export { PeerError, getLegacyPeersInSnapshot, authorityPeerKind };
@@ -44,10 +44,14 @@ function source(q: DbSql,input: PeerInput,ids: string[],year?: PeerYear,cpv?: st
     and ${cpv===undefined||cpv==="all"?q`true`:q`cpv_code like ${`${cpv}%`}`}`;
   // With `sume=ajustat` each record's value is brought to the base year's prices by its own year (lib/price-index.ts);
   // which records count is decided on the source's value.
-  const value=input.sume==="ajustat"?q`${adjustedValueSql(q,q`closing_value`,q`substr(finalization_date,1,4)`)} closing_value`:q`closing_value`;
-  const da=q`select ${column} entity_id,${value},nullif(finalization_date,'') finalization_date,cpv_code,'da'::text src,null::bigint contract_id from marts.da_transactions
+  const read=(col:ReturnType<typeof q>)=>input.sume==="ajustat"?adjustedValueSql(q,col,q`substr(finalization_date,1,4)`):col;
+  const value=q`${read(q`closing_value`)} closing_value`;
+  // whole_value and joint_full as in the activity group's source (peers-legacy.ts): what peerSums reads.
+  const da=q`select ${column} entity_id,${value},nullif(finalization_date,'') finalization_date,cpv_code,'da'::text src,null::bigint contract_id,
+      ${read(q`closing_value`)} whole_value,0::numeric joint_full from marts.da_transactions
     where closing_value>0 and closing_value<=${DA_PLAFOND_RON} and ${condition}`;
-  const contracts=q`select ${column} entity_id,${value},nullif(finalization_date,'') finalization_date,cpv_code,'contracts'::text src,contract_id from marts.contract_transactions
+  const contracts=q`select ${column} entity_id,${value},nullif(finalization_date,'') finalization_date,cpv_code,'contracts'::text src,contract_id,
+      ${read(q`coalesce(contract_value_full,closing_value)`)} whole_value,case when n_winners>1 then ${read(q`coalesce(contract_value_full,closing_value)`)} else 0 end joint_full from marts.contract_transactions
     where closing_value>0 and ${condition}`;
   return input.dataset==="da"?da:input.dataset==="contracts"?contracts:q`${da} union all ${contracts}`;
 }
@@ -57,7 +61,7 @@ async function assertRoles(q: DbSql,ids: string[],role: PeerInput["role"]) {
   if (valid.length!==ids.length) throw new PeerError("Una dintre entitățile alese nu este disponibilă în rolul cerut. Reia selecția.",409);
 }
 function makeMember(row: Record<string,unknown>|undefined,entity:ConnectionEntity,filters:PeerFilters,population?:PeerPopulation):PeerMember {
-  return {entity,recordCount:Number(row?.record_count??0),totalExact:String(row?.total_exact??"0"),meanRounded:String(row?.mean_rounded??"0"),
+  return {entity,recordCount:Number(row?.record_count??0),totalExact:String(row?.total_exact??"0"),meanRounded:String(row?.mean_rounded??"0"),shown:peerShownOf(row??{}),
     daRows:Number(row?.da_rows??0),contractRows:Number(row?.contract_rows??0),distinctContracts:Number(row?.distinct_contracts??0),
     firstDate:row?.first_date==null?null:String(row.first_date).slice(0,10),lastDate:row?.last_date==null?null:String(row.last_date).slice(0,10),
     spec:peerSourceSpec(entity,filters),...(population?{population}:{}),selectionReason:filters.method==="manual"?"manual":"population"};
@@ -68,7 +72,7 @@ const populationDescriptions=[
   "Legătura dintre instituție și teritoriul deservit cere CUI valid, denumire de administrație principală și identificare unică a localității și județului. Legăturile ambigue și instituțiile subordonate sunt excluse; grupul nu acoperă administrațiile care nu pot fi identificate sigur în datele aplicației.",
   "Anul, canalul de achiziții și diviziunea CPV schimbă măsurătorile, nu admiterea în grupul bazat pe populație. Filtrul județului restrânge teritoriul deservit al grupului automat.",
   "Membrii fără înregistrări eligibile rămân în listă cu date lipsă; nu presupunem cheltuieli zero. Mediana exclude entitatea analizată și membrii fără înregistrări. Sub cinci alți membri cu date, grupul este prea mic pentru interpretare comparativă.",
-  "Valorile sunt valori înregistrate, nu plăți. Contractele cu mai mulți câștigători sunt alocări pe furnizor; numărul de înregistrări nu este numărul contractelor distincte. Media pe înregistrare nu este un preț unitar. Un an încheiat nu garantează colectare completă. Diferențele nu stabilesc o neregulă.",
+  "Valorile sunt valori înregistrate, nu plăți. {joint} Media pe înregistrare nu este un preț unitar. Un an încheiat nu garantează colectare completă. Diferențele nu stabilesc o neregulă.",
   "Sunt incluse valori pozitive; achizițiile directe peste plafonul tehnic de 2 milioane lei sunt excluse, la fel contractele de peste 1 miliard lei a căror valoare e contrazisă de anunț sau semnalată ca greșită. Înregistrările fără an sau CPV utilizabil nu intră în măsurători.",
 ];
 /** Analytic shared gate and repeatable-read snapshot are required. Legacy receipts call the separate unchanged getter. */
@@ -93,11 +97,11 @@ export async function getPeersInSnapshot(q:DbSql,raw:PeerInput,checkpoint:Connec
   const selectedIds=method==="manual"?(input.members??[]).map(item=>item.id):nearestPopulationMembers(populationIndex,input.entityId,input.county).map(([id])=>id);
   const selectedEntities=await readConnectionEntities(q,selectedIds,input.role);
   for(const selected of input.members??[]){const item=selectedEntities.find(item=>item.id===selected.id);if(!item)throw new PeerError("O entitate aleasă nu mai este disponibilă.",409);assertConnectionIdentity(item,selected.identity);}
-  const focalSource=source(q,input,[input.entityId]);
+  const focalSource=source(q,input,[input.entityId]),sums=peerSums(q,input.role);
   const yearRows=await q`with s as (${focalSource}) select distinct substr(finalization_date,1,4)::int as year from s where finalization_date ~ '^20[0-9]{2}-' order by year desc`;
   const years=yearRows.map(row=>Number(row.year)),currentYear=new Date().getUTCFullYear(),year=input.year??years.find(candidate=>candidate<currentYear)??years[0]??null;
   const yearSource=source(q,input,[input.entityId],year??undefined);
-  const divisions=year===null?[]:await q`with s as (${yearSource}),g as(select left(cpv_code,2) code,count(*)::int row_count,sum(closing_value) total from s where cpv_code ~ '^[0-9]{2}' group by left(cpv_code,2))
+  const divisions=year===null?[]:await q`with s as (${yearSource}),g as(select left(cpv_code,2) code,count(*)::int row_count,${sums.total} total from s where cpv_code ~ '^[0-9]{2}' group by left(cpv_code,2))
     select g.code,coalesce((select c.name_ro from core.cpv_codes c where c.code like g.code||'000000-%' limit 1),'CPV '||g.code) label,g.row_count,trim_scale(g.total)::text total_exact from g order by total desc,code`;
   const cpv=input.cpv??(divisions[0]?String(divisions[0].code):null);
   const filters:PeerFilters={dataset:input.dataset,year,cpv,page:method==="manual"?1:input.page,method,populationVersion:POPULATION_VERSION,...(input.county?{county:input.county}:{}),...(method==="manual"?{members:input.members??[]}: {})};
@@ -105,7 +109,7 @@ export async function getPeersInSnapshot(q:DbSql,raw:PeerInput,checkpoint:Connec
     count(*) filter(where ${year===null?q`false`:year==="all"?q`true`:q`finalization_date>=${`${year}-01-01`} and finalization_date<${`${year+1}-01-01`}`} and (cpv_code is null or cpv_code !~ '^[0-9]{2}'))::int missing_cpv from s`;
   const descriptions=method==="manual"?[
     "Grup personalizat: membrii sunt aleși explicit de utilizator.",...populationDescriptions.filter((_,index)=>index!==1&&index!==3),
-  ]:populationDescriptions;
+  ]:[...populationDescriptions];
   if(method==="manual")descriptions[0]="Grup personalizat: membrii sunt aleși explicit de utilizator, fără un criteriu automat de populație, tip sau județ. Populația se afișează numai pentru administrațiile identificate sigur. Maximum 50 de alte entități.";
   const result:PeersResult={entity,focal:null,filters,suggested:{year:input.year===undefined,cpv:input.cpv===undefined},options:{years,divisions:divisions.map(row=>({code:String(row.code),label:String(row.label),rowCount:Number(row.row_count),totalExact:String(row.total_exact)})),
     counties:[...new Set([...populationIndex.values()].filter(item=>item.level===focalPopulation?.level).map(item=>item.county))].sort((a,b)=>a.localeCompare(b,"ro"))},
@@ -113,13 +117,13 @@ export async function getPeersInSnapshot(q:DbSql,raw:PeerInput,checkpoint:Connec
       status:method==="population"&&!focalPopulation?"unknown_population":selectedIds.length?"small_sample":"no_selection",excludedUnknownType:0,excludedUnknownCounty:0,observedMemberCount:0,missingPopulationCount:selectedIds.filter(id=>!populationIndex.has(id)).length},
     coverage:{focalUndatedRows:Number(coverage?.undated??0),focalYearMissingCpvRows:Number(coverage?.missing_cpv??0),unresolvedEntityRows:0},members:[],
     pagination:method==="manual"?{page:1,pageSize:PEER_MANUAL_LIMIT,totalPages:selectedIds.length?1:0,hasNext:false}:{page:input.page,pageSize:PEER_PAGE_SIZE,totalPages:Math.ceil(selectedIds.length/PEER_PAGE_SIZE),hasNext:input.page*PEER_PAGE_SIZE<selectedIds.length},checkpoint,
-    methodology:{version:"peers-2",method,defaultMethod,populationVersion:POPULATION_VERSION,descriptions:peerScopeDescriptions(descriptions,year,cpv)}};
+    methodology:{version:"peers-2",method,defaultMethod,populationVersion:POPULATION_VERSION,descriptions:peerScopeDescriptions(descriptions.map(text=>text.replace("{joint}",peerJointNote(input.role))),year,cpv)}};
   if(year===null||cpv===null){result.cohort.status="no_focal_records";return result;}
   const selectedSource=source(q,input,[input.entityId,...selectedIds],year,cpv);
   const [summary]=await q`with s as (${selectedSource}),stats as(
     select entity_id,count(*)::int record_count,trim_scale(sum(closing_value))::text total_exact,round(avg(closing_value),2)::text mean_rounded,
       count(*) filter(where src='da')::int da_rows,count(*) filter(where src='contracts')::int contract_rows,count(distinct contract_id)::int distinct_contracts,
-      min(finalization_date) first_date,max(finalization_date) last_date,sum(closing_value) total_numeric,avg(closing_value) mean_numeric from s group by entity_id
+      min(finalization_date) first_date,max(finalization_date) last_date,${sums.total} total_numeric,${sums.mean} mean_numeric,${sums.columns} from s group by entity_id
     ),ranked as(select *,row_number() over(order by total_numeric,entity_id) total_rank,row_number() over(order by mean_numeric,entity_id) mean_rank,count(*) over() n from stats where entity_id<>${input.entityId})
     select (select count(*)::int from ranked) observed,
       (select trim_scale(avg(total_numeric))::text from ranked where total_rank in ((n+1)/2,(n+2)/2)) median_total,
@@ -133,7 +137,8 @@ export async function getPeersInSnapshot(q:DbSql,raw:PeerInput,checkpoint:Connec
   if(result.cohort.status!=="unknown_population"&&result.cohort.status!=="no_selection")result.cohort.status=observed>=PEER_MINIMUM_COUNT?"ready":"small_sample";
   // Every member with records as a dot (population and manual groups are at most 50).
   result.points=rows.filter(row=>String(row.entity_id)!==input.entityId&&Number(row.record_count)>0).map(row=>({id:String(row.entity_id),name:selectedEntities.find(item=>item.id===String(row.entity_id))?.name??"",
-    total:Number(row.total_numeric),mean:Number(row.mean_numeric),records:Number(row.record_count),totalExact:String(row.total_exact),meanExact:String(row.mean_rounded)})).sort((a,b)=>b.total-a.total);
+    total:Number(row.total_numeric),mean:Number(row.mean_numeric),records:Number(row.shown_count),totalExact:String(row.shown_total_exact),meanExact:String(row.shown_mean_rounded),
+    ...(Number(row.shown_joint_exact)>0?{joint:Number(row.shown_joint_exact)}:{})})).sort((a,b)=>b.total-a.total);
   result.pointsSampled=false;
   const visibleIds=options.memberId?selectedIds.filter(id=>id===options.memberId):options.allMembers||method==="manual"?selectedIds:selectedIds.slice((input.page-1)*PEER_PAGE_SIZE,input.page*PEER_PAGE_SIZE);
   result.members=visibleIds.map(id=>{

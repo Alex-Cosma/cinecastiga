@@ -126,7 +126,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
           <span className="how-n">Achiziții directe acceptate (până la 2 mil. lei) și contracte din proceduri. Valori înregistrate, nu plăți.</span>
           <span className="how-n">Peste 1 mld. lei, un contract intră doar dacă anunțul nu-i contrazice valoarea{aboveCap ? <>{`; ${aboveCap === 1 ? "unul a rămas afară" : `${formatInt(aboveCap)} au rămas afară`} (`}{/* the inventory's sum: its stored twin at the base year's prices when processing wrote one for the current base year (lib/coverage-real.ts); else as SEAP states it, saying so while sums are adjusted */}{aboveCapReal !== null
             ? <Sum nominal={formatRon(Number(contractInventory?.above_value_cap_value ?? 0))} real={formatRon(Number(aboveCapReal))} />
-            : <>{formatRon(Number(contractInventory?.above_value_cap_value ?? 0))}<span data-sum="ajustat">, neajustat</span></>})</> : ""}.{heldUnderCap ? ` Ca eroare probabilă de valoare ${heldUnderCap === 1 ? "mai stă afară un contract" : `mai stau afară ${countWords(heldUnderCap, "contract", "contracte")}`} sub acest prag.` : ""} Consorțiu: un rând pe furnizor, valoarea împărțită.</span>
+            : <>{formatRon(Number(contractInventory?.above_value_cap_value ?? 0))}<span data-sum="ajustat">, neajustat</span></>})</> : ""}.{heldUnderCap ? ` Ca eroare probabilă de valoare ${heldUnderCap === 1 ? "mai stă afară un contract" : `mai stau afară ${countWords(heldUnderCap, "contract", "contracte")}`} sub acest prag.` : ""} Un contract cu mai mulți câștigători se numără o dată, cu valoarea lui întreagă.</span>
           {periods.map((row) => <span className="tip-li" key={row.label}>{row.label}: {row.range}{row.note ? <> · {row.note}</> : null}</span>)}
           <span className="how-n">{dataAt ? `Date publicate la ${publicationDay(dataAt)} · ` : ""}<Link href="/metodologie#acoperire">Surse și limite →</Link></span>
         </HowNote>
@@ -134,7 +134,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
       {/* The number opens its answer; the label explains the word. A Term is a
           button, so it sits next to the link instead of inside it. */}
       <div className="d-national-item"><Link href={questionHref(NATIONAL_DA_COUNT_SPEC)}><strong>{formatInt(headline.directRecords)}</strong></Link><small><Term hold="line" id="achizitie-directa" tip>achiziții directe acceptate</Term></small></div>
-      <div className="d-national-item"><Link href={questionHref(NATIONAL_CONTRACT_COUNT_SPEC)}><strong>{formatInt(headline.contractRecords)}</strong></Link><small><Term hold="line" id="inregistrare-contract-furnizor" tip>înregistrări contract–{"\u2060"}furnizor</Term></small></div>
+      <div className="d-national-item"><Link href={questionHref(NATIONAL_CONTRACT_COUNT_SPEC)}><strong>{formatInt(headline.contractRecords)}</strong></Link><small><Term hold="line" id="contract-procedura" tip>contracte din proceduri</Term></small></div>
       <div className="d-national-item"><Link href={questionHref(NATIONAL_VALUE_SPEC)}><strong><Sum nominal={formatRon(headline.totalRon)} real={formatRon(headline.totalRonReal)} /></strong></Link><small><Term hold="line" id="valoare-inregistrata" tip>valoare înregistrată</Term></small></div>
     </section>
 

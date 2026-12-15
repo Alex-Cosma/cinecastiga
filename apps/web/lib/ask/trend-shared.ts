@@ -65,17 +65,29 @@ export function trendListSpec<S extends Pick<AskSpec, "trend">>(answered: S, lis
  * filter it. `year` is the year that makes the change (B for a growth or a new
  * one, A for a decrease or a gone one); the record, the joint share and the
  * partner are of that year.
+ *
+ * A firm's row read as its own numbers (`own`; owner, 15 December 2026): its
+ * value of a year is what it won alone plus the whole value of the contracts
+ * it won with other winners, and so are `value`, `joint` (that second part)
+ * and the partner's value. Without `own` (an institution's row, an answer
+ * stored before, a build without the firms' totals) they are sums of the
+ * estimated equal shares.
  */
 export interface TrendRowFacts {
+  /** A firm's own numbers (see above). */
+  own?: true;
   year: number;
   /** The entity's value in that year (the row's valueA or valueB). */
   value: number;
-  /** Its largest record that year, and the channel ("1 contract" / "1 achiziție directă"). */
+  /** Its largest record that year, a contract at its whole value, and the channel ("1 contract" / "1 achiziție directă"). */
   largest: { value: number; src: "da" | "contracts" } | null;
-  /** Of that year's value, the contract shares with more than one winner (n_winners > 1, divided equally). */
+  /** Of that year's value, what comes from contracts with more than one winner: their whole value with `own`, the equal shares without. */
   joint: number;
-  /** The main partner that year: the buyer of a firm, the firm of an institution. */
-  partner: { entityId: string; name: string; value: number } | null;
+  /**
+   * The main partner that year: the buyer of a firm, the firm of an institution. An institution's firm is a part of
+   * its money: `estimated` when that part holds equal shares of contracts with several winners.
+   */
+  partner: { entityId: string; name: string; value: number; estimated?: true } | null;
   /** First and last record of the entity anywhere in the archive (marts.entity_profile), not only in this selection. */
   firstActivity: string | null;
   lastActivity: string | null;
@@ -107,6 +119,9 @@ export type TrendRowLabel =
   | { kind: "activeSince"; year: number }
   | { kind: "activeIn"; year: number }
   | { kind: "oneRecord"; share: number; src: "da" | "contracts" }
+  /** A firm's own numbers: the part of the year's value won with other winners. */
+  | { kind: "withOthers"; share: number }
+  /** Sums of shares (an answer stored before): at least half of the year's value is equal shares of contracts with several winners. */
   | { kind: "joint"; share: number };
 
 /**
@@ -114,8 +129,10 @@ export type TrendRowLabel =
  * without a valid CUI), "prima dată în B" / "activă din …" on the new ones,
  * "activă în …" on the gone ones that have records after B, "o înregistrare:
  * N%" when the largest record of the change year is at least half of the
- * change (the share capped at 100%), "în asociere" when at least half of
- * that year's value is in contracts with several winners. At most three.
+ * change (the share capped at 100%). A firm's own numbers say what part of
+ * that year's value it won with other winners, whenever it has one, before
+ * the largest record (it says what the value is made of); sums of shares say
+ * when at least half of the year's value is such shares. At most three.
  */
 export function trendRowLabels(row: { valueA: number; valueB: number }, facts: TrendRowFacts, years: { yearA: number; yearB: number }): TrendRowLabel[] {
   const out: TrendRowLabel[] = [];
@@ -126,10 +143,11 @@ export function trendRowLabels(row: { valueA: number; valueB: number }, facts: T
   if (row.valueA === 0 && row.valueB > 0 && first !== null)
     out.push(first === years.yearB ? { kind: "firstYear", year: first } : { kind: "activeSince", year: first });
   if (row.valueB === 0 && row.valueA > 0 && last !== null && last > years.yearB) out.push({ kind: "activeIn", year: last });
+  if (facts.own && facts.value > 0 && facts.joint > 0) out.push({ kind: "withOthers", share: Math.min(1, facts.joint / facts.value) });
   const change = Math.abs(row.valueB - row.valueA);
   if (facts.largest && change > 0 && facts.largest.value >= change / 2)
     out.push({ kind: "oneRecord", share: Math.min(1, facts.largest.value / change), src: facts.largest.src });
-  if (facts.value > 0 && facts.joint >= facts.value / 2) out.push({ kind: "joint", share: facts.joint / facts.value });
+  if (!facts.own && facts.value > 0 && facts.joint >= facts.value / 2) out.push({ kind: "joint", share: facts.joint / facts.value });
   return out.slice(0, 3);
 }
 

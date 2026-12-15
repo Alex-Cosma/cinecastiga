@@ -2,6 +2,7 @@ import { formatInt } from "../format";
 import { countyKnown } from "../counties";
 import { countWords, formatShare } from "./answer-text";
 import { isHistoricalProfile } from "./population";
+import { keepsByFirm } from "./caveat-kinds";
 import type { ScatterFlagFact } from "./scatter-shared";
 
 /*
@@ -126,10 +127,23 @@ export interface AboveCapRow { natId: string; title: string | null; value: numbe
  * rollup or an anchored selection gives it), and the contracts above the
  * analysis cap of each bar's period, counted and the largest listed.
  */
+/**
+ * Whether a selection's sums hold only parts of its contracts with several winners (owner, 15 December 2026): records
+ * kept by something of the firm (its seat, size or age, a person's firms) add the kept winners' estimated shares,
+ * while a record is the whole contract, so a largest record has no share of such a sum. One firm's own sums hold its
+ * contracts whole, and a direct acquisition has one winner.
+ */
+export const sumsHoldParts = (spec: { dataset?: string | undefined; filters: { [key: string]: unknown } }): boolean =>
+  spec.dataset !== "da" && !spec.filters["supplierId"] && keepsByFirm(spec);
+
 export interface BarsResult {
   part: "bars";
-  /** By the bar's key ("2025", "2025-03"); null where the selection would be read live nationally (PRECOMPUTE.md). */
-  max: Record<string, { value: number; src: "da" | "contracts" }> | null;
+  /**
+   * By the bar's key ("2025", "2025-03"); null where the selection would be read live nationally (PRECOMPUTE.md).
+   * `value`: the record's whole value. `parts`: the bar adds only parts of such records (sumsHoldParts), so the
+   * record has no share of the bar.
+   */
+  max: Record<string, { value: number; src: "da" | "contracts"; parts?: true }> | null;
   /** By the bar's key; null where the selection cannot be said on the source contracts (a precise selection, a threshold…). */
   above: Record<string, { n: number; rows: AboveCapRow[] }> | null;
   checkpoint: string | null;

@@ -60,23 +60,24 @@ describe.runIf(Boolean(connection))("F3: the kind, the procedure and the size (d
         // Both years named: an unfiltered total would read agg_national, empty here.
         const all: AskSpec = { block: "stat", measure: "value", filters: { yearFrom: 2024, yearTo: 2025 } };
         const total = stat(await runSpec(q, all, {}));
-        expect([Math.round(total.value * 100) / 100, total.count]).toEqual([4562319.99, 12]);
+        // Five direct acquisitions and five contracts: the contract of three firms (CT21) is one record (owner, 15 December 2026).
+        expect([Math.round(total.value * 100) / 100, total.count]).toEqual([4562319.99, 10]);
 
         // Every key: the answer = its sources = their CSV.
         const cases: [string, AskSpec, Grounding, number, number][] = [
-          ["works", { ...all, filters: { purchaseKind: "lucrari" } }, {}, 3409999.99, 5],
+          ["works", { ...all, filters: { purchaseKind: "lucrari" } }, {}, 3409999.99, 3],
           ["goods", { ...all, filters: { purchaseKind: "produse" } }, {}, 90250, 3],
           ["services", { ...all, filters: { purchaseKind: "servicii" } }, {}, 1062000, 3],
           ["works of a domain", { ...all, filters: { purchaseKind: "lucrari", cpvTerm: "4523" } }, { cpv: { term: "4523", prefixes: ["4523"], matchedNames: [], method: "code" } }, 9999.99, 1],
-          ["open tender", { ...all, dataset: "contracts", filters: { procedure: "deschisa" } }, {}, 3080000, 4],
+          ["open tender", { ...all, dataset: "contracts", filters: { procedure: "deschisa" } }, {}, 3080000, 2],
           ["negotiation", { ...all, dataset: "contracts", filters: { procedure: "negociere_fara_publicare" } }, {}, 55000, 1],
           ["other procedures", { ...all, dataset: "contracts", filters: { procedure: "altele" } }, {}, 7000, 1],
-          // The whole contract, not a share: CT21's three shares of 1 mil. lei are a purchase of 3 mil. lei.
-          ["over 1 mil.", { ...all, filters: { purchaseValueMin: 1_000_000 } }, {}, 4000000, 4],
+          // The whole contract, not a share: CT21's three shares of 1 mil. lei are one purchase of 3 mil. lei.
+          ["over 1 mil.", { ...all, filters: { purchaseValueMin: 1_000_000 } }, {}, 4000000, 2],
           ["under 10.000", { ...all, filters: { purchaseValueMax: 10_000 } }, {}, 17319.99, 4],
           ["direct, 10.000–1 mil.", { ...all, dataset: "da", filters: { purchaseValueMin: 10_000, purchaseValueMax: 1_000_000 } }, {}, 10000, 1],
           // In a county the sources' page hides the key (sizeInCounty, S4 tests): the same rows.
-          ["over 1 mil. in a county", { ...all, filters: { county: "Cluj", purchaseValueMin: 1_000_000 } }, { county: { query: "Cluj", canonical: "Cluj" } }, 4000000, 4],
+          ["over 1 mil. in a county", { ...all, filters: { county: "Cluj", purchaseValueMin: 1_000_000 } }, { county: { query: "Cluj", canonical: "Cluj" } }, 4000000, 2],
           ["under 10.000 in a county", { ...all, filters: { county: "Cluj", purchaseValueMax: 10_000 } }, { county: { query: "Cluj", canonical: "Cluj" } }, 17319.99, 4],
         ];
         for (const [name, spec, grounding, value, count] of cases) {
@@ -108,9 +109,11 @@ describe.runIf(Boolean(connection))("F3: the kind, the procedure and the size (d
         const ranking: AskSpec = { block: "table", dim: "supplier", measure: "value", topN: 10, filters: { purchaseKind: "lucrari", purchaseValueMin: 1_000_000 } };
         const ranked = table(await runSpec(q, ranking, {}));
         expect(ranked.rows.map((r) => [r.entityId, r.value])).toEqual([["10", 1000000], ["11", 1000000], ["12", 1000000]]);
-        expect(ranked.totals).toEqual({ value: 3000000, count: 3, entities: 3 });
+        // Three firms, one contract: the selection's records count it once, and its sources list it once, whole.
+        expect(ranked.totals).toEqual({ value: 3000000, count: 1, entities: 3 });
         const rankedSources = await rows(q, ranking);
-        expect([rankedSources.sourceTotal, Number(rankedSources.sourceValue)]).toEqual([3, 3000000]);
+        expect([rankedSources.sourceTotal, Number(rankedSources.sourceValue)]).toEqual([1, 3000000]);
+        expect(rankedSources.rows[0]).toMatchObject({ value: 3000000, supplierId: "10", nWinners: 3, coWinners: [{ id: "11", name: "Supplier B" }, { id: "12", name: "Supplier C" }] });
 
         // A domain without codes of the kind: the kind is left out, said in the caveat, and the question returned has none.
         const asphalt: Grounding = { cpv: { term: "asfaltare", prefixes: ["45233"], matchedNames: [], method: "synonym" } };

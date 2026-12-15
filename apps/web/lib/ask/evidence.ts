@@ -198,15 +198,25 @@ export function evidenceCsvText(value: string | null | undefined): string {
   return `"${text.replaceAll('"', '""')}"`;
 }
 
+/**
+ * One line per record, with the entity table's column names (lib/entity-tx-csv.ts). A contract with several winners is
+ * one line (owner, 15 December 2026): `valoare_ron` is the contract's whole value, `furnizor` the first winner the list
+ * selects, `alti_castigatori` the others by name (`id_alti_castigatori` in the same order) and
+ * `parte_egala_estimata_ron` the value divided equally between the winners: an estimate, filled only where there are
+ * several. A row stored at one winner's share (a comparison's capture) already states that part as its value.
+ */
 export function evidenceCsv(rows: DrillRow[]): string {
-  const header = "cod,data,autoritate,id_autoritate,judet,furnizor,id_furnizor,cod_cpv,domeniu_cpv,valoare_ron,stare,sursa,id_sursa,numar_castigatori,valoare_contract_integral,link_seap,link_ted";
+  const header = "cod,data,autoritate,id_autoritate,judet,furnizor,id_furnizor,cod_cpv,domeniu_cpv,valoare_ron,stare,sursa,id_sursa,numar_castigatori,alti_castigatori,id_alti_castigatori,parte_egala_estimata_ron,link_seap,link_ted";
   const lines = rows.map((r) => {
     const links = evidenceLinks(r);
+    const joint = r.src === "contracts" && (r.nWinners ?? 0) > 1;
+    const part = !joint ? "" : r.shareExact ?? (r.contractValueFull !== null && r.valueExact !== r.contractValueFull ? r.valueExact : "");
     return [
       evidenceCsvText(r.daCode), evidenceCsvText(r.date), evidenceCsvText(r.authority), evidenceCsvText(r.authorityId),
       evidenceCsvText(r.county), evidenceCsvText(r.supplier), evidenceCsvText(r.supplierId), evidenceCsvText(r.cpvCode),
       evidenceCsvText(r.cpvName), r.valueExact, evidenceCsvText(r.state), r.src === "da" ? "achizitie_directa" : "contract",
-      evidenceCsvText(r.refId), r.nWinners ?? "", r.contractValueFull ?? "", evidenceCsvText(links.seap), evidenceCsvText(links.ted),
+      evidenceCsvText(r.refId), r.nWinners ?? "", evidenceCsvText((r.coWinners ?? []).map((w) => w.name).join("; ")),
+      evidenceCsvText((r.coWinners ?? []).map((w) => w.id ?? "").join("; ")), part, evidenceCsvText(links.seap), evidenceCsvText(links.ted),
     ].join(",");
   });
   return "\uFEFF" + [header, ...lines].join("\r\n") + "\r\n";

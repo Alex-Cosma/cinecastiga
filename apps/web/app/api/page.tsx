@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 };
 
 /** The day this text last changed; change it with the text. */
-const UPDATED = "9 decembrie 2026";
+const UPDATED = "15 decembrie 2026";
 const ORIGIN = "https://cinecastiga.ro";
 const per = (n: number) => n.toLocaleString("ro-RO");
 
@@ -19,7 +19,8 @@ const per = (n: number) => n.toLocaleString("ro-RO");
  * The public API's documentation (owner, 9 December 2026). Every statement describes what lib/public-api does on
  * that day: the six endpoints of version 1 and their parameters (endpoints.ts), the key in the Authorization header
  * (keys.ts), the two limits and their headers (limiter.ts, http.ts), the data's version and If-None-Match (http.ts),
- * what is never given (signal-types.ts, signals.ts). Change the text when one of these changes.
+ * what is never given (signal-types.ts, signals.ts), which figures hold estimated equal parts of contracts with several
+ * winners (signal-types.ts API_SHARE_SIGNALS; none of an institution's). Change the text when one of these changes.
  */
 export default function ApiDocsPage() {
   return (
@@ -92,7 +93,7 @@ export default function ApiDocsPage() {
               <div className="lg-row">
                 <dt><code>/signals</code></dt>
                 <dd>
-                  <p>Semnalele: tipul, instituția, firma, perioada, valoarea, o propoziție cu ce s-a măsurat și adresa cazului de pe site.</p>
+                  <p>Semnalele: tipul, instituția, firma, perioada, valoarea, o propoziție cu ce s-a măsurat, adresa cazului de pe site și dacă cifrele au părți estimate (<code>uses_estimated_shares</code>).</p>
                   <p><b>Parametri:</b> <code>county</code>, <code>locality</code>, <code>institution</code> (CUI), <code>type</code>, <code>subject</code> (<code>institution</code> sau <code>firm</code>), <code>limit</code>, <code>cursor</code>.</p>
                   <p><code>county</code> e județul instituției; la un semnal despre o firmă, județul firmei.</p>
                 </dd>
@@ -100,10 +101,37 @@ export default function ApiDocsPage() {
               <div className="lg-row">
                 <dt><code>/signal-types</code></dt>
                 <dd>
-                  <p>Tipurile de semnal, cu nume și explicație. Cum se calculează fiecare scrie în <Link href="/metodologie">metodologie</Link>.</p>
+                  <p>Tipurile de semnal, cu nume, explicație și <code>uses_estimated_shares</code>. Cum se calculează fiecare scrie în <Link href="/metodologie">metodologie</Link>.</p>
                 </dd>
               </div>
             </dl>
+          </section>
+
+          <section>
+            <h2>Contracte cu mai mulți câștigători</h2>
+            <p>SEAP nu publică partea fiecărui câștigător dintr-un astfel de contract. De aceea:</p>
+            <dl className="lg-rows">
+              <div className="lg-row">
+                <dt>Instituții</dt>
+                <dd>
+                  <p><code>totals.value_ron</code>, <code>totals.contracts.value_ron</code> și <code>years[].contracts_value_ron</code> adună valoarea întreagă a fiecărui contract, o singură dată. <code>totals.contracts.count</code> numără contracte, nu câștigători. Nimic nu e estimat.</p>
+                </dd>
+              </div>
+              <div className="lg-row">
+                <dt>Semnale</dt>
+                <dd>
+                  <p>Unde <code>uses_estimated_shares</code> e <code>true</code>, calculul împarte valoarea contractului egal între câștigători: o estimare. Așa sunt <code>value_ron</code> la <code>award_dependence</code> și <code>fin_tiny_staff</code> (suma firmei) și proporțiile din <code>summary</code> la toate cele cinci tipuri marcate.</p>
+                  <p>La <code>award_concentration</code>, <code>value_ron</code> e totalul instituției, neestimat. La celelalte tipuri nu intră părți estimate: valorile sunt ale achizițiilor directe sau ale procedurilor întregi.</p>
+                </dd>
+              </div>
+              <div className="lg-row">
+                <dt>Firme</dt>
+                <dd>
+                  <p>API-ul nu dă totaluri pe firmă și nici liste de contracte. Pe site, totalul unei firme e ce a câștigat singură plus valoarea întreagă a contractelor câștigate cu alți câștigători; nu îl reface adunând semnale.</p>
+                </dd>
+              </div>
+            </dl>
+            <p>Câmpul <code>uses_estimated_shares</code> a fost adăugat pe 15 decembrie 2026. Niciun câmp existent nu și-a schimbat înțelesul.</p>
           </section>
 
           <section>

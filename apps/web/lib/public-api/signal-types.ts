@@ -11,7 +11,17 @@ export const API_SIGNAL_CODES: ReadonlySet<string> = new Set(Object.keys(FLAG_ME
 export type SignalSubject = "institution" | "firm";
 export const signalSubject = (subjectType: string): SignalSubject => subjectType === "supplier" ? "firm" : "institution";
 
-export interface ApiSignalType { code: string; name: string; description: string; subject: SignalSubject }
+/**
+ * The types whose measure reads a firm's part of contracts (owner, 15 December 2026). A contract with several winners
+ * is in it as equal parts, an estimate, because SEAP does not publish each winner's part: the firm's sum
+ * (`value_ron` of `award_dependence` and `fin_tiny_staff`) and the proportions a summary states. Every other type
+ * reads direct acquisitions or whole procedures. The API says which is which; it changes no number.
+ */
+export const API_SHARE_SIGNALS: ReadonlySet<string> = new Set(["award_concentration", "award_dependence", "fin_tiny_staff", "fin_public_reliance", "fin_young_reliance"]);
+
+/** `uses_estimated_shares` was added on 15 December 2026; the other fields are as they were. */
+export interface ApiSignalType { code: string; name: string; description: string; subject: SignalSubject; uses_estimated_shares: boolean }
 export const SIGNAL_TYPES: readonly ApiSignalType[] = [...API_SIGNAL_CODES].map((code) => ({
   code, name: flagLabel(code), description: FLAG_META[code]!.short, subject: signalSubject(FLAG_META[code]!.subject),
+  uses_estimated_shares: API_SHARE_SIGNALS.has(code),
 }));

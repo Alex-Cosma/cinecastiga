@@ -4,6 +4,7 @@ import { flagLabel } from "../../lib/flags";
 import type { GlossaryId } from "../../lib/glossary";
 import { riskLabel, riskScoreText } from "../../lib/risk-score";
 import { COMPARE_FIRST_YEAR } from "../../lib/ask/compare-shared";
+import { coWinnerParts, coWinnersMore, WITH_OTHERS, WITH_OTHERS_TIP } from "../../lib/consortium";
 import { formatInt, formatRon } from "../../lib/format";
 
 /*
@@ -11,7 +12,39 @@ import { formatInt, formatRon } from "../../lib/format";
  * words and figures of its cards and its years, pure, for CompareBlock and its
  * tests. Every row defends a number that would mislead without it; an answer
  * saved before F4 lacks the fields and keeps today's card.
+ *
+ * Contracts with several winners (owner, 15 December 2026; lib/consortium.ts). A firm's figures are its own total:
+ * what it won alone and, said and drawn apart, the whole value of the contracts won with other winners (`withOthers`
+ * on the answer's fields). An answer stored before has no such field: its figures are sums of estimated shares and
+ * are drawn as they were.
  */
+
+/**
+ * The two parts of a firm's own figure (a card's value, a year's, a client's, a domain's): null when the answer does
+ * not read the firm's own total or the firm won nothing with other winners there, and the figure is then drawn whole.
+ */
+export function ownParts(figure: { value: number; withOthers?: number }): { alone: number; joint: number } | null {
+  if (figure.withOthers === undefined || !(figure.withOthers > 0)) return null;
+  const joint = Math.min(figure.withOthers, figure.value);
+  return { alone: Math.max(figure.value - joint, 0), joint };
+}
+
+/** The two parts in words, for a figure's explanation: „Singură: X”, „Cu alți câștigători: Y” and the rule. */
+export function ownPartsTip(parts: { alone: number; joint: number }): string {
+  return `${parts.alone > 0 ? `Singură: ${formatRon(parts.alone)}\n` : ""}${WITH_OTHERS_TIP.title}: ${formatRon(parts.joint)}\n${WITH_OTHERS_TIP.text}`;
+}
+
+/**
+ * The winners of a contract both compared firms won, beside the two: the names to link and how many more („cu Y”,
+ * „cu Y și Z”, „cu Y și încă 3”; lib/consortium.ts coWinnerParts, the two compared counted as one side). Null on a
+ * contract of the two alone and on a row stored before, which has no number of winners.
+ */
+export function wonWithOthers(row: { nWinners?: number; others?: readonly { id: string | null; name: string }[] }): { named: { id: string | null; name: string }[]; more: string | null } | null {
+  if (row.nWinners === undefined) return null;
+  const parts = coWinnerParts(row.others ?? [], row.nWinners - 1);
+  if (!parts) return null;
+  return { named: parts.named, more: parts.more > 0 ? coWinnersMore(parts.more, parts.named.length > 0) : null };
+}
 
 /** "2018–2026" from the years of the selection; the records before 2018 apart ("+17 mai vechi"). An older answer: its profile's years. */
 export function cardSpan(e: CompareEntity): { years: string | null; older: number } {
@@ -28,7 +61,8 @@ export function cardSpan(e: CompareEntity): { years: string | null; older: numbe
 }
 
 /** One column of "Pe ani": a year, or every year before 2018 together ("înainte de 2018", "<2018" on a phone). */
-export interface YearColumn { key: string; label: string; short: string; older: boolean; a: { value: number; count: number | null }; b: { value: number; count: number | null } }
+export interface YearSide { value: number; count: number | null; /** Of a firm's own value, the part won with other winners (0 without it). */ joint: number }
+export interface YearColumn { key: string; label: string; short: string; older: boolean; a: YearSide; b: YearSide }
 
 /**
  * The columns of "Pe ani" (final §4.6): the years before 2018 in one faded
@@ -41,7 +75,8 @@ export function yearColumns(a: CompareEntity, b: CompareEntity): YearColumn[] {
     const rows = (e.years ?? []).filter((y) => pick(y.year));
     // A year without records counts 0 where the answer counts its years (F4); an older answer has no counts.
     const counted = (e.years ?? []).some((y) => y.count !== undefined);
-    return { value: rows.reduce((sum, y) => sum + y.value, 0), count: counted ? rows.reduce((n, y) => n + (y.count ?? 0), 0) : null };
+    const value = rows.reduce((sum, y) => sum + y.value, 0);
+    return { value, count: counted ? rows.reduce((n, y) => n + (y.count ?? 0), 0) : null, joint: Math.min(rows.reduce((sum, y) => sum + (y.withOthers ?? 0), 0), value) };
   };
   const recent = all.filter((y) => y.year >= COMPARE_FIRST_YEAR).map((y) => y.year);
   const columns: YearColumn[] = [];
@@ -58,10 +93,13 @@ export function yearColumns(a: CompareEntity, b: CompareEntity): YearColumn[] {
   return columns.length > 1 ? columns : [];
 }
 
-/** A year's readout, for both: "2024 · Cluj-Napoca: 757,3 mil. lei · 867 înregistrări". */
+/**
+ * A year's readout, for both: "2024 · Cluj-Napoca: 757,3 mil. lei · 867 înregistrări"; a firm's year with contracts
+ * won with other winners says that part too: "Erbașu: 3,9 mld. lei (cu alți câștigători 3,6 mld. lei) · 66 de înregistrări".
+ */
 export function yearReadout(column: YearColumn, names: { a: string; b: string }): string[] {
   const one = (name: string, side: YearColumn["a"]) =>
-    `${name}: ${formatRon(side.value)}${side.count !== null ? ` · ${countWords(side.count, "înregistrare", "înregistrări")}` : ""}`;
+    `${name}: ${formatRon(side.value)}${side.joint > 0 ? ` (${WITH_OTHERS} ${formatRon(side.joint)})` : ""}${side.count !== null ? ` · ${countWords(side.count, "înregistrare", "înregistrări")}` : ""}`;
   return [one(names.a, column.a), one(names.b, column.b)];
 }
 
@@ -114,22 +152,14 @@ export function sharedSubtitle(e: CompareEntity): string | null {
 export const partnersOfWhole = (e: CompareEntity): string | null =>
   e.whole && e.partners !== undefined ? `${formatInt(e.partners)} din ${formatInt(e.whole.partners)}` : null;
 
-/** "Din care câștigate împreună": "1,4 mld. lei · 37 de contracte · 19%" (final §3.4), its share of the card's value. */
+/**
+ * "Din care câștigate împreună": "1,4 mld. lei · 37 de contracte · 19%" (final §3.4), its share of the card's value.
+ * On a firm's own total both are whole contracts (the same figure on the two cards), so the share is of the firm's own.
+ */
 export function jointRow(e: CompareEntity): string | null {
   if (!e.joint || e.joint.contracts === 0) return null;
   const share = e.value > 0 ? ` · ${percent(e.joint.value / e.value)}` : "";
   return `${formatRon(e.joint.value)} · ${countWords(e.joint.contracts, "contract", "contracte")}${share}`;
-}
-
-/**
- * An institution's records against its contracts (final §4.5, "în asociere"):
- * "Proceduri: 667 de înregistrări din 569 de contracte.", only where they
- * differ (a consortium has one record per winner).
- */
-export function consortiumWords(e: CompareEntity): string | null {
-  const c = e.streams?.contracts;
-  if (!c || c.distinct === undefined || c.distinct === c.count) return null;
-  return `Proceduri: ${countWords(c.count, "înregistrare", "înregistrări")} din ${countWords(c.distinct, "contract", "contracte")}.`;
 }
 
 /** "+ 483,3 mil. lei pe coduri mai generale" (final §3.2): with a CPV domain, what is coded above it. */
@@ -142,6 +172,8 @@ export interface FacingRow {
   label: string;
   /** A glossary entry's id, or an explanation of its own, for the (?) beside the label. */
   tip?: { id: GlossaryId } | { title: string; text: string };
+  /** The row's figures divide an institution's value between firms and include estimated equal shares: the mark beside the label. */
+  estimated?: boolean;
   a: string | null;
   b: string | null;
 }
@@ -159,13 +191,19 @@ export function riskWords(e: Pick<CompareEntity, "hasProfile" | "score" | "cri" 
  * The two cards as one table on a phone (Z3-05): a row per measure, A and B side by side, with the cards' own words
  * and figures; a measure only one side has shows „–” on the other; one neither has is left out. The seat bar becomes
  * its three (four) percents. The value, the risk note and the records' buttons are drawn around these rows.
+ * Two firms: what each won alone and with other winners are the first two rows, under the value they add up to.
  */
 export function facingRows(a: CompareEntity, b: CompareEntity, opts: { dataset: string; perCapita: boolean; period: string | null }): FacingRow[] {
   const rows: FacingRow[] = [];
-  const add = (key: string, label: string, pick: (e: CompareEntity) => string | null, tip?: FacingRow["tip"]) => {
+  const add = (key: string, label: string, pick: (e: CompareEntity) => string | null, tip?: FacingRow["tip"], estimated = false) => {
     const va = pick(a), vb = pick(b);
-    if (va !== null || vb !== null) rows.push({ key, label, a: va, b: vb, ...(tip ? { tip } : {}) });
+    if (va !== null || vb !== null) rows.push({ key, label, a: va, b: vb, ...(tip ? { tip } : {}), ...(estimated ? { estimated } : {}) });
   };
+  // A firm's two facts, right under its value, when either won something with other winners in the selection.
+  if (ownParts(a) || ownParts(b)) {
+    add("alone", "Singură", (e) => e.withOthers === undefined ? null : formatRon(Math.max(e.value - e.withOthers, 0)));
+    add("with-others", WITH_OTHERS_TIP.title, (e) => e.withOthers === undefined ? null : formatRon(Math.min(e.withOthers, e.value)), WITH_OTHERS_TIP);
+  }
   const stream = (e: CompareEntity, src: "contracts" | "da") => {
     const s = e.streams?.[src], total = (e.streams?.da.value ?? 0) + (e.streams?.contracts.value ?? 0);
     return s && opts.dataset === "all" && total > 0 ? `${formatRon(s.value)} · ${formatInt(s.count)}` : null;
@@ -184,7 +222,7 @@ export function facingRows(a: CompareEntity, b: CompareEntity, opts: { dataset: 
   const seatPart = (side: "a" | "b", part: "same" | "other" | "abroad" | "unknown") => { const s = seats[side]; return s && "parts" in s ? percent(s.parts[part]) : null; };
   if ([seats.a, seats.b].some((s) => s && "parts" in s)) {
     const pick = (part: "same" | "other" | "abroad" | "unknown") => (e: CompareEntity) => seatPart(e === a ? "a" : "b", part) ?? seatNone(e === a ? "a" : "b");
-    add("seat-same", "Furnizori din același județ", pick("same"), { id: "sediu-furnizori" });
+    add("seat-same", "Furnizori din același județ", pick("same"), { id: "sediu-furnizori" }, Boolean(a.seatsEstimated || b.seatsEstimated));
     add("seat-other", "Din alt județ", pick("other"));
     add("seat-abroad", "Din străinătate", pick("abroad"));
     if ([seats.a, seats.b].some((s) => s && "parts" in s && s.parts.unknown > 0)) add("seat-unknown", "Sediu necunoscut", pick("unknown"));

@@ -4,6 +4,8 @@ import { readSignalEvidence } from "@/lib/signal-evidence";
 import { readRadiografieEvidence, validateRadiografieSelection } from "@/lib/radiografie-evidence";
 import { evidenceCsv } from "@/lib/ask/evidence";
 import { readRecordTitles } from "@/lib/source-evidence";
+// A relative path: the route's test loads this file without the "@/" alias for a module it does not mock.
+import { groupSourceRecords } from "../../../../lib/source-groups";
 import { EvidenceBusyError, withEvidenceSlot } from "@/lib/evidence-slots";
 
 /** Public procurement sources. This endpoint never reads private case tables. */
@@ -28,7 +30,8 @@ export async function GET(request: Request) {
       const currentPage = Math.min(page, Math.max(0, Math.ceil(evidence.sourceCount / 50) - 1));
       const records=evidence.records.slice(currentPage*50,currentPage*50+50);
       const titles = await readRecordTitles(sql, records);
-      return NextResponse.json({...evidence, records:records.map(r=>({...r,title:titles.get(`${r.src}:${r.refId}`)??null})),page:currentPage}, {headers:{"cache-control":"no-store"}});
+      // `recordCount`: the records behind the rows, a contract with several winners once (its rows are one per winner).
+      return NextResponse.json({...evidence, recordCount:groupSourceRecords(evidence.records).length, records:records.map(r=>({...r,title:titles.get(`${r.src}:${r.refId}`)??null})),page:currentPage}, {headers:{"cache-control":"no-store"}});
     }
     const csv = evidenceCsv(evidence.records.map(row => ({ ...row, valueExact: row.originalValueExact === null ? "" : row.valueExact })));
     return new Response(csv, { headers: { "content-type": "text/csv; charset=utf-8", "cache-control": "no-store",

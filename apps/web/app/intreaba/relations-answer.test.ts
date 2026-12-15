@@ -6,11 +6,12 @@ import type { AskSpec } from "../../lib/ask/spec";
 import { decodeSpec } from "../../lib/ask/permalink";
 import { answerCsv } from "./answer-csv";
 import { appliedAfterNetwork, appliedAfterSankeyShown, sankeyDeeperSpec, threadHref } from "./answer-state";
-import { networkButtons, networkEmpty, networkPage, networkRowView, networkWatch, networkWatchNote, orderedRows, rowFacts, yearBand, yearsWords } from "./network-answer";
+import { networkButtons, networkEmpty, networkPage, networkRowView, networkSummary, networkWatch, networkWatchNote, orderedRows, rowFacts, yearBand, yearsWords } from "./network-answer";
 import { flowGeometry, partnerDomainsWords, sankeySuggestion, sankeyView, shownOptions } from "./sankey-answer";
 import { patchDraft } from "./builder/view";
 import { answerListGroup, listGroupHeader } from "./drawer-group";
 import type { BlockData } from "../../lib/ask/compile";
+import { ESTIMATED_SHARES_TIP, WITH_OTHERS_TIP } from "../../lib/consortium";
 
 /*
  * F4, the relations' answers as words (network-answer.ts, sankey-answer.ts):
@@ -82,7 +83,7 @@ describe("the network's answer (final network §3.1, §3.5, §3.7, §4)", () => 
     expect(networkPage(NETWORK, {}, "continuing", 0).rows.map((r) => r.entityId)).toEqual(["10", "12"]);
   });
 
-  it("draws a row with its place, at most two facts, its share and its band of years", () => {
+  it("draws a row with its place, its facts, its share and its band of years", () => {
     const view = networkRowView(NETWORK.lists.all.rows[2]!, NETWORK, "all", 2026);
     expect([view.name, view.place, view.facts.map((f) => [f.text, f.tone ?? "neutral"]), view.share, view.records, view.yearsText]).toEqual([
       "URBAN SCOPE", "Buzău · 12 angajați", [["adunate, trec de plafon +1", "signal"]], "3,3% din total", "58 de înregistrări", "≤2018–2026 · 9 ani",
@@ -90,11 +91,35 @@ describe("the network's answer (final network §3.1, §3.5, §3.7, §4)", () => 
     expect(view.band.map((c) => `${c.label}${c.on ? "+" : "-"}${c.partial ? "~" : ""}${c.gap ? "|" : ""}`).join(" "))
       .toBe("≤2018+ 2019+ 2020+ 2021+ 2022+ 2023+ 2024+ 2025+| 2026+~");
     expect(view.scope).toEqual({ role: "supplier", entityIds: ["12"] });
-    expect(rowFacts(NETWORK.lists.all.rows[1]!, NETWORK.partners["11"]!).map((f) => f.text)).toEqual(["în asociere"]);
+    // Around an institution a firm's value that holds equal shares of contracts with several winners is an estimate, said on its row.
+    expect(rowFacts(NETWORK.lists.all.rows[1]!, NETWORK.partners["11"]!).map((f) => [f.text, f.tip])).toEqual([["estimat", ESTIMATED_SHARES_TIP]]);
     expect(rowFacts(NETWORK.lists.all.rows[0]!, NETWORK.partners["10"]!).map((f) => f.text)).toEqual(["65,4% din ce a câștigat firma"]);
+    // The estimate is never the fact left out: a signal, the mark and the firm's share all show.
+    expect(rowFacts(row("12", 100, 2, 1), { ...NETWORK.partners["12"]!, firmShare: 0.7 }).map((f) => f.text)).toEqual(["adunate, trec de plafon +1", "estimat", "70,0% din ce a câștigat firma"]);
     expect(networkRowView(NETWORK.lists.all.rows[3]!, NETWORK, "all", 2026).place).toBe("Străinătate");
     expect([yearsWords(NETWORK.partners["11"]!, "new"), yearsWords(NETWORK.partners["13"]!, "gone")]).toEqual(["2025 · nou", "ultima: 2024"]);
     expect(yearBand({ years: [] }, NETWORK, 2025).every((c) => !c.on)).toBe(true);
+  });
+
+  it("reads a firm in the centre as its own numbers: the part won with other winners, in the words of the firm's page", () => {
+    // The firm's records at each institution, each contract at its whole value: `joint` is what it won there with other winners.
+    const all = list([row("20", 1000, 4, 775), row("21", 500, 1, 500), row("22", 200, 3)], 40);
+    const own: NetworkData = { ...NETWORK, own: true, focal: { entityId: "9", name: "CONSTRUCTII SA", role: "supplier" }, lists: { ...NETWORK.lists, all },
+      partners: { 20: partner("20", "CNI", 2019, 2025, [2019, 2025]), 21: partner("21", "SECTOR 4", 2025, 2025, [2025]), 22: partner("22", "MUNICIPIUL IASI", 2024, 2025, [2024, 2025]) } };
+    const facts = (id: string) => networkRowView(all.rows.find((r) => r.entityId === id)!, own, "all", 2026).facts.map((f) => [f.text, f.tip]);
+    expect(facts("20")).toEqual([["77,5% cu alți câștigători", WITH_OTHERS_TIP]]);
+    expect(facts("21")).toEqual([["cu alți câștigători", WITH_OTHERS_TIP]]);
+    expect(facts("22")).toEqual([]);
+    expect(networkSummary(all, 1700, 3, true)).toMatchObject({ parts: ["primii 3 au 100,0% din valoare"], joint: "75,0% cu alți câștigători" });
+    // An institution's list, an answer stored before: sums of shares, no part of a firm's own total to name.
+    expect(networkSummary(all, 1700, 3).joint).toBeNull();
+    expect(networkSummary(list([row("22", 200, 3)]), 200, 1, true).joint).toBeNull();
+    // Drawn adjusted, the tags are still decided on the source's reading of the same list.
+    const adjusted: NetworkData = { ...own, lists: { ...own.lists, all: list([row("20", 1300, 4, 1100), row("21", 600, 1, 600), row("22", 250, 3)], 40) } };
+    expect(networkRowView(adjusted.lists.all.rows[0]!, adjusted, "all", 2026, own).facts.map((f) => f.text)).toEqual(["77,5% cu alți câștigători"]);
+    const csv = answerCsv(own, { block: "network", dim: "supplier", measure: "value", filters: { supplierId: 9, supplierName: "CONSTRUCTII SA" } }, "Cu cine lucrează?").text.trim().split("\r\n").map(noted);
+    expect(csv[0]!.replace(/^\uFEFF/, "")).toBe("partener,judet,valoare_lei,inregistrari,grupa,primul_an,ultimul_an,ani,procent_din_total,cu_alti_castigatori_lei,pondere_in_castigurile_firmei,semnale");
+    expect(csv[1]).toContain(",58.82,775,,");
   });
 
   it("switches group, order and year on the applied question; the draft gets the same", () => {
@@ -111,7 +136,7 @@ describe("the network's answer (final network §3.1, §3.5, §3.7, §4)", () => 
   it("exports the rows on screen with their group, years, share, association and signals", () => {
     const { text, filename } = answerCsv(NETWORK, { ...spec, network: { partners: "continuing", since: 2025 } }, "Cu cine a continuat să lucreze MUNICIPIUL BUZAU din 2025?");
     const lines = text.trim().split("\r\n").map(noted);
-    expect(lines[0]).toBe("partener,judet,valoare_lei,inregistrari,grupa,primul_an,ultimul_an,ani,procent_din_total,valoare_in_asociere_lei,pondere_in_castigurile_firmei,semnale");
+    expect(lines[0]).toBe("partener,judet,valoare_lei,inregistrari,grupa,primul_an,ultimul_an,ani,procent_din_total,parti_estimate_lei,pondere_in_castigurile_firmei,semnale");
     expect(lines.slice(1)).toEqual([
       `"RER SUD","Buzău",332540727,14,"Continuă din 2025",2019,2025,"2019 2020 2021 2022 2023 2024 2025",86.68,0,65.4,""`,
       `"URBAN SCOPE","Buzău",51111529,58,"Continuă din 2025",2018,2026,"2018 2019 2020 2021 2022 2023 2024 2025 2026",13.32,0,,"adunate, trec de plafon; reprezentant comun"`,
@@ -166,10 +191,36 @@ describe("the flow's answer (final sankey §3.2–§3.4, §3.10)", () => {
     expect(six.domains.map((d) => [d.id, d.name, d.rest])).toEqual([["45", "Construcții", false], ["90", "Salubritate, mediu", false], ["_alt", "alte 7 domenii", true]]);
     expect(six.links.find((l) => l.partner === "_alt" && l.domain === "45")?.value).toBe(940 + 920 + 900 + 880 + 860);
     expect(sankeyView(SANKEY, { sankey: { shown: 15 } }).partners).toHaveLength(16);
-    expect(six.partners[1]!.joint).toBe("În asociere cu Gama SRL, Delta SRL, Epsilon SRL și încă 4 firme");
-    expect(six.joint).toBe("5,8% din valoare vine din contracte în asociere, împărțite egal între câștigători.");
+    // An institution's firms: a value that holds equal shares is an estimate, with the firms the contracts are shared with (as a record names them).
+    expect([six.partners[1]!.joint, six.partners[1]!.estimated, six.partners[0]!.estimated]).toEqual(["cu Delta SRL și încă 6", true, undefined]); // named in the order of their names (lib/consortium.ts)
+    expect(sankeyView({ ...SANKEY, partners: SANKEY.partners.map((p, i) => i === 1 ? { ...p, with: ["Gama SRL", "Delta SRL"], withMore: 0 } : p) }, {}).partners[1]!.joint).toBe("cu Delta SRL și Gama SRL");
+    expect(six.partners[1]!.jointNames).toBeUndefined();
+    expect(sankeyView({ ...SANKEY, partners: SANKEY.partners.map((p, i) => i === 1 ? { ...p, withIds: ["7", "8", "9"] } : p) }, {}).partners[1]!.jointNames).toEqual([{ id: "7", name: "Gama SRL" }, { id: "8", name: "Delta SRL" }, { id: "9", name: "Epsilon SRL" }]);
+    expect(six.joint).toBeNull();
     expect(partnerDomainsWords(six, "100")).toBe("Construcții 100%");
     expect(shownOptions({ totals: { ...SANKEY.totals, partners: 8 } }).map((o) => o.disabled ?? null)).toEqual([null, null, "Selecția are mai puțini parteneri."]);
+  });
+
+  it("counts a contract once in the rest of an institution's firms, from the answer's own figures per length", () => {
+    // 45 records in all; the six firms drawn have one each, the rest 34 firms 36 (three contracts are shared with a firm drawn).
+    const counted: SankeyData = { ...SANKEY, rest: { 6: { count: 36, flows: { "45": 4, "90": 3, _alt: 29 } }, 10: { count: 33, flows: { "45": 2, "90": 2, _alt: 29 } } } };
+    const six = sankeyView(counted, {});
+    expect(six.partners.at(-1)).toMatchObject({ rest: true, count: 36, facts: "36 de înregistrări" });
+    expect(six.links.filter((l) => l.partner === "_alt").map((l) => [l.domain, l.count]).sort()).toEqual([["45", 4], ["90", 3], ["_alt", 29]]);
+    expect(sankeyView(counted, { sankey: { shown: 10 } }).partners.at(-1)!.count).toBe(33);
+    // Fifteen has no figure here (an answer stored before, a firm in the centre): the total less the firms drawn, as before.
+    expect(sankeyView(counted, { sankey: { shown: 15 } }).partners.at(-1)!.count).toBe(30);
+    expect(sankeyView(SANKEY, {}).partners.at(-1)!.count).toBe(39);
+  });
+
+  it("draws a firm's own flow in two parts: alone, and the whole value won with other winners", () => {
+    const own: SankeyData = { ...SANKEY, own: true, focal: { entityId: "9", name: "CONSTRUCTII SA", role: "supplier" }, joint: 990 + 500,
+      partners: SANKEY.partners.map((p, i) => i === 1 ? { entityId: p.entityId, name: p.name, value: p.value, count: 1, domains: 1, joint: 990 } : i === 2 ? { ...p, joint: 500 } : p) };
+    const view = sankeyView(own, {});
+    expect(view.partners.slice(0, 3).map((p) => [p.withOthers ?? null, p.estimated ?? null, p.joint ?? null])).toEqual([[null, null, null], [990, null, null], [500, null, null]]);
+    expect(view.joint).toBe("8,8% cu alți câștigători");
+    expect(sankeyView({ ...own, joint: own.totals.value }, {}).joint).toBe("cu alți câștigători");
+    expect(sankeyView({ ...own, joint: 0, partners: SANKEY.partners.map((p) => ({ ...p, joint: 0 })) }, {}).joint).toBeNull();
   });
 
   it("says what a domain's one record is: a contract, a direct acquisition, or a record on an answer stored before", () => {

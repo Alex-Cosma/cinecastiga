@@ -10,7 +10,8 @@ import { countWords } from "@/lib/ask/answer-text";
 import { privateDay, privateMoment, uniqueNotes } from "@/lib/private-format";
 import { questionTitle } from "@/lib/ask/filters/title";
 import type { AskSpec } from "@/lib/ask/spec";
-import { captureMethodWords, type FrozenRecord } from "@/lib/evidence-captures-shared";
+import { captureMethodWords, captureRowBasis, otherWinnerNames, type FrozenRecord } from "@/lib/evidence-captures-shared";
+import { coWinnersText } from "@/lib/consortium";
 import { RecordHead, RecordSection, Facts } from "@/components/record/Record";
 import EntityName from "@/components/EntityName";
 import Term from "@/components/Term";
@@ -51,6 +52,9 @@ export default async function EvidenceSheetPage({ params, searchParams }: { para
   const href = clipHref(clip), seap = clipSourceUrl(clip);
   const capturedAt = typeof summary.capturedAt === "string" ? summary.capturedAt : capture.completedAt;
   const methodology = capture.methodology ?? {};
+  // What a row of a contract is in this capture: the contract whole, or (kept before 15 December 2026, a signal's
+  // evidence, a comparison) one winner's estimated share. The capture says which; it is shown as it was kept.
+  const rowBasis = captureRowBasis(methodology);
   const spec = summary.effectiveSpec && typeof summary.effectiveSpec === "object" ? summary.effectiveSpec as AskSpec : null;
   const options = { ...(summary.evidenceScope && typeof summary.evidenceScope === "object" && Object.keys(summary.evidenceScope).length ? { scope: summary.evidenceScope } : {}),
     ...(summary.evidenceOptions && typeof summary.evidenceOptions === "object" ? Object.fromEntries(Object.entries(summary.evidenceOptions).filter(([, v]) => v)) : {}) };
@@ -106,7 +110,9 @@ export default async function EvidenceSheetPage({ params, searchParams }: { para
         <details className="iw-limits-more"><summary>Toate limitele ({limits.all.length})</summary><ul className="iw-limits">{limits.all.map((note, i) => <li key={i}>{note}</li>)}</ul></details>
       </RecordSection>}
 
-      <RecordSection id="inregistrari" title={<>Înregistrările păstrate <InfoMark title="De știut" text="Rândurile sunt cele păstrate la capturare; paginile SEAP se pot schimba. Pentru contracte în asociere, rândul este cota unui furnizor." /></>}>
+      <RecordSection id="inregistrari" title={<>Înregistrările păstrate <InfoMark title="De știut" text={rowBasis === "contract"
+          ? "Rândurile sunt cele păstrate la capturare; paginile SEAP se pot schimba. Un contract cu mai mulți câștigători e un singur rând, la valoarea lui întreagă: SEAP nu publică partea fiecăruia."
+          : "Rândurile sunt cele păstrate la capturare; paginile SEAP se pot schimba. La un contract cu mai mulți câștigători, rândul este partea egală estimată a unui câștigător."} /></>}>
         <div className="iw-sheet-sort">
           {/* The order is the underlined sort link beside it; said in words only when the rows cannot be sorted here. */}
           {rowsLine && <p className="record-lead">{rowsLine}</p>}
@@ -126,7 +132,9 @@ export default async function EvidenceSheetPage({ params, searchParams }: { para
               {!(subjectId && r.supplierId === subjectId) && <EntityName id={r.supplierId} role="supplier">{cleanName(r.supplier) || "Furnizor necunoscut"}</EntityName>}</td>
             <td className="iw-nowrap iw-sheet-date">{privateDay(r.date, "Necunoscută")}</td>
             <td className="iw-sheet-cpv"><span className="iw-code">{r.cpvCode ?? "Necunoscut"}</span>{r.cpvName && <span className="record-quiet"> {r.cpvName}</span>}</td>
-            <td className="record-num iw-sheet-value">{r.valueExact === null ? "Nepublicată" : <>{formatExactDecimal(r.valueExact)}<span className="iw-sheet-unit"> lei</span></>}{(r.nWinners ?? 1) > 1 && r.contractValueFull && <small className="iw-share">cotă din {formatExactDecimal(r.contractValueFull)}</small>}</td>
+            <td className="record-num iw-sheet-value">{r.valueExact === null ? "Nepublicată" : <>{formatExactDecimal(r.valueExact)}<span className="iw-sheet-unit"> lei</span></>}{(r.nWinners ?? 1) > 1 && (rowBasis === "contract"
+              ? <small className="iw-share">{coWinnersText(otherWinnerNames(r).map((name) => cleanName(name)), r.nWinners)}</small>
+              : r.contractValueFull && <small className="iw-share">parte estimată din {formatExactDecimal(r.contractValueFull)}</small>)}</td>
           </tr>; })}
         </tbody></table> : <p className="record-lead">Nu există înregistrări pe această pagină.</p>}
         {capture.rowCount !== null && <SheetMore tableId="iw-sheet-rows" pageRows={rows.length} total={capture.rowCount} />}
@@ -137,7 +145,7 @@ export default async function EvidenceSheetPage({ params, searchParams }: { para
         {clip.kind === "entity" ? <p>Toate înregistrările entității {clipTitle(clip)}, ca instituție și ca firmă, din toți anii{summary.county ? ` · ${String(summary.county)}` : ""}.</p>
           : clip.kind === "person" ? <p>Înregistrările firmelor pe care {clipTitle(clip)} le reprezintă, după registrul ONRC.</p>
           : spec ? <><p className="iw-sheet-question">{questionTitle(spec)}</p><ScopeConditions scope={{ spec, options }} /></>
-          : <p>{clip.kind === "contract" ? "Toate cotele furnizorilor din acest contract." : clip.kind === "da" ? "Această achiziție directă." : clip.kind === "notice" ? `Toate contractele anunțului${summary.noticeNo ? ` ${String(summary.noticeNo)}` : ""}.` : clip.kind === "monitoring" ? "Înregistrările afectate de actualizare, exact cum au fost observate." : "Înregistrările selecției salvate."}</p>}
+          : <p>{clip.kind === "contract" ? rowBasis === "contract" ? "Contractul, cu toți câștigătorii lui." : "Părțile estimate ale tuturor câștigătorilor acestui contract." : clip.kind === "da" ? "Această achiziție directă." : clip.kind === "notice" ? `Toate contractele anunțului${summary.noticeNo ? ` ${String(summary.noticeNo)}` : ""}.` : clip.kind === "monitoring" ? "Înregistrările afectate de actualizare, exact cum au fost observate." : "Înregistrările selecției salvate."}</p>}
         <p className="iw-sheet-note"><a href={`/api/anchete/${id}/export?format=zip`} download>Descarcă dosarul întreg · ZIP</a> <InfoMark title="Exportul" text="Selecția exactă, metodologia și rezultatul (JSON) sunt în export, în fișierele capturii." /></p>
       </RecordSection>
     </article>

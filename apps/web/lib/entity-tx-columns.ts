@@ -1,3 +1,4 @@
+import { WITH_OTHERS } from "./consortium";
 import { FLAG_META, flagRecordLabel } from "./flags";
 import type { ColumnDef, FilterValue, TableColumns } from "./table-filters/types";
 
@@ -24,6 +25,20 @@ export const NO_SIGNAL = "fara";
  */
 export const PACKAGE = "da";
 export const NO_PACKAGE = "nu";
+
+/**
+ * How a firm won a record (owner, 15 December 2026), a filter of a firm's table only: `?castigatori=singura|altii`.
+ *   singura  alone: a direct acquisition, or a contract with one winner
+ *   altii    a contract with several winners
+ * The two are the firm's ledger rows „Singură” and „Cu alți câștigători”, which open the table on them. It has no
+ * funnel of its own: its choices are a second group in the type's (WINNERS_HOST). An institution's row is the whole
+ * contract with every winner, so its table has no such filter.
+ */
+export const WON_ALONE = "singura";
+export const WON_WITH_OTHERS = "altii";
+export const WINNERS = "castigatori";
+/** The column whose funnel also offers the WINNERS choices. */
+export const WINNERS_HOST = "tip";
 
 /** A signal the table can filter rows by: one marked on direct acquisitions, not a yearly or entity-wide pattern. */
 export const rowFlag = (code: string): boolean => FLAG_META[code]?.subject === "da" || code === "da_split";
@@ -54,6 +69,9 @@ function columns(isAuth: boolean): TableColumns {
     { key: "data", kind: "dates", label: "Data", chip: "", param: "an" },
     { key: "tip", kind: "options", label: "Tip", chip: "", param: "tip", valuePattern: /^(directe|contracte|excluse)$/, labels: TX_TYPES,
       legacy: { params: ["canal", "excluse"], read: legacyType } },
+    // A firm's table only: an institution's row is the contract with all its winners.
+    ...(isAuth ? [] : [{ key: WINNERS, kind: "options" as const, label: "Câștigate", chip: "câștigate", param: "castigatori",
+      valuePattern: /^(singura|altii)$/, labels: { [WON_ALONE]: "singură", [WON_WITH_OTHERS]: WITH_OTHERS } }]),
     partner,
     { key: "cpv", kind: "pick", label: "Obiect (CPV)", chip: "CPV", param: "cpv", valuePattern: /^\d{8}-\d$/ },
     { key: "valoare", kind: "range", label: "Valoare", chip: "valoare", param: "valoare", unit: "lei" },

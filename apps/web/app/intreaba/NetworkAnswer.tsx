@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useHeldHeight } from "./answer/held-height";
 import EntityName from "../../components/EntityName";
 import { formatInt, formatRon, formatRonFull } from "@/lib/format";
 import { titleName } from "../../lib/tidy-name";
@@ -21,7 +22,7 @@ import TotalLine from "./answer/TotalLine";
 import { focusFirstNew } from "./answer/ListFoot";
 import { entityRowActions } from "./answer/row-actions";
 import {
-  JOINT_TIP, ORDER_OPTIONS, bandLast, chartRows, networkButtons, networkEmpty, networkPage, networkRowView, networkSummary, partnerNoun, relationWaits, shownList, sinceTip,
+  ORDER_OPTIONS, WITH_OTHERS_KIT_TIP, bandLast, chartRows, networkButtons, networkEmpty, networkPage, networkRowView, networkSummary, partnerNoun, relationWaits, shownList, sinceTip,
   type NetworkRelation, type NetworkRowView,
 } from "./network-answer";
 import { useChartMotion } from "./answer/chart-motion";
@@ -72,7 +73,7 @@ export default function NetworkAnswer({ data, spec, conditions = [], onList, onO
   const page = networkPage(data, spec, list, extra);
   const last = bandLast(data);
   const views = page.rows.map((row) => networkRowView(row, data, list, last, basis));
-  const summary = networkSummary(own, page.shownValue, page.shown);
+  const summary = networkSummary(own, page.shownValue, page.shown, data.own === true);
   const empty = networkEmpty(data, list);
   const noun = partnerNoun(data);
   const years = networkSinceChoices(data.complete);
@@ -87,7 +88,8 @@ export default function NetworkAnswer({ data, spec, conditions = [], onList, onO
       ...(records ? { records } : {}), exclude: () => evidence.exclude!({ id: view.entityId, name: view.name }, i),
     }, data.focal.entityId) : [];
   });
-  return <div className="qb qb-net">
+  const held = useHeldHeight<HTMLDivElement>();
+  return <div ref={held} className="qb qb-net">
     <div className="qb-strip qb-net-strip" role="group" aria-label="Ce parteneri">
       <div className="qb-row qb-tipwrap qb-net-since">
         <span className="qb-strip-label">Grupele, față de</span>
@@ -101,15 +103,18 @@ export default function NetworkAnswer({ data, spec, conditions = [], onList, onO
       </div>
       <CountGroups label="Ce parteneri" groups={networkButtons(data, relation)} value={list} onChange={(value) => { if (value !== list) onList?.(value as NetworkList); }} />
     </div>
-    {!empty && <div className="qb-net-head" data-only={completIf(!signals && !data.unknownSeat && !orderSet)}>
-      <p className="qb-net-summary qb-tipwrap" data-only={completIf(!signals && !data.unknownSeat)}>
+    {!empty && <div className="qb-net-head" data-only={completIf(!signals && !data.unknownSeat && !orderSet && !summary.joint)}>
+      <p className="qb-net-summary qb-tipwrap" data-only={completIf(!signals && !data.unknownSeat && !summary.joint)}>
         <span data-only="complet">
           {summary.parts.length > 0 && <span>{summary.parts.join(" · ")}</span>}
           {/* The partners with one record: an (i) after the share of the first ones (owner, 17 November 2026: less small print). */}
           {summary.oneOff && <>{summary.parts.length > 0 ? " " : ""}<InfoMark title="O singură înregistrare" text={summary.oneOff} /></>}
-          {/* The space before each part stays outside its nowrap: the line may break there (S4 tests: „· 95,3% în asociere (?)” ran 56 px past a 390 px screen, its (?) out of reach). */}
-          {summary.joint && <>{summary.parts.length > 0 || summary.oneOff ? " " : ""}<span className="qb-nowrap">{summary.parts.length > 0 || summary.oneOff ? "· " : ""}{summary.joint}<HelpTip tip={JOINT_TIP} /></span></>}
+          {summary.joint && (summary.parts.length > 0 || summary.oneOff) ? " " : ""}
         </span>
+        {/* A firm's part won with other winners, with the swatch of the chart's rings (owner, 15 December 2026): it says what
+            the total is made of, so Esențial keeps it. Its own nowrap, after a space the line may break at (S4 tests: a
+            part glued to the line ran 56 px past a 390 px screen, its (?) out of reach). */}
+        {summary.joint && <><span className="qb-nowrap">{(summary.parts.length > 0 || summary.oneOff) && <span data-only="complet">· </span>}<i className="qb-own-sw" aria-hidden="true" />{summary.joint}<HelpTip tip={WITH_OTHERS_KIT_TIP} /></span>{" "}</>}
         {signals && <span data-only="esential">Semnalele sunt piste de verificat, nu dovezi.</span>}
         {data.unknownSeat ? <span className="qb-net-unknown">{unknownSeatWords(data.unknownSeat)}</span> : null}
       </p>
@@ -189,7 +194,9 @@ function NetworkRowItem({ view, actions, onRecords, picked = false }: { view: Ne
  * The radial chart of the first 15 partners (final §3.5): the centre, a spoke and a disc per partner, its width
  * and size by value; the tooltip's share is of the list's total, not of the partners drawn. Names whole in the
  * title; a click picks the partner's row in the list (owner, 2 November 2026: a chart's point selects, the name is
- * the link); a click with a modifier key follows the disc's link to the partner's page.
+ * the link); a click with a modifier key follows the disc's link to the partner's page. Around a firm read as its own
+ * numbers (owner, 15 December 2026) a disc is the firm's total at that institution: what it won alone is the solid
+ * disc, the whole value of the contracts won with other winners the lighter ring round it, by area.
  */
 function NetworkChart({ rows, data, list, views, picked, onPick }: { rows: readonly NetworkRow[]; data: NetworkData; list: NetworkList; views: readonly NetworkRowView[]; picked: string | null; onPick: (id: string) => void }) {
   const [hover, setHover] = useState<string | null>(null);
@@ -215,6 +222,7 @@ function NetworkChart({ rows, data, list, views, picked, onPick }: { rows: reado
   }).sort((p, q) => (p.n.entityId < q.n.entityId ? -1 : p.n.entityId > q.n.entityId ? 1 : 0));
   const at = (turn: number) => `translate(${cx}px, ${cy}px) rotate(${turn}deg)`;
   const hovering = (id: string) => ({ onMouseEnter: () => setHover(id), onMouseLeave: () => setHover(null) });
+  const ring = (n: NetworkRow) => data.own === true && n.value > 0 && n.joint > 0;
   const focalName = titleName(data.focal.name);
   return <svg viewBox={`0 0 ${W} ${H}`} className="qb-net-svg" role="img" aria-label={`${countWords(rows.length, "partener", "parteneri")}, primii, ai lui ${titleName(data.focal.name)}`} {...motion.root}>
     <g className={`qb-net-spokes ${motion.enter("cm-fade")}`}>
@@ -231,7 +239,8 @@ function NetworkChart({ rows, data, list, views, picked, onPick }: { rows: reado
         aria-label={`${name} · ${formatRon(n.value)} · ${total > 0 ? formatShare(n.value / total) : "—"} din total`} {...hovering(n.entityId)}
         onClick={(event) => { if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); onPick(n.entityId); }}>
         <title>{`${name}\n${formatRon(n.value)} · ${total > 0 ? formatShare(n.value / total) : "—"} din total · ${view?.records ?? ""}`}</title>
-        <circle cx={0} cy={0} r={on ? r + 2 : r} className="qb-net-node cm-tw" style={{ transform: `${at(turn)} translate(${R}px, 0px)` }} />
+        <circle cx={0} cy={0} r={on ? r + 2 : r} className={`qb-net-node cm-tw${ring(n) ? " is-joint" : ""}`} style={{ transform: `${at(turn)} translate(${R}px, 0px)` }} />
+        {ring(n) && n.joint < n.value && <circle cx={0} cy={0} r={(on ? r + 2 : r) * Math.sqrt(1 - n.joint / n.value)} className="qb-net-node cm-tw" style={{ transform: `${at(turn)} translate(${R}px, 0px)` }} />}
       </a>;
     })}
     {nodes.map(({ n, a, turn }) => {

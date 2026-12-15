@@ -82,12 +82,21 @@ describe("the labels of a row (at most three, in order)", () => {
     expect(trendRowLabels({ valueA: 900, valueB: 0 }, facts({ year: 2024, value: 900, lastActivity: "2024-12-01" }), years)).toEqual([]);
   });
 
-  it("says a domestic identity without a valid CUI and a value mostly in consortia, never more than three labels", () => {
+  it("says what part of a firm's own total it won with other winners, before the largest record", () => {
+    // Own numbers: 300 of the 1,500 of 2025 are contracts won with other winners, at their whole value.
+    const own = facts({ own: true, value: 1500, joint: 300, largest: { value: 400, src: "contracts" } });
+    expect(trendRowLabels({ valueA: 1000, valueB: 1500 }, own, years)).toEqual([{ kind: "withOthers", share: 0.2 }, { kind: "oneRecord", share: 0.8, src: "contracts" }]);
+    expect(trendRowLabels({ valueA: 1000, valueB: 1500 }, facts({ own: true, value: 1500 }), years)).toEqual([]);
+    // Sums of shares (an answer stored before): only from half of the year's value, after the record.
+    expect(trendRowLabels({ valueA: 1000, valueB: 1500 }, facts({ value: 1500, joint: 300 }), years)).toEqual([]);
+  });
+
+  it("says a domestic identity without a valid CUI and a value mostly in shares, never more than three labels", () => {
     const all = facts({ value: 1000, cuiValid: false, firstActivity: "2025-01-10", largest: { value: 800, src: "contracts" }, joint: 600 });
     expect(trendRowLabels({ valueA: 0, valueB: 1000 }, all, years)).toEqual([
       { kind: "noValidCui" }, { kind: "firstYear", year: 2025 }, { kind: "oneRecord", share: 0.8, src: "contracts" },
     ]);
-    // A foreign firm shows its country, not "fără CUI valid"; a joint share of half is "în asociere".
+    // A foreign firm shows its country, not "fără CUI valid"; shares of half the value are said (an estimate).
     expect(trendRowLabels({ valueA: 100, valueB: 1100 }, facts({ value: 1100, cuiValid: null, country: "FR", joint: 550 }), years))
       .toEqual([{ kind: "joint", share: 0.5 }]);
     // An unknown CUI status (null) claims nothing: only a known invalid one is labelled.

@@ -163,7 +163,11 @@ export const trendGroupStats = () => ({ ...stats, entries: entries.size, held })
 export function forgetTrendGroups(): void { entries.clear(); held = 0; stats = { kept: 0, hits: 0, misses: 0 }; }
 
 /** A row of the source drawer's totals (runRows), per state: records, value, the same after the drawer's filters, first and last date. */
-export interface SourceTotalsRow { state: string | null; n: string; v: string; fn: string; fv: string; date_from: string | null; date_to: string | null }
+export interface SourceTotalsRow {
+  state: string | null; n: string; v: string; fn: string; fv: string; date_from: string | null; date_to: string | null;
+  /** The sum of the winners' shares, where `v` is the sum of the listed contracts whole (compile.ts runRows, joint.ts). */
+  sv?: string;
+}
 
 /**
  * A group's totals from its records per channel, as runRows' totals query

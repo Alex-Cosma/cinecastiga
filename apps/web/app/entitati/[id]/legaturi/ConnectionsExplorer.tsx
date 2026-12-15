@@ -21,14 +21,14 @@ import PeriodPicker, { EMPTY_RANGE, periodRangeError, type PeriodRangeValue } fr
 import Popover from "@/app/intreaba/builder/pickers/Popover";
 import "@/app/intreaba/builder/filters-kit.css";
 import { countWords } from "@/lib/ask/answer-text";
-import { glossaryEntry } from "@/lib/glossary";
 import { cleanName, countyLabel, formatRon } from "@/lib/format";
 import { titleName } from "../../../../lib/tidy-name";
 import { sumDecimalStrings } from "@/lib/ask/evidence";
 import Lei from "@/components/Lei";
 import { leiRounded } from "@/lib/lei";
 import type { Dataset } from "@/lib/ask/spec";
-import type { ConnectionEntity, ConnectionPartner, ConnectionRole, ConnectionsResponse } from "@/lib/connections-shared";
+import { connectionOwn, sharedOnceText, type ConnectionEntity, type ConnectionPartner, type ConnectionRole, type ConnectionUnionResult, type ConnectionsResponse } from "@/lib/connections-shared";
+import { ESTIMATED_SHARES, ESTIMATED_SHARES_TIP, WITH_OTHERS, WITH_OTHERS_TIP } from "@/lib/consortium";
 import { connectionEvidenceSpec, type ConnectionEvidenceSelection, type ConnectionEvidencePair } from "@/lib/connection-evidence-shared";
 
 /*
@@ -36,6 +36,13 @@ import { connectionEvidenceSpec, type ConnectionEvidenceSelection, type Connecti
  * partners and from the chosen partner to that partner's other partners, each band as wide as its value; the dock
  * under it holds the chosen path, its records and its saving; the complete lists, with search and pages, sit under
  * the stage (and are the page on a phone). The data, the pinned identities and the copied-link restore are unchanged.
+ *
+ * Two kinds of column and list (owner, 15 December 2026; `Kind`). An institution's firms are the parts of its money:
+ * a contract with several winners is split equally between them, so the parts add up, with percentages and the rest
+ * as one band, and a firm whose part includes such a share says „estimat”. A firm's institutions are the firm's own
+ * numbers: what it won at each alone plus the whole value of what it won there with other winners, largest first,
+ * the second part drawn lighter inside an outline, and no percentage. The chosen pair is stated as its records are
+ * listed: whole contracts, „singură” and „cu alți câștigători”.
  */
 
 type Scope = { dataset: Dataset; yearFrom?: number; yearTo?: number };
@@ -60,6 +67,17 @@ const short = (value: number): string => formatRon(value);
 /** A share with one decimal, a whole one without its „,0” („100%”, not „100,0%”: polish L6). */
 const pct = (share: number) => share >= 0.001 ? `${(share * 100).toLocaleString("ro-RO", { minimumFractionDigits: 0, maximumFractionDigits: 1 })}%` : "sub 0,1%";
 const amount = (item: { totalExact: string }) => Number(item.totalExact);
+/** What a column's or a list's rows are: parts of an institution's money, or a firm's own numbers. */
+type Kind = "parts" | "own";
+type Sums = { totalExact: string; jointPartExact?: string; jointFullExact?: string };
+/** A row's value in its list: its part of the institution's money, or the firm's own number there. */
+const valueIn = (item: Sums, kind: Kind) => (kind === "own" ? connectionOwn(item).total : amount(item));
+/** How much of a firm's own number was won with other winners (0..1): the part of its band and bar drawn lighter. */
+const jointIn = (item: Sums, kind: Kind) => { if (kind !== "own") return 0; const own = connectionOwn(item); return own.total > 0 ? own.joint / own.total : 0; };
+/** A part of an institution's money that includes equal shares of contracts with several winners: an estimate. */
+const isEstimated = (item: Sums) => Number(item.jointPartExact ?? 0) > 0;
+/** The two parts of a firm's own number, named once beside what is drawn in them. */
+const OwnKey = () => <span className="cx-key"><span><i className="cx-sw" aria-hidden="true" />singură</span><span><i className="cx-sw joint" aria-hidden="true" />{WITH_OTHERS}</span></span>;
 
 function pair(a: ConnectionEntity, b: ConnectionEntity): ConnectionEvidencePair {
   const authority = a.role === "authority" ? a : b, supplier = a.role === "supplier" ? a : b;
@@ -98,6 +116,29 @@ function useConnections(parameters: string | null) {
     error: parameters && state.key === parameters ? state.error : "", status: state.status, retry: () => setRetry(value => value + 1) };
 }
 /**
+ * Two firms at one institution read together (owner, 15 December 2026): the records won there by at least one of
+ * them, each contract once at its whole value, in both readings of the sums. Their own numbers do not add up to it:
+ * a contract both won is whole in each.
+ */
+function useUnion(parameters: string | null) {
+  const [state, setState] = useState<{ key: string; data: ConnectionUnionResult | null }>({ key: "", data: null });
+  useEffect(() => {
+    if (!parameters) return;
+    const controller = new AbortController();
+    void (async () => {
+      let data: ConnectionUnionResult | null = null;
+      try {
+        const response = await fetch(`/api/connections/union?${parameters}`, { signal: controller.signal });
+        if (response.ok) data = await response.json() as ConnectionUnionResult;
+      } catch { /* the line then states no sum */ }
+      if (!controller.signal.aborted) setState({ key: parameters, data });
+    })();
+    return () => controller.abort();
+  }, [parameters]);
+  const answered = !!parameters && state.key === parameters;
+  return { waiting: !!parameters && !answered, data: answered ? state.data : null };
+}
+/**
  * The last answer of one family (the same entity or partner, role and scope): while another page or search of that
  * list loads, it stays on screen (dimmed by the caller), so nothing collapses. A new family starts empty: a ghost.
  */
@@ -114,10 +155,12 @@ const DRAWN = 4, DRAWN_RIGHT = 5;
 const H = 440, GAP = 12;
 const X_ROOT = 12, X_MID = 470, X_MID_W = 8, X_RIGHT = 800, X_RIGHT_W = 6;
 
-type Node<T> = { key: string; item: T | null; value: number; share: number; y: number; h: number; label: string; rest?: number };
+/** `joint`: the part of a firm's own number won with other winners (0..1); `est`: a part that includes estimated shares. */
+type Raw<T> = { key: string; item: T | null; value: number; label: string; rest?: number; joint?: number; est?: boolean };
+type Node<T> = Raw<T> & { share: number; y: number; h: number };
 
 /** Stacks nodes top to bottom with a gap, every node at least 3 units tall, the column filling H. */
-function stack<T>(nodes: { key: string; item: T | null; value: number; label: string; rest?: number }[], total: number): Node<T>[] {
+function stack<T>(nodes: Raw<T>[], total: number): Node<T>[] {
   const space = H - GAP * Math.max(0, nodes.length - 1);
   const raw = nodes.map((n) => Math.max(3, (n.value / Math.max(1, total)) * space));
   const scale = space / raw.reduce((a, b) => a + b, 0);
@@ -142,6 +185,22 @@ const band = (x1: number, a0: number, a1: number, x2: number, b0: number, b1: nu
   return `M${x1} ${a0}C${m} ${a0} ${m} ${b0} ${x2} ${b0}L${x2} ${b1}C${m} ${b1} ${m} ${a1} ${x1} ${a1}Z`;
 };
 const SHADES = ["c0", "c1", "c2", "c3", "c4", "c4", "c4"];
+/** A firm's own numbers keep to the darker shades: the lighter part of a band is a tint of its shade inside an outline. */
+const OWN_SHADES = ["c0", "c1", "c2", "c1", "c2", "c1", "c2"];
+/**
+ * A band or a node in one piece or, for a firm's own number, in two: what it won alone, then the whole value of what
+ * it won with other winners (`joint`, 0..1 of it), from `a` to `b` on each side.
+ */
+function pieces(joint: number | undefined, a0: number, a1: number, b0: number, b1: number): { part: "" | " joint"; a0: number; a1: number; b0: number; b1: number }[] {
+  const j = Math.max(0, Math.min(1, joint ?? 0));
+  if (j <= 0) return [{ part: "", a0, a1, b0, b1 }];
+  const am = a0 + (a1 - a0) * (1 - j), bm = b0 + (b1 - b0) * (1 - j);
+  return [...(j < 1 ? [{ part: "" as const, a0, a1: am, b0, b1: bm }] : []), { part: " joint" as const, a0: am, a1, b0: bm, b1 }];
+}
+/** What a label says under its name: the value, and among the parts of an institution's money its percentage. */
+const facts = (n: { value: number; share: number }, kind: Kind) => kind === "own" ? short(n.value) : `${short(n.value)} · ${pct(n.share)}`;
+/** A column of parts with an estimated one says so once, in its head: its labels have no room for the word (the lists below say it on each row). */
+const EstimatedHead = () => <span className="cx-head-est"> · părți estimate</span>;
 /** How many partners a column names: `n`, or every one when only one more would be left as „alte 1” (UX audit bug, 16 November 2026). */
 const namedCount = (count: number, n: number) => (count === n + 1 ? n + 1 : n);
 /** The largest few, and the chosen one when it ranks lower, in value order. */
@@ -156,8 +215,10 @@ function drawnOf(items: ConnectionPartner[], n: number, chosen: ConnectionPartne
  * Choosing a partner fans its own partners out of its node (.cx-band2). Another period or kind of purchases redraws the
  * flow with a short fade: ribbons interpolated between two answers would read as chaos.
  */
-function Flow({ root, rootRole, items, total, count, picked, second, secondTotal, peer, waiting, onPick, onPeer, onRest, onSecondRest, enter }: {
+function Flow({ root, rootRole, items, total, joint, count, picked, second, secondTotal, secondJoint, peer, waiting, onPick, onPeer, onRest, onSecondRest, enter }: {
   root: ConnectionEntity; rootRole: ConnectionRole; items: ConnectionPartner[]; total: number; count: number;
+  /** Of `total` and of `secondTotal`, when they are a firm's own numbers: the part won with other winners. */
+  joint: number; secondJoint: number;
   picked: ConnectionPartner | null; second: ConnectionsResponse | null; secondTotal: number; peer: ConnectionPartner | null;
   /** the chosen partner's own partners are loading (or the partner is being chosen): the right column is a ghost */
   waiting: boolean;
@@ -166,6 +227,10 @@ function Flow({ root, rootRole, items, total, count, picked, second, secondTotal
   enter: "first" | "update";
 }) {
   const isAuthority = rootRole === "authority";
+  // The entity's partners: an institution's firms are parts of its money, a firm's institutions its own numbers; the
+  // chosen partner's own partners are the other kind.
+  const midKind: Kind = isAuthority ? "parts" : "own", rightKind: Kind = isAuthority ? "own" : "parts";
+  const shades = midKind === "own" ? OWN_SHADES : SHADES;
   const [hover, setHover] = useState<string | null>(null);
   const [first] = useState(enter === "first");
   // One partner (UX audit Z5-37, 16 November 2026): the flow starts from it, without the step of 100% before it, and its
@@ -173,10 +238,12 @@ function Flow({ root, rootRole, items, total, count, picked, second, secondTotal
   const one = count === 1 && items.length === 1;
   const xMid = one ? 0 : X_MID, xMidW = one ? X_ROOT : X_MID_W;
   const drawn = drawnOf(items, namedCount(count, DRAWN), picked);
-  const restValue = Math.max(0, total - drawn.reduce((a, i) => a + amount(i), 0));
+  const restValue = Math.max(0, total - drawn.reduce((a, i) => a + valueIn(i, midKind), 0));
+  // What the other institutions' band holds of the part won with other winners: the firm's, less the drawn ones'.
+  const restJoint = midKind === "own" && restValue > 0 ? Math.max(0, Math.min(1, (joint - drawn.reduce((a, i) => a + connectionOwn(i).joint, 0)) / restValue)) : 0;
   const mid = stack<ConnectionPartner>([
-    ...drawn.map((i) => ({ key: i.entity.id, item: i, value: amount(i), label: name(i.entity) })),
-    ...(count > drawn.length ? [{ key: "rest", item: null, value: restValue, label: `alte ${countWords(count - drawn.length, isAuthority ? "furnizor" : "instituție", isAuthority ? "furnizori" : "instituții")}`, rest: count - drawn.length }] : []),
+    ...drawn.map((i) => ({ key: i.entity.id, item: i, value: valueIn(i, midKind), label: name(i.entity), joint: jointIn(i, midKind), est: midKind === "parts" && isEstimated(i) })),
+    ...(count > drawn.length ? [{ key: "rest", item: null, value: restValue, joint: restJoint, label: `alte ${countWords(count - drawn.length, isAuthority ? "furnizor" : "instituție", isAuthority ? "furnizori" : "instituții")}`, rest: count - drawn.length }] : []),
   ], total);
   // At the root the bands lie together, without gaps; they open out towards the partners.
   const rootAt0: number[] = [];
@@ -185,15 +252,19 @@ function Flow({ root, rootRole, items, total, count, picked, second, secondTotal
   const sel = picked ? mid.find((n) => n.item?.entity.id === picked.entity.id) ?? null : null;
 
   // The chosen partner's other partners, the root placed among them by value (it is left out of the second list).
-  const rootValue = picked ? amount(picked) : 0;
+  const rootValue = picked ? valueIn(picked, rightKind) : 0;
   const secondCount = second?.pagination.totalPartners ?? 0;
   const others = (second?.items ?? []).slice(0, namedCount(secondCount, DRAWN_RIGHT));
-  const rightRaw: { key: string; item: ConnectionPartner | null; value: number; label: string; rest?: number }[] =
-    others.map((i) => ({ key: i.entity.id, item: i, value: amount(i), label: name(i.entity) }));
+  const rightRaw: Raw<ConnectionPartner>[] =
+    others.map((i) => ({ key: i.entity.id, item: i, value: valueIn(i, rightKind), label: name(i.entity), joint: jointIn(i, rightKind), est: rightKind === "parts" && isEstimated(i) }));
   const rootAt = rightRaw.findIndex((r) => r.value < rootValue);
-  if (picked) rightRaw.splice(rootAt < 0 ? rightRaw.length : rootAt, 0, { key: "root", item: null, value: rootValue, label: name(root) });
+  if (picked) rightRaw.splice(rootAt < 0 ? rightRaw.length : rootAt, 0, { key: "root", item: null, value: rootValue, label: name(root), joint: jointIn(picked, rightKind), est: rightKind === "parts" && isEstimated(picked) });
   const shownOthers = others.length;
-  if (second && secondCount > shownOthers) rightRaw.push({ key: "rest", item: null, value: Math.max(0, secondTotal - rootValue - others.reduce((a, i) => a + amount(i), 0)), label: `alte ${countWords(secondCount - shownOthers, isAuthority ? "instituție" : "firmă", isAuthority ? "instituții" : "firme")}`, rest: secondCount - shownOthers });
+  if (second && secondCount > shownOthers) {
+    const value = Math.max(0, secondTotal - rootValue - others.reduce((a, i) => a + valueIn(i, rightKind), 0));
+    const part = rightKind === "own" && value > 0 && picked ? Math.max(0, Math.min(1, (secondJoint - connectionOwn(picked).joint - others.reduce((a, i) => a + connectionOwn(i).joint, 0)) / value)) : 0;
+    rightRaw.push({ key: "rest", item: null, value, joint: part, label: `alte ${countWords(secondCount - shownOthers, isAuthority ? "instituție" : "firmă", isAuthority ? "instituții" : "firme")}`, rest: secondCount - shownOthers });
+  }
   const right = second && picked ? stack<ConnectionPartner>(rightRaw, secondTotal) : [];
   const rightLabels = spread(right, 62);
   let fan = sel?.y ?? 0;
@@ -203,40 +274,40 @@ function Flow({ root, rootRole, items, total, count, picked, second, secondTotal
   return (
     <div className="cx-flow" role="group" aria-label="Fluxul banilor" data-chart="">
       <div className="cx-flow-heads" aria-hidden="true" style={{ gridTemplateColumns: one ? `${X_RIGHT / 10}% 1fr` : `${X_MID / 10}% ${(X_RIGHT - X_MID) / 10}% 1fr` }}>
-        {!one && <span>{heads.root}</span>}<span>{heads.mid}</span><span className="r">{heads.right || (waiting && <><G.Line w="92%" /><G.Line w="56%" /></>)}</span>
+        {!one && <span>{heads.root}</span>}<span>{heads.mid}{midKind === "own" ? joint > 0 && <> <OwnKey /></> : mid.some((n) => n.est) && <EstimatedHead />}</span><span className="r">{heads.right ? <>{heads.right}{right.some((n) => n.est) && <EstimatedHead />}</> : (waiting && <><G.Line w="92%" /><G.Line w="56%" /></>)}</span>
       </div>
       <div className={first ? "cx-flow-stage" : "cx-flow-stage cm-in"}>
         <svg viewBox={`0 0 1000 ${H}`} preserveAspectRatio="none" aria-hidden="true">
           {!one && <rect className="cx-root-bar" x="0" y="0" width={X_ROOT} height={H} rx="2" />}
-          {!one && <g className={first ? "cm-x" : undefined}>{mid.map((n, i) => (
-            <path key={n.key} className={`cx-band ${n.item ? SHADES[i] : "rest"}${sel && n === sel ? " on" : ""}${sel && n !== sel ? " dim" : ""}${hover === n.key ? " hov" : ""}`}
-              d={band(X_ROOT, rootAt0[i]!, rootAt0[i]! + n.share * H, X_MID, n.y, n.y + n.h)}
+          {!one && <g className={first ? "cm-x" : undefined}>{mid.flatMap((n, i) => pieces(n.joint, rootAt0[i]!, rootAt0[i]! + n.share * H, n.y, n.y + n.h).map((p) => (
+            <path key={`${n.key}${p.part}`} className={`cx-band ${n.item ? shades[i] : "rest"}${p.part}${sel && n === sel ? " on" : ""}${sel && n !== sel ? " dim" : ""}${hover === n.key ? " hov" : ""}`}
+              d={band(X_ROOT, p.a0, p.a1, X_MID, p.b0, p.b1)}
               onMouseEnter={() => setHover(n.key)} onMouseLeave={() => setHover(null)}
               onClick={() => (n.item ? onPick(n.item) : onRest())} />
-          ))}</g>}
-          <g className={first ? "cm-fade cx-after" : undefined}>{mid.map((n, i) => <rect key={n.key} className={`cx-node ${n.item ? SHADES[i] : "rest"}${sel && n === sel ? " on" : ""}`} x={xMid} y={n.y} width={xMidW} height={n.h} />)}</g>
-          {sel && right.map((n) => {
+          )))}</g>}
+          <g className={first ? "cm-fade cx-after" : undefined}>{mid.flatMap((n, i) => pieces(n.joint, n.y, n.y + n.h, 0, 0).map((p) => <rect key={`${n.key}${p.part}`} className={`cx-node ${n.item ? shades[i] : "rest"}${p.part}${sel && n === sel ? " on" : ""}`} x={xMid} y={p.a0} width={xMidW} height={p.a1 - p.a0} />))}</g>
+          {sel && right.flatMap((n) => {
             const slice = sel.h * n.share, a0 = fan; fan += slice;
-            return <path key={`${picked!.entity.id}:${n.key}`} className={`cx-band2${n.key === "root" ? " root" : n.item ? "" : " rest"}${peer && n.item?.entity.id === peer.entity.id ? " on" : ""}${peer && n.item?.entity.id !== peer.entity.id ? " dim" : ""}${hover === `r:${n.key}` ? " hov" : ""}`}
-              d={band(xMid + xMidW, a0, a0 + slice, X_RIGHT, n.y, n.y + n.h)} onMouseEnter={() => setHover(`r:${n.key}`)} onMouseLeave={() => setHover(null)}
-              onClick={() => (n.item ? onPeer(n.item) : n.rest ? onSecondRest() : undefined)} />;
+            return pieces(n.joint, a0, a0 + slice, n.y, n.y + n.h).map((p) => <path key={`${picked!.entity.id}:${n.key}${p.part}`} className={`cx-band2${n.key === "root" ? " root" : n.item ? "" : " rest"}${p.part}${peer && n.item?.entity.id === peer.entity.id ? " on" : ""}${peer && n.item?.entity.id !== peer.entity.id ? " dim" : ""}${hover === `r:${n.key}` ? " hov" : ""}`}
+              d={band(xMid + xMidW, p.a0, p.a1, X_RIGHT, p.b0, p.b1)} onMouseEnter={() => setHover(`r:${n.key}`)} onMouseLeave={() => setHover(null)}
+              onClick={() => (n.item ? onPeer(n.item) : n.rest ? onSecondRest() : undefined)} />);
           })}
-          {sel && right.map((n) => <rect key={n.key} className={`cx-node2${n.key === "root" ? " root" : n.item ? "" : " rest"}`} x={X_RIGHT} y={n.y} width={X_RIGHT_W} height={n.h} />)}
+          {sel && right.flatMap((n) => pieces(n.joint, n.y, n.y + n.h, 0, 0).map((p) => <rect key={`${n.key}${p.part}`} className={`cx-node2${n.key === "root" ? " root" : n.item ? "" : " rest"}${p.part}`} x={X_RIGHT} y={p.a0} width={X_RIGHT_W} height={p.a1 - p.a0} />))}
         </svg>
         <div className={first ? "cx-flow-labels cm-fade cx-after" : "cx-flow-labels"}>{mid.map((n, i) => (
           <button key={n.key} type="button" className={`cx-label${n.item ? "" : " rest"}${sel && n === sel ? " on" : ""}${hover === n.key ? " hov" : ""}`} style={{ left: `calc(${(xMid + xMidW) / 10}% + 10px)`, top: `${(midLabels[i]! / H) * 100}%` }}
             onMouseEnter={() => setHover(n.key)} onMouseLeave={() => setHover(null)}
             aria-pressed={n.item ? !!sel && n === sel : undefined} onClick={() => (n.item ? onPick(n.item) : onRest())}>
-            <b>{n.label}</b><span>{short(n.value)} · {pct(n.share)}</span>
+            <b>{n.label}</b><span>{facts(n, midKind)}</span>
           </button>
         ))}</div>
         {sel && second && right.map((n, i) => n.key === "root"
           ? <p key={n.key} className="cx-label right root" style={{ left: `calc(${(X_RIGHT + X_RIGHT_W) / 10}% + 10px)`, top: `${(rightLabels[i]! / H) * 100}%` }}>
-              <b>{n.label}</b><span>{short(n.value)} · {pct(n.share)}</span></p>
+              <b>{n.label}</b><span>{facts(n, rightKind)}</span></p>
           : <button key={n.key} type="button" className={`cx-label right${n.item ? "" : " rest"}${peer && n.item?.entity.id === peer.entity.id ? " on" : ""}${hover === `r:${n.key}` ? " hov" : ""}`} style={{ left: `calc(${(X_RIGHT + X_RIGHT_W) / 10}% + 10px)`, top: `${(rightLabels[i]! / H) * 100}%` }}
               onMouseEnter={() => setHover(`r:${n.key}`)} onMouseLeave={() => setHover(null)}
               aria-pressed={n.item ? peer?.entity.id === n.item.entity.id : undefined} onClick={() => (n.item ? onPeer(n.item) : onSecondRest())}>
-              <b>{n.label}</b><span>{short(n.value)} · {pct(n.share)}</span></button>)}
+              <b>{n.label}</b><span>{facts(n, rightKind)}</span></button>)}
         {waiting ? <FlowSide label={isAuthority ? "Se încarcă clienții furnizorului…" : "Se încarcă ceilalți furnizori…"} />
           : !picked && <p className="cx-flow-wait" style={{ left: `${X_RIGHT / 10}%` }}>Alege {isAuthority ? "un furnizor" : "o instituție"} ca să vezi {isAuthority ? "cui mai vinde" : "cine mai vinde acolo"}.</p>}
       </div>
@@ -245,16 +316,17 @@ function Flow({ root, rootRole, items, total, count, picked, second, secondTotal
 }
 
 /** Under a phone's bar of shares, its four largest parts with their names (UX audit Z5-33): the same action as the part. */
-type LegendRow = { key: string; label: string; value: number; shade: string; on?: boolean; root?: boolean; act?: () => void };
-function StripLegend({ rows, of, rest, onList }: { rows: LegendRow[]; of: number; rest: { label: string; value: number } | null; onList: () => void }) {
+type LegendRow = { key: string; label: string; value: number; shade: string; on?: boolean; root?: boolean; est?: boolean; act?: () => void };
+function StripLegend({ rows, of, rest, onList, kind }: { rows: LegendRow[]; of: number; rest: { label: string; value: number } | null; onList: () => void; kind: Kind }) {
   return <ul className="cx-legend">
     {rows.map((r) => {
-      const inner = <><i className={`sw ${r.shade}`} aria-hidden="true" /><span className="nm">{r.label}</span><span className="v">{short(r.value)}<em>{pct(r.value / Math.max(1, of))}</em></span></>;
+      // A firm's own number has no percentage; a part of an institution's money has, and says when it is an estimate.
+      const inner = <><i className={`sw ${r.shade}`} aria-hidden="true" /><span className="nm">{r.label}</span><span className="v">{short(r.value)}{kind === "parts" && <em>{pct(r.value / Math.max(1, of))}{r.est ? ` · ${ESTIMATED_SHARES}` : ""}</em>}</span></>;
       return <li key={r.key} className={`${r.on ? "on" : ""}${r.root ? " root" : ""}`}>
         {r.act ? <button type="button" aria-pressed={!!r.on} onClick={r.act}>{inner}</button> : <span className="cx-legend-row">{inner}</span>}
       </li>;
     })}
-    {rest && <li className="rest"><span>{rest.label} · {pct(rest.value / Math.max(1, of))}</span>
+    {rest && <li className="rest"><span>{rest.label} · {kind === "own" ? short(rest.value) : pct(rest.value / Math.max(1, of))}</span>
       <a href="#cx-lists" onClick={(e) => { e.preventDefault(); onList(); }}>în listă <span aria-hidden="true">↓</span></a></li>}
   </ul>;
 }
@@ -264,49 +336,59 @@ function StripLegend({ rows, of, rest, onList }: { rows: LegendRow[]; of: number
  * what its band opens. The chosen partner's bar marks the root in orange. Under each bar, its four largest parts are
  * named (UX audit Z5-33, 16 November 2026), the list below starting from the fifth.
  */
-function Strips({ root, rootRole, items, total, count, picked, second, secondTotal, peer, waiting, onPick, onPeer, onList }: {
+function Strips({ root, rootRole, items, total, joint, count, picked, second, secondTotal, peer, waiting, onPick, onPeer, onList }: {
   root: ConnectionEntity; rootRole: ConnectionRole; items: ConnectionPartner[]; total: number; count: number;
+  /** Of `total`, when it is a firm's own number: the part won with other winners. */
+  joint: number;
   picked: ConnectionPartner | null; second: ConnectionsResponse | null; secondTotal: number; peer: ConnectionPartner | null;
   waiting: boolean;
   onPick: (item: ConnectionPartner) => void; onPeer: (item: ConnectionPartner) => void; onList: (which: "root" | "second") => void;
 }) {
   const isAuthority = rootRole === "authority";
+  const midKind: Kind = isAuthority ? "parts" : "own", rightKind: Kind = isAuthority ? "own" : "parts";
+  const shades = midKind === "own" ? OWN_SHADES : SHADES;
   // One partner (UX audit Z5-37): no bar of a single 100% part; the partner's own bar is the strip.
   const one = count === 1 && items.length === 1;
   const drawn = drawnOf(items, namedCount(count, DRAWN), picked);
-  const rest = Math.max(0, total - drawn.reduce((a, i) => a + amount(i), 0));
+  const rest = Math.max(0, total - drawn.reduce((a, i) => a + valueIn(i, midKind), 0));
   const secondCount = second?.pagination.totalPartners ?? 0;
   const others = (second?.items ?? []).slice(0, namedCount(secondCount, DRAWN_RIGHT));
-  const rootValue = picked ? amount(picked) : 0;
-  const rest2 = Math.max(0, secondTotal - rootValue - others.reduce((a, i) => a + amount(i), 0));
-  const seg = (key: string, value: number, of: number, cls: string, label: string, on: boolean, act?: () => void) =>
-    act ? <button key={key} type="button" className={`cx-strip-seg cm-tw ${cls}${on ? " on" : ""}`} style={{ flexGrow: Math.max(value / Math.max(1, of), 0.012) }} aria-pressed={on} aria-label={`${label}: ${short(value)}, ${pct(value / Math.max(1, of))}`} onClick={act} />
-      : <span key={key} className={`cx-strip-seg cm-tw ${cls}`} style={{ flexGrow: Math.max(value / Math.max(1, of), 0.012) }} aria-label={`${label}: ${pct(value / Math.max(1, of))}`} role="img" />;
+  const rootValue = picked ? valueIn(picked, rightKind) : 0;
+  const rest2 = Math.max(0, secondTotal - rootValue - others.reduce((a, i) => a + valueIn(i, rightKind), 0));
+  // A part of a strip. A firm's own number (`part`: how much of it was won with other winners, 0..1) is one part in
+  // two tones: solid, then the lighter tint inside the part's outline; it has no percentage.
+  const seg = (key: string, value: number, of: number, cls: string, label: string, on: boolean, kind: Kind, part = 0, act?: () => void) => {
+    const own = kind === "own", said = own ? short(value) : `${short(value)}, ${pct(value / Math.max(1, of))}`;
+    const style = { flexGrow: Math.max(value / Math.max(1, of), 0.012), ...(own && part > 0 ? { "--a": `${Math.round((1 - part) * 1000) / 10}%` } : {}) } as CSSProperties;
+    const tone = own && part > 0 ? " own" : "";
+    return act ? <button key={key} type="button" className={`cx-strip-seg cm-tw ${cls}${tone}${on ? " on" : ""}`} style={style} aria-pressed={on} aria-label={`${label}: ${said}`} onClick={act} />
+      : <span key={key} className={`cx-strip-seg cm-tw ${cls}${tone}`} style={style} aria-label={`${label}: ${own ? short(value) : pct(value / Math.max(1, of))}`} role="img" />;
+  };
   // Each strip grows as one, left to right, when it first appears (the chosen partner's when its answer arrives); a pick
   // then tweens the parts that stay (.cm-tw on flex-grow).
   const top4 = items.slice(0, 4);
-  const rest4 = total - top4.reduce((a, i) => a + amount(i), 0);
-  const secondParts = [...others.map((i) => ({ key: i.entity.id, i, v: amount(i) })), { key: "root", i: null, v: rootValue }].sort((a, b) => b.v - a.v);
+  const rest4 = total - top4.reduce((a, i) => a + valueIn(i, midKind), 0);
+  const secondParts = [...others.map((i) => ({ key: i.entity.id, i, v: valueIn(i, rightKind) })), { key: "root", i: null, v: rootValue }].sort((a, b) => b.v - a.v);
   const second4 = secondParts.slice(0, 4);
   const secondRest4 = secondTotal - second4.reduce((a, p) => a + p.v, 0);
   return <div className="cx-strips" data-chart="">
     {!one && <>
-      <p className="cx-strip-h">{isAuthority ? "De la cine cumpără" : "Cine cumpără de la ea"}</p>
-      <div className="cx-strip cm-x">{drawn.map((i, k) => seg(i.entity.id, amount(i), total, SHADES[k]!, name(i.entity), picked?.entity.id === i.entity.id, () => onPick(i)))}
-        {count > drawn.length && seg("rest", rest, total, "rest", `alte ${count - drawn.length}`, false)}</div>
-      <StripLegend of={total} onList={() => onList("root")}
-        rows={top4.map((i, k) => ({ key: i.entity.id, label: name(i.entity), value: amount(i), shade: SHADES[k]!, on: picked?.entity.id === i.entity.id, act: () => onPick(i) }))}
+      <p className="cx-strip-h">{isAuthority ? "De la cine cumpără" : "Cine cumpără de la ea"}{midKind === "own" && joint > 0 && <> <OwnKey /></>}</p>
+      <div className="cx-strip cm-x">{drawn.map((i, k) => seg(i.entity.id, valueIn(i, midKind), total, shades[k]!, name(i.entity), picked?.entity.id === i.entity.id, midKind, jointIn(i, midKind), () => onPick(i)))}
+        {count > drawn.length && seg("rest", rest, total, "rest", `alte ${count - drawn.length}`, false, midKind)}</div>
+      <StripLegend of={total} onList={() => onList("root")} kind={midKind}
+        rows={top4.map((i, k) => ({ key: i.entity.id, label: name(i.entity), value: valueIn(i, midKind), shade: shades[k]!, on: picked?.entity.id === i.entity.id, est: isEstimated(i), act: () => onPick(i) }))}
         rest={count > top4.length ? { label: `alte ${countWords(count - top4.length, isAuthority ? "furnizor" : "instituție", isAuthority ? "furnizori" : "instituții")}`, value: rest4 } : null} />
     </>}
     {picked && second && <>
       <p className="cx-strip-h">{isAuthority ? `Cui mai vinde ${name(picked.entity)}` : `Cine mai vinde la ${name(picked.entity)}`}</p>
       <div className="cx-strip cm-x">{secondParts
-        .map(({ key, i, v }) => i ? seg(key, v, secondTotal, "c2", name(i.entity), peer?.entity.id === i.entity.id, () => onPeer(i)) : seg(key, v, secondTotal, "root", name(root), false))}
-        {secondCount > others.length && seg("rest", rest2, secondTotal, "rest", "ceilalți", false)}</div>
-      <StripLegend of={secondTotal} onList={() => onList("second")}
+        .map(({ key, i, v }) => i ? seg(key, v, secondTotal, "c2", name(i.entity), peer?.entity.id === i.entity.id, rightKind, jointIn(i, rightKind), () => onPeer(i)) : seg(key, v, secondTotal, "root", name(root), false, rightKind, jointIn(picked, rightKind)))}
+        {secondCount > others.length && seg("rest", rest2, secondTotal, "rest", "ceilalți", false, rightKind)}</div>
+      <StripLegend of={secondTotal} onList={() => onList("second")} kind={rightKind}
         rows={second4.map(({ key, i, v }) => i
-          ? { key, label: name(i.entity), value: v, shade: "c2", on: peer?.entity.id === i.entity.id, act: () => onPeer(i) }
-          : { key, label: name(root), value: v, shade: "root", root: true })}
+          ? { key, label: name(i.entity), value: v, shade: "c2", on: peer?.entity.id === i.entity.id, est: isEstimated(i), act: () => onPeer(i) }
+          : { key, label: name(root), value: v, shade: "root", root: true, est: isEstimated(picked) })}
         rest={secondCount + 1 > second4.length ? { label: "ceilalți", value: secondRest4 } : null} />
     </>}
     {waiting && <>
@@ -412,24 +494,30 @@ function ListGhost() {
  * A list's rows: the whole row chooses the partner, its name opens the partner's page (owner rule: every name links to
  * its entity). The bars share one scale on every page and search: the largest partner overall is the full bar.
  */
-function ListRows({ data, total, largest, pickedId, onPick, label, inLegend = 0 }: { data: ConnectionsResponse; total: number; largest: number; pickedId?: string | undefined; onPick: (item: ConnectionPartner) => void; label: string;
+function ListRows({ data, total, largest, pickedId, onPick, label, kind, inLegend = 0 }: { data: ConnectionsResponse; total: number; largest: number; pickedId?: string | undefined; onPick: (item: ConnectionPartner) => void; label: string;
+  /** Parts of an institution's money (percentages, „estimat”), or a firm's own numbers (two-tone bars, no percentage). */
+  kind: Kind;
   /** The first rows, already named under a phone's bar of shares (UX audit Z5-33): left out there, kept on a desktop. */
   inLegend?: number }) {
-  const max = Math.max(1, largest, ...data.items.map(amount));
+  const max = Math.max(1, largest, ...data.items.map((item) => valueIn(item, kind)));
   // The answer the list was first drawn with: its bars grow top to bottom; a later page or search grows its new rows at
   // once, over --fast (charts in motion, owner 6 November 2026).
   const [firstData] = useState(data);
   return <ul className="cx-rows" aria-label={label} data-chart="">
-    {data.items.map((item, i) => <ListRow key={item.entity.id} item={item} total={total} max={max} on={pickedId === item.entity.id} onPick={onPick} enter={data === firstData ? i : -1} inLegend={i < inLegend} />)}
+    {data.items.map((item, i) => <ListRow key={item.entity.id} item={item} total={total} max={max} on={pickedId === item.entity.id} onPick={onPick} enter={data === firstData ? i : -1} inLegend={i < inLegend} kind={kind} />)}
   </ul>;
 }
-function ListRow({ item, total, max, on, onPick, enter, inLegend }: { item: ConnectionPartner; total: number; max: number; on: boolean; onPick: (item: ConnectionPartner) => void; enter: number; inLegend: boolean }) {
+function ListRow({ item, total, max, on, onPick, enter, inLegend, kind }: { item: ConnectionPartner; total: number; max: number; on: boolean; onPick: (item: ConnectionPartner) => void; enter: number; inLegend: boolean; kind: Kind }) {
   const [born] = useState(enter);
+  const value = valueIn(item, kind), part = jointIn(item, kind);
   return <li className={`cx-row${on ? " on" : ""}${inLegend ? " in-legend" : ""}`}>
     <button type="button" className="cx-row-hit" aria-pressed={on} aria-label={`Alege ${name(item.entity)}`} onClick={() => onPick(item)} />
     <span className="t"><b><EntityName id={item.entity.id} role={item.entity.role}>{name(item.entity)}</EntityName></b><small>{item.entity.cui ? `CUI ${item.entity.cui}` : "CUI nepublicat"}{countyLabel(item.entity.county) ? ` · ${countyLabel(item.entity.county)}` : ""} · {recordLabel(records(item))}</small></span>
-    <span className="v">{short(amount(item))} <em>{pct(amount(item) / Math.max(1, total))}</em></span>
-    <span className="bar" aria-hidden="true"><i className="cm-tw cm-x" style={{ width: `${(amount(item) / max) * 100}%`, ...(born >= 0 ? { "--i": born } : { "--cm-dur": "var(--fast)" }) } as CSSProperties} /></span>
+    {/* A firm's own number at an institution is no percentage of anything: its two parts are the bar's two tones and
+        the chosen pair's words. A firm's part of an institution's money keeps its percentage and says when it is an estimate. */}
+    {kind === "own" ? <span className="v">{short(value)}</span>
+      : <span className="v">{short(value)} <em>{pct(value / Math.max(1, total))}{isEstimated(item) ? ` · ${ESTIMATED_SHARES}` : ""}</em></span>}
+    <span className="bar" aria-hidden="true"><i className={`cm-tw cm-x${part > 0 ? " own" : ""}`} style={{ width: `${(value / max) * 100}%`, ...(part > 0 ? { "--a": `${Math.round((1 - part) * 1000) / 10}%` } : {}), ...(born >= 0 ? { "--i": born } : { "--cm-dur": "var(--fast)" }) } as CSSProperties} /></span>
   </li>;
 }
 /**
@@ -508,6 +596,15 @@ function CopyLink({ path }: { path: string }) {
     <span className="cx-copied" role="status">{failed ? "Linkul nu a putut fi copiat" : ""}</span>
     <span className="d-sr-only" role="status">{copied ? "Linkul este în clipboard." : ""}</span>
   </>;
+}
+
+/** After a firm's own total in the lede: its two parts, each in both readings of the sums, and the one explanation. */
+function OwnLede({ alone, joint }: { alone: React.ReactNode; joint: React.ReactNode }) {
+  return <span className="cx-lede-own"> {alone} singură, {joint} <span className="cx-keep">{WITH_OTHERS} <Term tip title={WITH_OTHERS_TIP.title} text={WITH_OTHERS_TIP.text} /></span></span>;
+}
+/** A pair's two parts, under its sum: what the firm won there alone and the whole value of what it won with other winners. */
+function OwnFacts({ own }: { own: { alone: number; joint: number } }) {
+  return <span className="cx-own">{own.alone > 0 && <>singură {short(own.alone)} · </>}<span className="cx-keep">{WITH_OTHERS} {short(own.joint)} <Term tip title={WITH_OTHERS_TIP.title} text={WITH_OTHERS_TIP.text} /></span></span>;
 }
 
 /* ---------------- the page ---------------- */
@@ -622,10 +719,20 @@ export default function ConnectionsExplorer({ entityId, entityName, role, bothRo
   useEffect(() => { if (!held) lastLive.current = live; });
   const v = held ?? live;
   const isAuthority = role === "authority";
+  // Two firms at the chosen institution: their records there read together, once per pair of firms and scope (both
+  // readings arrive at once, so the switch asks nothing again).
+  const union = useUnion(!isAuthority && v.picked && v.peer ? query({ entityId: v.picked.partner.entity.id, identity: v.picked.partner.entity.identity,
+    members: [v.picked.root, v.peer.entity].map((firm) => `${firm.id}.${firm.identity}`).join(","), checkpointId: v.picked.checkpointId, ...v.scope }) : null);
+  // An institution's firms are parts of its money; a firm's institutions are its own numbers (Kind). The chosen
+  // partner's own partners are the other kind, the entity placed among them at its value of that kind.
+  const midKind: Kind = isAuthority ? "parts" : "own", rightKind: Kind = isAuthority ? "own" : "parts";
   const entity = v.base?.entity ?? v.top?.entity ?? v.picked?.root;
   const currentName = entity ? name(entity) : titleName(entityName);
-  const total = v.top ? Number(v.top.summary.totalExact) : 0;
-  const secondTotal = v.secondTop && v.picked ? Number(v.secondTop.summary.totalExact) + amount(v.picked.partner) : 0;
+  const total = v.top ? valueIn(v.top.summary, midKind) : 0;
+  const secondTotal = v.secondTop && v.picked ? valueIn(v.secondTop.summary, rightKind) + valueIn(v.picked.partner, rightKind) : 0;
+  // Of those totals, where they are a firm's own numbers: the part won with other winners.
+  const joint = v.top && midKind === "own" ? connectionOwn(v.top.summary).joint : 0;
+  const secondJoint = v.secondTop && v.picked && rightKind === "own" ? connectionOwn(v.secondTop.summary).joint + connectionOwn(v.picked.partner).joint : 0;
 
   /** The address of a path: the scope, the pinned version and identities (what a copied link reopens). */
   function addressOf(selection: Picked | null, last: ConnectionPartner | null, applied = scope) {
@@ -741,20 +848,60 @@ export default function ConnectionsExplorer({ entityId, entityName, role, bothRo
   // The lede's sum in both readings, laid out once: the sentence keeps its lines when the adjustment is turned, before
   // the lists are read again (owner, 10 December 2026: the page must not move).
   const bothTotals = v.top?.totals ?? null;
-  // Where the root stands among the chosen partner's partners (the second list leaves the root out).
+  // The lede's sum in each reading: an institution's total as it is; a firm's own, with its two parts when it won
+  // contracts with other winners (connectionOwn over the reading's three sums).
+  const ledeOf = (reading: "seap" | "real") => {
+    const sums = bothTotals ? { totalExact: bothTotals[`${reading}Exact`], jointPartExact: bothTotals[`${reading}JointPart`], jointFullExact: bothTotals[`${reading}JointFull`] } : v.top?.summary ?? { totalExact: "0" };
+    return midKind === "own" ? connectionOwn(sums) : { alone: 0, joint: 0, total: amount(sums) };
+  };
+  const ledeSeap = ledeOf("seap"), ledeReal = ledeOf("real");
+  const ledeSum = (part: "alone" | "joint" | "total") => bothTotals ? <StillSum nominal={short(ledeSeap[part])} real={short(ledeReal[part])} /> : short(ledeSeap[part]);
+  // Where the root stands among the chosen partner's partners (the second list leaves the root out). Among a firm's
+  // institutions by the firm's own number at each, in words alone; among an institution's firms by their part of its
+  // money, with the percentage, an estimate where the firm's part includes equal shares.
   const vp = v.picked;
-  const rank = vp && v.secondTop ? 1 + v.secondTop.items.filter((i) => amount(i) > amount(vp.partner)).length : null;
+  const rank = vp && v.secondTop ? 1 + v.secondTop.items.filter((i) => valueIn(i, rightKind) > valueIn(vp.partner, rightKind)).length : null;
   const rankWords = vp && rank !== null && secondTotal > 0 && rank <= v.secondTop!.items.length
-    ? `${name(vp.root)} e ${rank === 1 ? "cel mai mare" : `al ${rank}-lea`} ${isAuthority ? "client" : "furnizor"} al ${isAuthority ? "firmei" : "instituției"} ${name(vp.partner.entity)}, cu ${pct(amount(vp.partner) / secondTotal)}.`
+    ? `${name(vp.root)} e ${rank === 1 ? "cel mai mare" : `al ${rank}-lea`} ${isAuthority ? "client" : "furnizor"} al ${isAuthority ? "firmei" : "instituției"} ${name(vp.partner.entity)}${rightKind === "own" ? "" : `, cu ${pct(valueIn(vp.partner, rightKind) / secondTotal)}${isEstimated(vp.partner) ? ` (${ESTIMATED_SHARES})` : ""}`}.`
     : null;
+  // The chosen pair as its records are listed: each contract at its whole value, so what the firm won there alone and
+  // with other winners (the same from either side of the pair).
+  const pairOwn = (item: ConnectionPartner) => connectionOwn(item);
+  const pairExact = (item: ConnectionPartner) => sumDecimalStrings([item.totalExact, `-${item.jointPartExact ?? "0"}`, item.jointFullExact ?? "0"]);
+  /**
+   * The two chosen pairs read together, after „Împreună:”. One firm's numbers at two institutions add up: each contract
+   * is at one of them. Two firms' numbers at one institution do not, a contract they both won being whole in each:
+   * their records are read together, that contract once (owner, 15 December 2026; useUnion), and the "?" says how many
+   * such contracts there are. The "?" stays on the sum's line (a phone breaks the line before the sum).
+   */
+  const together = (first: ConnectionPartner, last: ConnectionPartner) => {
+    const added = { records: records(first) + records(last), exact: sumDecimalStrings([pairExact(first), pairExact(last)]) };
+    const once = union.data ? sharedOnceText(union.data.sharedContracts) : null;
+    const tip = <Term tip title="De știut" text={`${isAuthority ? "Un furnizor comun" : "O instituție comună"} nu dovedește o relație între ${isAuthority ? "instituții" : "firme"}, proprietate comună sau o neregulă.${once ? ` ${once}` : ""}`} />;
+    if (isAuthority) return <>{recordLabel(added.records)} · <span className="cx-keep"><Lei value={added.exact} /> {tip}</span></>;
+    if (union.data) return <>{recordLabel(union.data.daRows + union.data.contracts)} · <span className="cx-keep"><StillSum nominal={<Lei value={union.data.seapExact} />} real={<Lei value={union.data.realExact} />} /> {tip}</span></>;
+    if (!union.waiting) return <>— {tip}</>;
+    // Until the answer, its room: it lies between the larger pair and the two added up, so it is about as long as
+    // their sum written out (0.45em a character, this text's average).
+    const room = (text: string) => `${(text.length * 0.45).toFixed(1)}em`;
+    return <><G.Line inline w={room(recordLabel(added.records))} /> · <span className="cx-keep"><G.Line inline w={room(leiRounded(added.exact) ?? "")} /> {tip}</span></>;
+  };
   const stale = held ? " g-stale" : "";
   // On a phone the list's page 1 starts at the fifth: the first four are named under the bar of shares (UX audit Z5-33).
   const legendRows = !onePartner && page === 1 && !rootSearch && v.base && v.top && v.base.items.length > 0 ? Math.min(4, v.base.items.length) : 0;
   const secondHead = vp ? (isAuthority ? `Cui mai vinde ${name(vp.partner.entity)}` : `Cine mai vinde la ${name(vp.partner.entity)}`) : "";
   // What each list's percentages are a share of (UX audit Z5-40): the two lists' totals differ.
   // Polish M4 (20 November 2026): the count names what it counts, and the "%" is said in words.
-  const rootShareWords = `procentul: partea din ce a ${isAuthority ? "cumpărat" : "vândut"} ${currentName}`;
-  const secondShareWords = vp ? `procentul: partea din ce a ${isAuthority ? "vândut" : "cumpărat"} ${name(vp.partner.entity)}` : "";
+  // Only a list of an institution's firms has percentages; a firm's institutions have its two tones named instead.
+  const rootShareWords = isAuthority ? `procentul: partea din ce a cumpărat ${currentName}` : "";
+  const secondShareWords = vp && !isAuthority ? `procentul: partea din ce a cumpărat ${name(vp.partner.entity)}` : "";
+  /** What stands after a list's count: the percentage in words, or a firm's two tones. */
+  const listNote = (kind: Kind, words: string, data: ConnectionsResponse) => kind === "parts" ? ` · ${words}`
+    : data.items.some((item) => connectionOwn(item).joint > 0) ? <> · <OwnKey /></> : null;
+  /** The line's one explanation, after its words (which may be cut short): the estimate among parts, or a firm's second tone. */
+  const listMark = (kind: Kind, data: ConnectionsResponse) => kind === "parts"
+    ? data.items.some(isEstimated) && <Term tip title={ESTIMATED_SHARES_TIP.title} text={ESTIMATED_SHARES_TIP.text} />
+    : data.items.some((item) => connectionOwn(item).joint > 0) && <Term tip title={WITH_OTHERS_TIP.title} text={WITH_OTHERS_TIP.text} />;
   const partnersWords = (n: number, suppliers: boolean, found: boolean) => suppliers
     ? `${countWords(n, "furnizor", "furnizori")}${found ? (n === 1 ? " găsit" : " găsiți") : ""}`
     : `${countWords(n, "instituție", "instituții")}${found ? (n === 1 ? " găsită" : " găsite") : ""}`;
@@ -780,9 +927,9 @@ export default function ConnectionsExplorer({ entityId, entityName, role, bothRo
         <h1>Cum sunt legate?</h1>
         {v.top && empty ? null
           : v.top && onePartner
-          ? <p className={`cx-lede${stale}`}>{isAuthority ? "Singurul furnizor" : "Singurul client"}: <b><EntityName id={onePartner.entity.id} role={onePartner.entity.role}>{name(onePartner.entity)}</EntityName></b> · {bothTotals ? <StillSum nominal={<Lei value={bothTotals.seapExact} />} real={<Lei value={bothTotals.realExact} />} /> : <Lei value={onePartner.totalExact} />}{years.length ? `, ${years[0]}${years[1] && years[1] !== years[0] ? `–${years[1]}` : ""}` : ""}.</p>
+          ? <p className={`cx-lede${stale}`}>{isAuthority ? "Singurul furnizor" : "Singurul client"}: <b><EntityName id={onePartner.entity.id} role={onePartner.entity.role}>{name(onePartner.entity)}</EntityName></b> · {midKind === "own" ? ledeSum("total") : bothTotals ? <StillSum nominal={<Lei value={bothTotals.seapExact} />} real={<Lei value={bothTotals.realExact} />} /> : <Lei value={onePartner.totalExact} />}{years.length ? `, ${years[0]}${years[1] && years[1] !== years[0] ? `–${years[1]}` : ""}` : ""}.{ledeSeap.joint > 0 && <OwnLede alone={ledeSum("alone")} joint={ledeSum("joint")} />}</p>
           : v.top
-          ? <p className={`cx-lede${stale}`}>{bothTotals ? <StillSum nominal={short(Number(bothTotals.seapExact))} real={short(Number(bothTotals.realExact))} /> : short(total)} {isAuthority ? "către" : "de la"} <b>{countWords(count, isAuthority ? "furnizor" : "instituție", isAuthority ? "furnizori" : "instituții")}</b>{years.length ? `, ${years[0]}${years[1] && years[1] !== years[0] ? `–${years[1]}` : ""}` : ""}.</p>
+          ? <p className={`cx-lede${stale}`}>{ledeSum("total")} {isAuthority ? "către" : "de la"} <b>{countWords(count, isAuthority ? "furnizor" : "instituție", isAuthority ? "furnizori" : "instituții")}</b>{years.length ? `, ${years[0]}${years[1] && years[1] !== years[0] ? `–${years[1]}` : ""}` : ""}.{ledeSeap.joint > 0 && <OwnLede alone={ledeSum("alone")} joint={ledeSum("joint")} />}</p>
           : <Ghost as="p" className={`cx-lede${base.error && !held ? " g-still" : ""}`} name="cx-lede" wait="client"><G.Line w="20em" /><G.Line w="6em" only="phone" /></Ghost>}
       </div>
       <div className="cx-scope" role="group" aria-label="Ce achiziții și ce ani">
@@ -803,22 +950,23 @@ export default function ConnectionsExplorer({ entityId, entityName, role, bothRo
     {base.error && !held ? <div className="cx-error" role="alert"><p>{base.error}</p><button type="button" onClick={base.retry}>Reîncearcă</button> {restart}</div> : <>
       {!v.top ? <StageGhost isAuthority={isAuthority} /> : <section className={`cx-stage${stale}`} aria-label="Fluxul banilor" aria-busy={held ? true : undefined} inert={held ? true : undefined}>
         {entity && v.top.items.length > 0
-          ? <Flow key={query({ ...v.scope })} enter={rescoped ? "update" : "first"} root={entity} rootRole={role} items={v.top.items} total={total} count={count} picked={v.picked?.partner ?? null}
-              second={v.secondTop} secondTotal={secondTotal} peer={v.peer} waiting={waiting}
+          ? <Flow key={query({ ...v.scope })} enter={rescoped ? "update" : "first"} root={entity} rootRole={role} items={v.top.items} total={total} joint={joint} count={count} picked={v.picked?.partner ?? null}
+              second={v.secondTop} secondTotal={secondTotal} secondJoint={secondJoint} peer={v.peer} waiting={waiting}
               onPick={(i) => choose(i)} onPeer={choosePeer}
               onRest={() => rootList.current?.focus()} onSecondRest={() => secondList.current?.focus()} />
           : <div className="cx-empty"><h2>{emptyWords}</h2>
               {(scope.dataset !== "all" || scope.yearFrom || scope.yearTo) && <button type="button" className="cx-primary" onClick={() => applyScope({ dataset: "all" })}>Arată toate achizițiile</button>}</div>}
 
-        {entity && v.top.items.length > 0 && <Strips root={entity} rootRole={role} items={v.top.items} total={total} count={count}
+        {entity && v.top.items.length > 0 && <Strips root={entity} rootRole={role} items={v.top.items} total={total} joint={joint} count={count}
           picked={v.picked?.partner ?? null} second={v.secondTop} secondTotal={secondTotal} peer={v.peer} waiting={waiting} onPick={(i) => choose(i)} onPeer={choosePeer}
           onList={(which) => { showList(which); setTimeout(() => document.getElementById(which === "root" ? "cx-list-1" : "cx-list-2")?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }), 30); }} />}
         {/* The chosen path, its records and its saving. */}
         {!empty && <section className="cx-dock" ref={dock} aria-label="Legătura aleasă" tabIndex={-1}>
           {!vp ? (pickPending ? <DockGhost /> : <p className="cx-dock-hint">Alege {isAuthority ? "un furnizor" : "o instituție"} din flux sau din listă.</p>) : !v.peer ? <div className="cx-dock-one"><div className="cx-dock-text">
             <div className="cx-dock-path"><b>{name(vp.root)}</b><span>{isAuthority ? "a cumpărat de la" : "a vândut către"}</span><b><EntityName id={vp.partner.entity.id} role={vp.partner.entity.role}>{name(vp.partner.entity)}</EntityName></b></div>
-            <div className="cx-dock-facts"><span className="amt"><Lei value={vp.partner.totalExact} /></span>
+            <div className="cx-dock-facts"><span className="amt"><Lei value={pairExact(vp.partner)} /></span>
               <span>{recordLabel(records(vp.partner))} · {vp.partner.firstDate ? `${date(vp.partner.firstDate)} – ${date(vp.partner.lastDate)}` : "fără date"}</span>
+              {pairOwn(vp.partner).joint > 0 && <OwnFacts own={pairOwn(vp.partner)} />}
               {rankWords ? <span className="rank">{rankWords}</span> : waitingSecond && <RankGhost />}</div></div>
             <div className="cx-dock-acts"><button type="button" className="cx-primary" onClick={() => setSources({ selection: selection!, title })}>{sourceLabel(records(vp.partner))}</button>
               <ClipButton key={JSON.stringify(selection)} kind="query" spec={connectionEvidenceSpec(selection!)} label={title} snapshot={{ connection: selection }} />
@@ -827,11 +975,12 @@ export default function ConnectionsExplorer({ entityId, entityName, role, bothRo
             <div className="cx-dock-path"><b>{name(vp.root)}</b><span>și</span><b><EntityName id={v.peer.entity.id} role={v.peer.entity.role}>{name(v.peer.entity)}</EntityName></b>
               <span>{isAuthority ? "cumpără de la" : "vând către"}</span><b><EntityName id={vp.partner.entity.id} role={vp.partner.entity.role}>{name(vp.partner.entity)}</EntityName></b></div>
             <div className="cx-legs">{[{ item: vp.partner, a: vp.root }, { item: v.peer, a: v.peer.entity }].map(({ item, a }, index) => (
-              <div className="cx-leg" key={index}><h3>{`${name(a)} — ${name(vp.partner.entity)}`}</h3><p className="amt"><Lei value={item.totalExact} /></p>
+              <div className="cx-leg" key={index}><h3>{`${name(a)} — ${name(vp.partner.entity)}`}</h3><p className="amt"><Lei value={pairExact(item)} /></p>
                 <p>{recordLabel(records(item))} · {item.firstDate ? `${date(item.firstDate)} – ${date(item.lastDate)}` : "fără date"}</p>
+                {pairOwn(item).joint > 0 && <p><OwnFacts own={pairOwn(item)} /></p>}
                 <button type="button" onClick={() => setSources({ selection: selectionFor([pairs[index]!]), title: legTitle(a, vp.partner.entity) })}>{sourceLabel(records(item))}</button></div>))}</div>
             {/* The caveat joins the line's (?) (owner, 17 November 2026; before: a sentence before „Împreună”). */}
-            <p className="cx-dock-note">Împreună: {recordLabel(records(vp.partner) + records(v.peer))} · <Lei value={sumDecimalStrings([vp.partner.totalExact, v.peer.totalExact])} /> <Term tip title="De știut" text={<>{isAuthority ? "Un furnizor comun" : "O instituție comună"} nu dovedește o relație între {isAuthority ? "instituții" : "firme"}, proprietate comună sau o neregulă. <b>{glossaryEntry("consortiu").title}:</b> {glossaryEntry("consortiu").text}</>} /></p>
+            <p className="cx-dock-note">Împreună: {together(vp.partner, v.peer)}</p>
             <div className="cx-dock-acts"><button type="button" className="cx-primary" onClick={() => setSources({ selection: selection!, title })}>Sursele ambelor legături</button>
               <ClipButton key={JSON.stringify(selection)} kind="query" spec={connectionEvidenceSpec(selection!)} label={title} snapshot={{ connection: selection }} />
               <CopyLink path={addressOf(vp, v.peer, v.scope)} />
@@ -849,22 +998,22 @@ export default function ConnectionsExplorer({ entityId, entityName, role, bothRo
       </div>}
       {!empty && <div id="cx-lists" className={`cx-lists show-${vp ? (onePartner ? "second" : phoneList) : "root"}${onePartner && vp ? " one" : ""}${stale}`} aria-busy={held ? true : undefined} inert={held ? true : undefined} data-motion={listAgain ? "settled" : undefined}>
         {!(onePartner && vp) && <section className="cx-list root" aria-labelledby="cx-list-1">
-          <div className="cx-list-head"><h2 id="cx-list-1">{isAuthority ? "Toți furnizorii" : "Toate instituțiile"}</h2><span title={rootShareWords}>{v.base ? <>{`${partnersWords(v.base.pagination.totalPartners, isAuthority, !!rootSearch)} · ${rootShareWords}`}{legendRows > 0 && <span className="cx-from5"> · de la al 5-lea</span>}</> : <Ghost as="span" name="cx-count" wait="client"><G.Line w="9em" /></Ghost>}</span></div>
+          <div className="cx-list-head"><h2 id="cx-list-1">{isAuthority ? "Toți furnizorii" : "Toate instituțiile"}</h2><span title={rootShareWords || undefined}>{v.base ? <><span className="cx-head-words">{partnersWords(v.base.pagination.totalPartners, isAuthority, !!rootSearch)}{listNote(midKind, rootShareWords, v.base)}{legendRows > 0 && <span className="cx-from5"> · de la al 5-lea</span>}</span>{listMark(midKind, v.base)}</> : <Ghost as="span" name="cx-count" wait="client"><G.Line w="9em" /></Ghost>}</span></div>
           <input ref={rootList} type="search" className="cx-search" maxLength={150} placeholder="Caută după nume sau CUI" aria-label={isAuthority ? "Caută un furnizor" : "Caută o instituție"} value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
           <div aria-busy={listPending} className={rootStale ? "g-stale" : undefined} inert={rootStale || undefined}>
             {!v.base ? <ListGhost />
-              : v.base.items.length ? <ListRows data={v.base} total={total} largest={v.top?.items[0] ? amount(v.top.items[0]) : 0} pickedId={vp?.partner.entity.id} onPick={(i) => choose(i)} label={isAuthority ? "Furnizorii" : "Instituțiile"} inLegend={legendRows} />
+              : v.base.items.length ? <ListRows data={v.base} kind={midKind} total={total} largest={v.top?.items[0] ? valueIn(v.top.items[0], midKind) : 0} pickedId={vp?.partner.entity.id} onPick={(i) => choose(i)} label={isAuthority ? "Furnizorii" : "Instituțiile"} inLegend={legendRows} />
               : <p className="cx-empty-line">{rootSearch ? "Nicio potrivire. Încearcă o parte din nume sau codul fiscal." : "Nicio legătură în această selecție."}{search && <> <button type="button" className="cx-link" onClick={() => { setSearch(""); setPage(1); }}>Șterge căutarea</button></>}</p>}
           </div>
           {v.base && <Pager data={v.base} busy={listPending} onPage={setPage} head="cx-list-1" />}
         </section>}
         {vp ? <section className="cx-list second" aria-labelledby="cx-list-2">
-          <div className="cx-list-head"><h2 id="cx-list-2" title={secondHead}>{secondHead}</h2><span title={secondShareWords}>{v.second ? (v.second.pagination.totalPartners === 0 && !peerSearch ? (isAuthority ? "nicio altă instituție" : "niciun alt furnizor") : `${partnersWords(v.second.pagination.totalPartners, !isAuthority, !!peerSearch)} · ${secondShareWords}`) : <Ghost as="span" name="cx-count-2" wait="client" className={second.error ? "g-still" : undefined}><G.Line w="9em" /></Ghost>}</span></div>
+          <div className="cx-list-head"><h2 id="cx-list-2" title={secondHead}>{secondHead}</h2><span title={secondShareWords || undefined}>{v.second ? (v.second.pagination.totalPartners === 0 && !peerSearch ? (isAuthority ? "nicio altă instituție" : "niciun alt furnizor") : <><span className="cx-head-words">{partnersWords(v.second.pagination.totalPartners, !isAuthority, !!peerSearch)}{listNote(rightKind, secondShareWords, v.second)}</span>{listMark(rightKind, v.second)}</>) : <Ghost as="span" name="cx-count-2" wait="client" className={second.error ? "g-still" : undefined}><G.Line w="9em" /></Ghost>}</span></div>
           {/* no partners and no search: no search box over an empty list (polish M4) */}
           {(v.second?.pagination.totalPartners !== 0 || peerSearch) && <input ref={secondList} type="search" className="cx-search" maxLength={150} placeholder="Caută după nume sau CUI" aria-label={isAuthority ? "Caută între celelalte instituții" : "Caută între ceilalți furnizori"} value={peerSearch} onChange={(e) => { setPeerSearch(e.target.value); setPeerPage(1); }} />}
           {second.error && !held ? <div className="cx-error" role="alert"><p>{second.error}</p><button type="button" onClick={second.retry}>Reîncearcă</button> {restart}</div> : <div aria-busy={secondPending} className={secondStale ? "g-stale" : undefined} inert={secondStale || undefined}>
             {!v.second ? <ListGhost />
-              : v.second.items.length ? <ListRows data={v.second} total={secondTotal} largest={v.secondTop?.items[0] ? amount(v.secondTop.items[0]) : 0} pickedId={v.peer?.entity.id} onPick={choosePeer} label="Ceilalți parteneri" />
+              : v.second.items.length ? <ListRows data={v.second} kind={rightKind} total={secondTotal} largest={v.secondTop?.items[0] ? valueIn(v.secondTop.items[0], rightKind) : 0} pickedId={v.peer?.entity.id} onPick={choosePeer} label="Ceilalți parteneri" />
               : <p className="cx-empty-line">{peerSearch ? "Nicio potrivire. Încearcă alt nume sau șterge căutarea." : "Nu apar alți parteneri identificați în selecția aplicată."}</p>}
           </div>}
           {v.second && <Pager data={v.second} busy={secondPending} onPage={setPeerPage} head="cx-list-2" />}
@@ -877,7 +1026,7 @@ export default function ConnectionsExplorer({ entityId, entityName, role, bothRo
     </>}
 
     {/* The method note floats over the page (owner, 20 November 2026; before: a fold that pushed it down). */}
-    <HowNote title="Ce arată aceste legături și ce date includem" className="cx-method"><span className="how-n">Legăturile descriu achiziții înregistrate între o autoritate și un furnizor. Un partener comun este un punct de pornire pentru documentare; nu dovedește o relație de proprietate sau o neregulă.</span><span className="how-n">Includem achiziții directe cu valoare pozitivă de cel mult 2.000.000 lei și cote de contract cu valoare pozitivă, conform selecției standard a aplicației. Pragul de 2.000.000 lei este o regulă de filtrare a valorilor suspecte, nu un prag legal. Înregistrările fără valoare eligibilă nu intră în acest ecran.</span><span className="how-n">Contractele se numără separat de cotele atribuite furnizorilor. Când valorile pe membri lipsesc, aplicația împarte valoarea contractului între câștigători. TED completează sursele, fără a adăuga din nou valoarea contractului.</span><span className="how-n">Perioada se aplică datei de finalizare. Fără limite de an includem și înregistrările fără dată; cu limite, acestea nu pot fi încadrate și sunt excluse. În flux, lățimea fiecărei benzi e valoarea ei; ponderile din dreapta sunt din tot ce înregistrează partenerul ales.</span>
+    <HowNote title="Ce arată aceste legături și ce date includem" className="cx-method"><span className="how-n">Legăturile descriu achiziții înregistrate între o autoritate și un furnizor. Un partener comun este un punct de pornire pentru documentare; nu dovedește o relație de proprietate sau o neregulă.</span><span className="how-n">Includem achiziții directe cu valoare pozitivă de cel mult 2.000.000 lei și contracte cu valoare pozitivă, conform selecției standard a aplicației. Pragul de 2.000.000 lei este o regulă de filtrare a valorilor suspecte, nu un prag legal. Înregistrările fără valoare eligibilă nu intră în acest ecran.</span><span className="how-n">SEAP nu publică partea fiecărui câștigător al unui contract. La o firmă, un astfel de contract intră cu valoarea lui întreagă, arătată separat: {WITH_OTHERS}. Între firmele unei instituții, valoarea lui e împărțită egal, ca părțile să dea totalul instituției: o estimare. TED completează sursele, fără a adăuga din nou valoarea contractului.</span><span className="how-n">Perioada se aplică datei de finalizare. Fără limite de an includem și înregistrările fără dată; cu limite, acestea nu pot fi încadrate și sunt excluse. În flux, lățimea fiecărei benzi e valoarea ei; procentele sunt din ce a cumpărat {isAuthority ? "instituția" : "instituția aleasă"}.</span>
       {!!v.base?.excluded.rowCount && <span className="how-n">{countWords(v.base.excluded.rowCount, "înregistrare eligibilă", "înregistrări eligibile")}, în valoare de {leiRounded(v.base.excluded.totalExact)}, au un partener neidentificat sau aceeași identitate la ambele capete și nu apar în listă.</span>}
       {!!v.second?.excluded.rowCount && <span className="how-n">Pentru partenerul selectat, încă {countWords(v.second.excluded.rowCount, "înregistrare eligibilă", "înregistrări eligibile")} au un partener neidentificat sau aceeași identitate la ambele capete.</span>}
       <span className="how-n">{v.base?.checkpoint.validatedAt ? `Versiunea consultată a fost verificată tehnic la ${new Date(v.base.checkpoint.validatedAt).toLocaleDateString("ro-RO")}. Aceasta nu este data colectării achizițiilor.` : "Legăturile se încarcă doar dintr-o versiune verificată a datelor."} <Link href="/metodologie#acoperire">Surse, acoperire și limite</Link></span>

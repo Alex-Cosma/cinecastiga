@@ -28,7 +28,8 @@ import { writeAddress } from "@/lib/address";
 import { cleanName, countyLabel } from "@/lib/format";
 import { titleName as tidyTitle } from "../../../../lib/tidy-name";
 import { peerEvidenceSpec, type PeerEvidenceSelection } from "@/lib/peers-evidence-shared";
-import { peerDomainLabel, peerPeriodLabel } from "@/lib/peers-shared";
+import { peerDomainLabel, peerPeriodLabel, peerShown } from "@/lib/peers-shared";
+import { WITH_OTHERS } from "@/lib/consortium";
 import { useSumMode } from "@/components/sums/sum-engine";
 import { domainName } from "@/lib/cpv-aliases";
 import { readableCpvName } from "@/lib/entity-summary";
@@ -52,7 +53,8 @@ type Criteria = { dataset: string; year: string; cpv: string; county: string };
 type Request = Criteria & { page: number; identity?: string | undefined; checkpointId?: string | undefined; method?: PeerMethod | undefined; populationVersion?: string | undefined; members?: PeerSelectionMember[] | undefined };
 type Source = { receipt: PeerEvidenceSelection; title: string };
 type Metric = "total" | "mean";
-type Row = { id: string; name: string; value: number; exact: string; records: number; focal: boolean; rank: number | null; /** The population beside the records, „237.589 loc.” (owner, 19 November 2026: the words in full took a second line). */ people?: number | undefined };
+type Row = { id: string; name: string; value: number; exact: string; records: number; focal: boolean; rank: number | null;
+  /** Of a firm's total: the whole value of the contracts it won with other winners (owner, 15 December 2026), said under its name. */ joint?: number | undefined; /** The population beside the records, „237.589 loc.” (owner, 19 November 2026: the words in full took a second line). */ people?: number | undefined };
 type Axis = { lo: number; hi: number };
 
 const LIST_PAGE = 20;
@@ -101,7 +103,7 @@ function UnknownType({ focal, division, county, year, pageHref, onSources, busy 
     <div className="pxs-acts pxs-acts--out">
       {ask && division && <Link className="pxs-btn p" href={ask} prefetch={false}>Cine cumpără {lowerFirst(division.name)} {where ? `în județul ${where}` : "în țară"} →</Link>}
       <Link className={ask ? "pxs-btn" : "pxs-btn p"} href={pageHref}>Pagina instituției →</Link>
-      {onSources && focal && <button type="button" className="pxs-btn" disabled={busy || focal.recordCount === 0} onClick={onSources}>Sursele ei · {count(focal.recordCount)}</button>}
+      {onSources && focal && <button type="button" className="pxs-btn" disabled={busy || focal.recordCount === 0} onClick={onSources}>Sursele ei · {count(peerShown(focal).count)}</button>}
     </div>
   </section>;
 }
@@ -178,7 +180,7 @@ function RankRow({ row, place = null, axis, median, role, busy, opening, onSourc
     {/* A town hall by its place, as on the map, with its county (UX audit Z4-34); the link still opens its page. */}
     <span className="pxs-name">{row.focal ? <b>{place ? <>{place.name}{place.county && <span className="pxs-county"> · {place.county}</span>}</> : row.name}</b>
       : <EntityName id={row.id} role={role}>{place ? <>{place.name}{place.county && <span className="pxs-county"> · {place.county}</span>}</> : cleanName(row.name) || "—"}</EntityName>}
-      <small>{row.records > 0 ? recordsWords(row.records) : "fără înregistrări în selecție"}{row.people ? <> · <span className="pxs-people">{count(row.people)} <abbr title="locuitori">loc.</abbr></span></> : null}</small></span>
+      <small>{row.records > 0 ? recordsWords(row.records) : "fără înregistrări în selecție"}{row.joint ? <span className="pxs-joint"> · {short(row.joint)} lei {WITH_OTHERS}</span> : null}{row.people ? <> · <span className="pxs-people">{count(row.people)} <abbr title="locuitori">loc.</abbr></span></> : null}</small></span>
     <span className="pxs-track" aria-hidden="true">{median !== null && median > 0 && <b className="cm-tw" style={{ left: `${along(axis, median) * 100}%` }} />}{row.records > 0 && <i className={played ? "cm-tw" : born >= 0 ? "cm-tw cm-pt" : "cm-tw cm-in"} onAnimationEnd={() => setBorn(-2)} style={{ left: `${along(axis, row.value) * 100}%`, ...(born >= 0 ? { "--i": born } as CSSProperties : {}) }} />}</span>
     <span className="pxs-v" title={row.records > 0 ? formatEvidenceAmount(row.exact, true) : undefined}>{row.records > 0 ? `${short(row.value)} lei` : "—"}</span>
     <button type="button" className="pxs-src" disabled={busy || opening !== null || row.records === 0} aria-label={`Vezi sursele: ${tidyTitle(row.name)}`}
@@ -381,6 +383,7 @@ function Swarm({ points, focal, median, metric, role, rank, total, axis, rankOf,
       <b className="tipcard-t">{nameOf(shown.p.id, shown.p.name) || "—"}</b>
       <span className="pxs-tip-v">{formatEvidenceAmount(metric === "total" ? shown.p.totalExact : shown.p.meanExact, true)}{metric === "mean" ? " pe înregistrare" : ""}</span>
       <span>{rankOf.has(shown.p.id) ? `locul ${count(rankOf.get(shown.p.id)!)} · ` : ""}{recordsWords(shown.p.records)}</span>
+      {metric === "total" && shown.p.joint ? <span>{short(shown.p.joint)} lei {WITH_OTHERS}</span> : null}
       {hover === null && pinned !== null
         ? <Link className="pxs-tip-go" href={entityHref(shown.p.id, role)} onClick={() => rememberVisit(shown.p.id)}>Deschide →</Link>
         : <span className="pxs-tip-go">Apasă: pagina ei →</span>}
@@ -508,7 +511,10 @@ export default function PeersExplorer({ entityId, entityName, titleName = entity
   const canCapture = comparisonAvailable && data!.cohort.count <= 499;
   const comparison = canCapture ? receipt() : null;
   const observedCount = data?.cohort.observedMemberCount ?? data?.cohort.count ?? 0;
-  const focalValue = focal && focal.recordCount > 0 ? Number(metric === "total" ? focal.totalExact : focal.meanRounded) : 0;
+  // The entity's numbers as the comparison shows them (lib/peers-shared.ts PeerShown): a firm's own total, an
+  // institution's contracts counted once.
+  const focalShown = focal ? peerShown(focal) : null;
+  const focalValue = focal && focalShown && focal.recordCount > 0 ? Number(metric === "total" ? focalShown.totalExact : focalShown.meanRounded) : 0;
   const medianText = data?.cohort.enoughPeers ? metric === "total" ? data.cohort.medianTotalExact : data.cohort.medianMeanRounded : null;
   const median = medianText === null || medianText === undefined ? null : Number(medianText);
   const points = useMemo(() => data?.points ?? [], [data]);
@@ -525,8 +531,10 @@ export default function PeersExplorer({ entityId, entityName, titleName = entity
       // The population alone: hers is on her own row (owner, 17 November 2026; before: „(+4%)” after each).
       return p.value;
     };
-    const rows: Row[] = points.map((p) => ({ id: p.id, name: p.name, value: metric === "total" ? p.total : p.mean, exact: metric === "total" ? p.totalExact : p.meanExact, records: p.records, focal: false, rank: null, people: populationWords(byId.get(p.id)) }));
-    rows.push({ id: entityId, name: currentName, value: focalValue, exact: metric === "total" ? focal.totalExact : focal.meanRounded, records: focal.recordCount, focal: true, rank: null,
+    const rows: Row[] = points.map((p) => ({ id: p.id, name: p.name, value: metric === "total" ? p.total : p.mean, exact: metric === "total" ? p.totalExact : p.meanExact, records: p.records, focal: false, rank: null, joint: metric === "total" ? p.joint : undefined, people: populationWords(byId.get(p.id)) }));
+    const own = peerShown(focal);
+    rows.push({ id: entityId, name: currentName, value: focalValue, exact: metric === "total" ? own.totalExact : own.meanRounded, records: own.count, focal: true, rank: null,
+      joint: metric === "total" && Number(own.jointExact) > 0 ? Number(own.jointExact) : undefined,
       people: focal.population && method !== "activity" ? focal.population.value : undefined });
     rows.sort((a, b) => b.value - a.value || (a.focal ? -1 : b.focal ? 1 : 0));
     rows.forEach((r, i) => { r.rank = i + 1; });
@@ -701,7 +709,7 @@ export default function PeersExplorer({ entityId, entityName, titleName = entity
             <div className="pxs-list-h"><h2 ref={listHeading} tabIndex={-1}>Tot clasamentul{metric === "mean" ? ", după valoarea pe înregistrare" : ""}</h2><span>{countWords(ranked.length, noun[0], noun[1])}, inclusiv ea</span></div>
             {data.pointsSampled ? <>
               {/* Over 3.000 members the swarm is a sample, so the list stays the server's: pages of 20 by value. */}
-              <ol className="pxs-rows" data-chart="">{data.members.map((m, i) => <RankRow key={m.entity.id} row={{ id: m.entity.id, name: m.entity.name, value: Number(m.totalExact), exact: m.totalExact, records: m.recordCount, focal: false, rank: null }} place={placeOf(m.entity.id)} axis={axis} median={median} role={role} busy={busy} opening={opening} onSources={() => showSources(m)} enter={rowEnter(i)} />)}</ol>
+              <ol className="pxs-rows" data-chart="">{data.members.map((m, i) => <RankRow key={m.entity.id} row={{ id: m.entity.id, name: m.entity.name, value: Number(peerShown(m).totalExact), exact: peerShown(m).totalExact, records: peerShown(m).count, focal: false, rank: null, joint: Number(peerShown(m).jointExact) || undefined }} place={placeOf(m.entity.id)} axis={axis} median={median} role={role} busy={busy} opening={opening} onSources={() => showSources(m)} enter={rowEnter(i)} />)}</ol>
               {data.pagination.totalPages > 1 && <nav className="pxs-pager" aria-label="Paginile grupului"><button type="button" className="pxs-btn" disabled={busy || data.pagination.page <= 1} onClick={() => turnPage(data.pagination.page - 1)}>← Înapoi</button><span>{count(data.pagination.page)} / {count(data.pagination.totalPages)}</span><button type="button" className="pxs-btn" disabled={busy || !data.pagination.hasNext} onClick={() => turnPage(data.pagination.page + 1)}>Înainte →</button></nav>}
             </> : <>
               <ol className="pxs-rows" data-chart="">{ranked.slice(listPage * LIST_PAGE, listPage * LIST_PAGE + LIST_PAGE).map((r, i) => <RankRow key={r.id} row={r} place={placeOf(r.id)} axis={axis} median={median} role={role} busy={busy} opening={opening} onSources={rowSources} enter={rowEnter(i)} />)}</ol>
@@ -713,7 +721,7 @@ export default function PeersExplorer({ entityId, entityName, titleName = entity
           {/* The comparison's own actions, one quiet row under the ranking (owner, 19 November 2026; before: a panel beside
               it, where „Sursele ei” repeated her row's „Surse”). Without a ranking her sources have no row: the button stays. */}
           <div className="pxs-acts pxs-acts--foot">
-            {!ranking && <button type="button" className="pxs-btn" disabled={busy || focal.recordCount === 0} onClick={() => showSources(focal)}>Sursele ei · {count(focal.recordCount)}</button>}
+            {!ranking && <button type="button" className="pxs-btn" disabled={busy || focal.recordCount === 0} onClick={() => showSources(focal)}>Sursele ei · {count(peerShown(focal).count)}</button>}
             {canCapture && <button type="button" className="pxs-btn" disabled={busy} onClick={() => showSources()}>Sursele comparației</button>}
             {comparison && !busy && <ClipButton kind="query" spec={peerEvidenceSpec(comparison)} label={`Comparație în context · ${currentName}`} snapshot={{ peer: comparison, sourceUrl: typeof window === "undefined" ? "" : window.location.pathname + window.location.search }} />}
             <button type="button" className="pxs-btn" onClick={() => void copyLink()}>{linkCopied ? <><DoneCheck />Copiat</> : "Copiază linkul"}</button>

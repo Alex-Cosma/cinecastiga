@@ -10,7 +10,7 @@ vi.mock('meilisearch',()=>({Meilisearch:class {
  createIndex=mocks.createIndex;
  tasks={waitForTask:mocks.waitForTask};
 }}));
-import {indexEntities} from './index-entities.js';
+import {entitySortTotal,indexEntities} from './index-entities.js';
 const sql=vi.fn() as unknown as DbSql;
 beforeEach(()=>{
  vi.resetAllMocks();
@@ -21,7 +21,7 @@ beforeEach(()=>{
  mocks.addDocuments.mockResolvedValue({taskUid:4});
  mocks.waitForTask.mockResolvedValue({status:'succeeded'});
  mocks.getStats.mockResolvedValue({numberOfDocuments:1});
- vi.mocked(sql).mockResolvedValue([{id:42n,name_display:'Primăria',cui_canonical:'123',county:'CJ',roles:['authority'],supplier_total:'0',authority_total:'100'}] as never);
+ vi.mocked(sql).mockResolvedValue([{id:42n,name_display:'Primăria',cui_canonical:'123',county:'CJ',roles:['authority'],supplier_total:'0',supplier_own_total:'0',authority_total:'100'}] as never);
 });
 describe('entity search publication',()=>{
  it('reuses an existing index without enqueueing a failing creation',async()=>{
@@ -57,11 +57,24 @@ describe('ONRC names in the entity index (a renamed firm, 1 November 2026)',()=>
    const text=Array.isArray(strings)?strings.join(' '):String(strings);
    if(text.includes('to_regclass')) return Promise.resolve([{present:true}]);
    if(text.includes('reference.onrc_firm o')) return Promise.resolve([{id:42n,names:['FICTIV POLIGRAF S.R.L.','INVENTAT CONNECT S.R.L.']}]);
-   if(text.includes('marts.entity_profile ep on')) return Promise.resolve([{id:42n,name_display:'FICTIV POLIGRAF',cui_canonical:'99000017',county:'DB',roles:['supplier'],supplier_total:'100',authority_total:'0'}]);
+   if(text.includes('marts.entity_profile ep on')) return Promise.resolve([{id:42n,name_display:'FICTIV POLIGRAF',cui_canonical:'99000017',county:'DB',roles:['supplier'],supplier_total:'100',supplier_own_total:'100',authority_total:'0'}]);
    return Promise.resolve([]);
   }) as never);
   await indexEntities(sql);
   expect(mocks.updateSettings.mock.calls[0]![0].searchableAttributes).toEqual(['name','registryNames','cui']);
   expect(mocks.addDocuments.mock.calls[0]![0][0].registryNames).toEqual(['INVENTAT CONNECT S.R.L.']);
+ });
+});
+describe('the sort key of the entity index (contracts with several winners, 15 December 2026)',()=>{
+ it('sorts a firm by its own total and keeps the sum of its shares beside it',async()=>{
+  vi.mocked(sql).mockResolvedValue([{id:7n,name_display:'Constructor',cui_canonical:'99000025',county:'B',roles:['supplier'],supplier_total:'100.5',supplier_own_total:'250.25',authority_total:'0'}] as never);
+  await indexEntities(sql);
+  expect(mocks.updateSettings.mock.calls[0]![0].sortableAttributes).toEqual(['total']);
+  expect(mocks.addDocuments.mock.calls[0]![0][0]).toMatchObject({supplierTotal:100.5,supplierOwnTotal:250.25,authorityTotal:0,total:250.25});
+ });
+ it('keeps the larger of the two roles of an entity that is both',()=>{
+  expect(entitySortTotal({supplierOwnTotal:5,authorityTotal:9})).toBe(9);
+  expect(entitySortTotal({supplierOwnTotal:12,authorityTotal:9})).toBe(12);
+  expect(entitySortTotal({supplierOwnTotal:0,authorityTotal:0})).toBe(0);
  });
 });

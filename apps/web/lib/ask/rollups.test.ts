@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { ASK_ROLLUP_DA_CEILING } from "@seap/db";
+import { ASK_JOINT_TABLES, ASK_ROLLUP_DA_CEILING } from "@seap/db";
 import { DA_PLAFOND_RON } from "./compile";
 import { predicateContext } from "./predicates";
-import { planRollup, ROLLUP_CTX_KEYS, sameRoleExclusions, type RollupCtx } from "./rollups";
+import { forgetJointRollup, jointRollupReady, planRollup, ROLLUP_CTX_KEYS, sameRoleExclusions, type RollupCtx } from "./rollups";
 import type { DbSql } from "@seap/db";
 
 /** The institutions of the kind "spital", as authorityKindIds reads them (D1). */
@@ -255,5 +255,26 @@ describe("«Scoate din calcul» on the national ranking (sameRoleExclusions, F4)
     expect(sameRoleExclusions({ operator: "or", groups: [{ operator: "and", conditions: [out("supplier", ["1"])] }, { operator: "and", conditions: [out("supplier", ["2"])] }] }, "supplier")).toBeNull();
     expect(sameRoleExclusions({ operator: "and", groups: [{ operator: "or", conditions: [out("supplier", ["1"]), out("supplier", ["2"])] }] }, "supplier")).toBeNull();
     expect(sameRoleExclusions({ operator: "and", groups: [{ operator: "and", conditions: [out("supplier", ["1"]), { field: "value", op: "gte", value: "10" }] }] }, "supplier")).toBeNull();
+  });
+});
+
+describe("the columns of contracts with several winners on the rollups (15 December 2026)", () => {
+  // The build gives vj_part, vj_full, nj and nc to ASK_JOINT_TABLES and, with its suffixes, to agg_top_entities
+  // (packages/db/src/joint-contracts.ts): the probe must ask for every one of them, or a reader would name a column
+  // that a table of an earlier build does not have.
+  it("probes every rollup the build gives them to, and the national ranking's table", async () => {
+    const asked: string[] = [];
+    const answering = (ok: boolean) => ((strings: TemplateStringsArray) => { asked.push(strings.join("")); return Promise.resolve([{ ok }]); }) as unknown as DbSql;
+    forgetJointRollup();
+    expect(await jointRollupReady(answering(true))).toBe(true);
+    for (const table of ASK_JOINT_TABLES) expect(asked[0]).toContain(`to_regclass('marts.${table}')`);
+    expect(asked[0]).toContain("to_regclass('marts.agg_top_entities')");
+    expect(asked[0]).toContain(`count(*) = ${ASK_JOINT_TABLES.length + 1} ok`);
+    // Cached for the process, as the other probes; a table without the columns answers false.
+    expect(await jointRollupReady(answering(false))).toBe(true);
+    expect(asked).toHaveLength(1);
+    forgetJointRollup();
+    expect(await jointRollupReady(answering(false))).toBe(false);
+    forgetJointRollup();
   });
 });

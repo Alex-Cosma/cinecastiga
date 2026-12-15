@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { CompareEntity } from "../../lib/ask/compile";
 import {
-  cardSpan, consortiumWords, facingRows, generalRow, jointRow, partnersOfWhole, percent, perCapitaShown, riskWords, seatParts, seatRow, sharedSubtitle, yearColumns, yearReadout,
+  cardSpan, facingRows, generalRow, jointRow, ownParts, ownPartsTip, partnersOfWhole, percent, perCapitaShown, riskWords, seatParts, seatRow, sharedSubtitle, wonWithOthers,
+  yearColumns, yearReadout,
 } from "./compare-answer";
 
 /*
@@ -55,16 +56,62 @@ describe("the cards' context rows", () => {
     expect(perCapitaShown(townHall, entity({}))).toBe(false);
     expect(perCapitaShown(entity({ population: 1 }), entity({ population: 2 }))).toBe(true);
   });
-  it("count a consortium's records against its contracts, only where they differ", () => {
-    const streams = (count: number, distinct?: number) => ({ da: { value: 0, count: 0 }, contracts: { value: 1, count, singleBid: null, bidsKnown: 0, ...(distinct !== undefined ? { distinct } : {}) } });
-    expect(consortiumWords(entity({ streams: streams(667, 569) }))).toBe("Proceduri: 667 de înregistrări din 569 de contracte.");
-    expect(consortiumWords(entity({ streams: streams(12, 12) }))).toBeNull();
-    expect(consortiumWords(entity({ streams: streams(12) }))).toBeNull();
+  it("no longer says an institution's records against its contracts: a contract is counted once (15 December 2026)", () => {
+    // An answer stored before still carries `distinct`; nothing reads it, and its count stays what was stored.
+    const stored = entity({ count: 667, streams: { da: { value: 0, count: 0 }, contracts: { value: 1, count: 667, singleBid: null, bidsKnown: 0, distinct: 569 } } });
+    const rows = facingRows(stored, entity({ entityId: "2" }), { dataset: "all", perCapita: false, period: null });
+    expect(JSON.stringify(rows)).not.toMatch(/569|din .* contracte/);
   });
   it("add what is coded above a CPV domain", () => {
     expect(generalRow(entity({ general: 483_291_406.81 }))).toBe("+ 483,3 mil. lei pe coduri mai generale");
     expect(generalRow(entity({ general: 0 }))).toBeNull();
     expect(generalRow(entity({}))).toBeNull();
+  });
+});
+
+describe("a firm's own total (owner, 15 December 2026)", () => {
+  // CONSTRUCȚII ERBAȘU, all years and channels: 26,97 mld. lei, of which 20,89 mld. with other winners.
+  const erbasu = entity({ role: "supplier", value: 26_966_422_943.43, withOthers: 20_888_700_000, count: 386,
+    years: [{ year: 2024, value: 3_936_800_000, count: 66, withOthers: 3_612_100_000 }, { year: 2018, value: 453_500_000, count: 14, withOthers: 0 }] });
+  const dedeman = entity({ entityId: "2", role: "supplier", value: 688_600_000, withOthers: 0, count: 484_328, years: [{ year: 2024, value: 88_400_000, count: 55_898, withOthers: 0 }] });
+
+  it("has two parts where the firm won something with other winners, and none otherwise", () => {
+    const parts = ownParts(erbasu)!;
+    expect([Math.round(parts.alone / 1e5) / 10, Math.round(parts.joint / 1e5) / 10]).toEqual([6077.7, 20888.7]);
+    expect(parts.alone + parts.joint).toBeCloseTo(erbasu.value, 2);
+    expect(ownPartsTip(parts)).toBe("Singură: 6,1 mld. lei\nCu alți câștigători: 20,9 mld. lei\nValoarea întreagă a contractelor câștigate cu alți câștigători. SEAP nu publică partea fiecăruia.");
+    // No contract with other winners, an institution, an answer stored before: the figure is drawn whole.
+    expect(ownParts(dedeman)).toBeNull();
+    expect(ownParts(entity({ value: 10 }))).toBeNull();
+    // Never more than the figure it is a part of.
+    expect(ownParts({ value: 5, withOthers: 7 })).toEqual({ alone: 0, joint: 5 });
+  });
+  it("says the part won with other winners in a year's readout, and draws it in the year's column", () => {
+    const columns = yearColumns(erbasu, dedeman);
+    const y2024 = columns.find((c) => c.key === "2024")!;
+    expect(y2024.a.joint).toBe(3_612_100_000);
+    expect(y2024.b.joint).toBe(0);
+    expect(yearReadout(y2024, { a: "Erbașu", b: "Dedeman" })).toEqual([
+      "Erbașu: 3,9 mld. lei (cu alți câștigători 3,6 mld. lei) · 66 de înregistrări", "Dedeman: 88,4 mil. lei · 55.898 de înregistrări"]);
+  });
+  it("puts the two parts first on a phone, only when one of the firms has the second", () => {
+    const rows = facingRows(erbasu, dedeman, { dataset: "da", perCapita: false, period: null });
+    expect(rows.slice(0, 2).map((r) => [r.key, r.label, r.a, r.b])).toEqual([
+      ["alone", "Singură", "6,1 mld. lei", "688,6 mil. lei"], ["with-others", "Cu alți câștigători", "20,9 mld. lei", "0 lei"]]);
+    expect(rows[1]!.tip).toMatchObject({ title: "Cu alți câștigători" });
+    expect(facingRows(dedeman, dedeman, { dataset: "da", perCapita: false, period: null }).map((r) => r.key)).not.toContain("alone");
+  });
+  it("names the winners beside the two compared on a contract both won", () => {
+    const others = [{ id: "7", name: "CONCELEX" }, { id: "8", name: "HELLIMED" }, { id: "9", name: "ALFA CONSTRUCT" }];
+    expect(wonWithOthers({ nWinners: 2, others: [] })).toBeNull();
+    expect(wonWithOthers({ nWinners: 3, others: others.slice(0, 1) })).toEqual({ named: [others[0]], more: null });
+    expect(wonWithOthers({ nWinners: 4, others: others.slice(0, 2) })).toEqual({ named: others.slice(0, 2), more: null });
+    // The others are named in the order of their names on every page (lib/consortium.ts coWinnerParts).
+    expect(wonWithOthers({ nWinners: 5, others })).toEqual({ named: [others[2]], more: "încă 2" });
+    // A winner the source does not name is counted, never invented.
+    expect(wonWithOthers({ nWinners: 3, others: [] })).toEqual({ named: [], more: "încă un câștigător" });
+    // A row stored before has no number of winners: its value is the two firms' parts, nothing is said of others.
+    expect(wonWithOthers({})).toBeNull();
   });
 });
 
@@ -105,6 +152,9 @@ describe("the comparison as one table on a phone (UX audit Z3-05)", () => {
     expect(by["single"]).toEqual(["34 din 39 (87%)", "7 din 14 (50%)"]);
     expect(by["seat-same"]).toEqual(["32%", "21%"]);
     expect(by["seat-unknown"]).toEqual(["0%", "1%"]);
+    // The seats divide an institution's value between firms: marked as an estimate once it includes equal shares.
+    expect(rows.find((r) => r.key === "seat-same")?.estimated).toBeUndefined();
+    expect(facingRows({ ...buzau, seatsEstimated: true }, focsani, { dataset: "all", perCapita: true, period: null }).find((r) => r.key === "seat-same")?.estimated).toBe(true);
     expect(by["risk"]).toEqual(["48 din 100 · moderat · 2 tipare", "0 din 100 · fără semnal în scor"]);
     // Only one side has signals: the other shows „–” (null), the row stays.
     expect(by["flags"]?.[1]).toBeNull();

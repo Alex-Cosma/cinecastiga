@@ -13,13 +13,13 @@ import type { MapData } from './short-answer';
  * purchases are single records and keep their SEAP values. Pure, so it is tested.
  */
 
-type Sum = { value: number; count: number };
-type Side = { entityId: string | null; name: string; value: number; count: number };
+type Sum = { value: number; count: number; joint?: number };
+type Side = { entityId: string | null; name: string; value: number; count: number; joint?: number };
 /** What /api/ask answers with for „Pe scurt” (app/cauta/Understood.tsx). */
 export type ShortData =
   | { block: 'stat'; stat: Sum }
   | { block: 'table'; rows: Side[]; totals?: { value: number; count: number; entities: number } }
-  | { block: 'timeseries'; series: { year: number; value: number; count: number }[] }
+  | { block: 'timeseries'; series: { year: number; value: number; count: number; joint?: number }[] }
   | { block: 'compare'; entities: Side[] }
   | MapData;
 /** The engine's adjusted twin of a total or of a ranking's first places, as /api/ask sends it (`real`). */
@@ -27,7 +27,9 @@ export type ShortTwin = { block: 'stat'; stat: Sum } | { block: 'table'; rows: S
 export type ShortKind = 'records' | 'suppliers' | 'authorities' | 'years' | 'counties';
 type Period = { yearFrom?: number | undefined; yearTo?: number | undefined };
 
-const scaled = <T extends { value: number }>(x: T, factor: number): T => (factor === 1 ? x : { ...x, value: x.value * factor });
+// `joint`: of a firm's own number, the part won with other winners (app/cauta/Understood.tsx); it follows its value.
+const scaled = <T extends { value: number; joint?: number }>(x: T, factor: number): T =>
+  (factor === 1 ? x : { ...x, value: x.value * factor, ...(x.joint === undefined ? {} : { joint: x.joint * factor }) });
 
 /** Every sum of an answer by one factor: the answer of a selection of one year. */
 export function scaleShort(data: ShortData, factor: number): ShortData {

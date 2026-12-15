@@ -5,7 +5,7 @@ import { answerCsv } from "./answer-csv";
 import { breakdownSuggestion, channelShares, sameMonthsSwitch, seriesAfterStrip, seriesSplitOptions, STRIP_QUERY_KEYS, SUGGEST_SHARE } from "./answer-state";
 import { breakdownKinds, breakdownShown, generalTag, largestTag } from "./breakdown-answer";
 import { mixLabel, mixOnly, mixTabs } from "./answer/StatMix";
-import { aboveTotal, barFacts, barKey, barLinks, barName, barParts, barSources, monthTick, partSources, partTone, seriesBars, type SeriesData } from "./series-answer";
+import { aboveTotal, barFacts, barKey, barLinks, barName, barParts, barSources, largestWords, monthTick, partSources, partTone, seriesBars, type SeriesData } from "./series-answer";
 
 // F3-rows on the answer (plan §4.1, §4.3, §4.5; finals stat, timeseries, breakdown): the pure parts the screen draws and the CSV exports.
 
@@ -66,6 +66,19 @@ describe("the evolution's bars (final timeseries §3.7–§3.10)", () => {
     expect(barFacts(data, data.series[1]!, partial).lines).toEqual(["Față de 2024: +10%"]);
     expect(barFacts(data, data.series[2]!, partial).lines).toEqual(["ian.–aug. 2026: 60 lei · ian.–aug. 2025: 80 lei · aceleași luni −25%"]);
     expect(barFacts(data, data.series[0]!, partial).facts).toEqual([{ label: "Valoare", value: "100 lei" }, { label: "Înregistrări", value: "10" }]);
+    // One firm's own total: its two parts after the value, only where it won something with other winners.
+    expect(barFacts(data, { ...data.series[0]!, joint: 40 }, partial).facts.map((f) => `${f.label} ${f.value}`)).toEqual(["Valoare 100 lei", "Singură 60 lei", "Cu alți câștigători 40 lei", "Înregistrări 10"]);
+    expect(barFacts(data, { ...data.series[0]!, joint: 0 }, partial).facts.map((f) => f.label)).toEqual(["Valoare", "Înregistrări"]);
+  });
+
+  it("says a bar's largest record at the contract's whole value, its share only while the bar holds it", () => {
+    const year = { year: 2025, value: 1_000_000_000, count: 40 };
+    expect(largestWords(year, { value: 858_437_469.2, src: "contracts" })).toBe("Cea mai mare înregistrare: 858,4 mil. lei (85,8% din an)");
+    expect(largestWords({ ...year, month: 4 }, { value: 1_000_000_000, src: "contracts" })).toBe("Cea mai mare înregistrare: 1 mld. lei (100,0% din lună)");
+    // A selection that keeps only some of a contract's winners (firms by seat or size): the bar holds their parts,
+    // so the contract can be larger than the bar and no share is said. Never above 100%.
+    expect(largestWords({ ...year, value: 300_000_000 }, { value: 858_437_469.2, src: "contracts" })).toBe("Cea mai mare înregistrare: 858,4 mil. lei");
+    expect(largestWords(year, { value: 858_437_469.2, src: "contracts", parts: true })).toBe("Cea mai mare înregistrare: 858,4 mil. lei");
   });
 
   it("counts the contracts above the cap of the bars drawn, and the first bar that has them", () => {
@@ -133,6 +146,11 @@ describe("the breakdown (final breakdown §3.5–§3.10)", () => {
     expect(tipText(true)).toBe("Cea mai mare înregistrare: 300 lei. Un contract intră întreg în anul atribuirii.");
     expect(tipText()).toBe("Cea mai mare înregistrare: 300 lei, 60,0% din domeniu. Un contract intră întreg în anul atribuirii.");
     expect(largestTag(group("09", 50, 10, { max: 50, maxSrc: "da" }), 1000)).toBeNull();
+    // The record is the whole contract: a group made of it alone is 100%, and a contract larger than the group (a
+    // selection that keeps only some of its winners) has no share to say.
+    expect(largestTag(group("45", 500, 1, { max: 500, maxSrc: "contracts" }), 1000)?.text).toBe("1 contract: 100,0%");
+    expect(largestTag(group("45", 500, 4, { max: 1500, maxSrc: "contracts" }), 1000)).toBeNull();
+    expect(largestTag(group("45", 500, 10, { max: 300, maxSrc: "contracts" }), 1000, false, true)).toBeNull();
   });
 
   it("tags the group coded as its parent itself „cod general”, never at the divisions (S4 review, final §3.5)", () => {

@@ -13,6 +13,7 @@ import {
   TREND_LISTS, foreignCountry, specTrendList, specTrendPart, trendGroupOfRow, trendPartLabel, trendRowLabels, type TrendList, type TrendRowFacts, type TrendRowLabel,
 } from "../../lib/ask/trend-shared";
 import { countyName } from "../../lib/counties";
+import { ESTIMATED_SHARES, ESTIMATED_SHARES_TIP, WITH_OTHERS, WITH_OTHERS_TIP } from "../../lib/consortium";
 import { cleanName, formatInt, formatRon } from "../../lib/format";
 import { MONITORING_MEMBERS_MAX, membersTooManyWords, type MonitoringMembers } from "../../lib/monitoring-shared";
 import type { RowFact } from "./answer/RowFacts";
@@ -217,7 +218,10 @@ export function labelFact(label: TrendRowLabel): RowFact {
     case "activeSince": return { text: `activă din ${label.year}` };
     case "activeIn": return { text: `activă în ${label.year}` };
     case "oneRecord": return { text: `${label.src === "da" ? "1 achiziție directă" : "1 contract"}: ${Math.round(label.share * 100)}%`, tone: "caveat" };
-    case "joint": return { text: "în asociere" };
+    // A firm's own total: the part of the year's value won with other winners, at the contracts' whole value.
+    case "withOthers": return { text: Math.round(label.share * 100) >= 100 ? WITH_OTHERS : `${Math.max(1, Math.round(label.share * 100))}% ${WITH_OTHERS}` };
+    // A firm's sum of shares (an answer stored before the firms' own totals): mostly estimated parts.
+    case "joint": return { text: ESTIMATED_SHARES };
   }
 }
 
@@ -242,10 +246,11 @@ export function labelLegend(kinds: ReadonlySet<TrendRowLabel["kind"]>, data: Pic
       text: `Prima înregistrare din datele noastre e mai veche; în ${a} nu are niciuna, în această selecție.` }],
     ["activeIn", { text: "activă în …" }, { title: "Activă în …",
       text: `Are înregistrări după ${data.yearB}, oriunde în datele noastre (nu neapărat în această selecție).` }],
+    ["withOthers", { text: `N% ${WITH_OTHERS}` }, { title: WITH_OTHERS_TIP.title,
+      text: `N% din valoarea anului care produce schimbarea (${b} la creșteri și noi, ${a} la scăderi). ${WITH_OTHERS_TIP.text}` }],
     ["oneRecord", { text: "1 contract: N%", tone: "caveat" }, { title: "1 contract: N%",
       text: `Cea mai mare înregistrare a anului care produce schimbarea face N% din ea: ${b} la creșteri și noi, ${a} la scăderi. Indiciu de verificat, nu concluzie.` }],
-    ["joint", { text: "în asociere" }, { title: "În asociere",
-      text: "Peste jumătate din valoarea anului vine din contracte cu mai mulți câștigători; valoarea e împărțită egal." }],
+    ["joint", { text: ESTIMATED_SHARES }, { title: ESTIMATED_SHARES_TIP.title, text: `Peste jumătate din valoarea anului. ${ESTIMATED_SHARES_TIP.text}` }],
   ];
   return legend.filter(([kind]) => kinds.has(kind)).map(([, fact, tip]) => ({ fact, tip }));
 }
@@ -261,7 +266,7 @@ export function percentTerm(data: TrendData, list: TrendList, spec: Pick<AskSpec
   const base = formatRon(spec.trend.minBase ?? DEFAULT_TREND_MIN_BASE);
   return { text: "Creșterea în procente", tip: { title: "Creșterea în procente", text:
     `Procentul se calculează doar pentru ${noun.the} ${noun.gender === "m" ? "prezenți" : "prezente"} în ambii ani, de la pragul ales (${base} în ${periodWords(data, data.yearA)}). `
-    + "Un salt de zeci de ori vine de obicei dintr-un singur contract sau dintr-o asociere: e un indiciu de verificat în surse, nu o concluzie." } };
+    + "Un salt de zeci de ori vine de obicei dintr-un singur contract, uneori câștigat cu alți câștigători: e un indiciu de verificat în surse, nu o concluzie." } };
 }
 
 /**
@@ -308,6 +313,8 @@ export interface TrendRowView {
   partner: string | null;
   /** The same line with the partner apart, so its name can link to its page. */
   partnerLink: { before: string; id: string; name: string } | null;
+  /** An institution's main firm: its part holds estimated shares of contracts with several winners, said after its name. */
+  partnerEstimated?: boolean;
   /** The two years (lists with both values) or the one value of a new or gone row in its own list. */
   years: { label: string; value: string }[];
   single: { value: string; when: string } | null;
@@ -349,7 +356,8 @@ export function retimeScopeLabel(label: string, before: Pick<TrendData, "yearA" 
 export function trendRowView(row: TrendRow, list: TrendList, data: TrendData, spec: Pick<AskSpec, "dim" | "trend">, stars: TrendStars = NO_STARS): TrendRowView {
   const facts: TrendRowFacts | undefined = row.entityId ? data.rowFacts?.[row.entityId] : undefined;
   const noun = trendNounWords(data, spec);
-  const labels = facts ? trendRowLabels(row, facts, data) : [];
+  // Sums of shares that are mostly such shares are an estimate on a firm's row only: an institution's total is its own.
+  const labels = (facts ? trendRowLabels(row, facts, data) : []).filter((label) => label.kind !== "joint" || spec.dim === "supplier");
   const delta = row.valueB - row.valueA;
   const group = trendGroupOfRow(row);
   const a = periodWords(data, data.yearA), b = periodWords(data, data.yearB);
@@ -379,6 +387,7 @@ export function trendRowView(row: TrendRow, list: TrendList, data: TrendData, sp
   return {
     key: row.entityId ?? row.name, name, href: row.entityId ? `/entitati/${row.entityId}` : null, place, group, groupWords,
     facts: labels.map(labelFact), kinds: labels.map((l) => l.kind), partner, partnerLink,
+    ...(partnerLink && facts?.partner?.estimated ? { partnerEstimated: true } : {}),
     years: single ? [] : [{ label: `${a}${starA}`, value: bareRon(row.valueA) }, { label: `${b}${starB}`, value: bareRon(row.valueB) }],
     single, delta: single ? single.value : signedRon(delta), pct: single ? null : pct,
     pctFirst: !single && list === "up" && spec.trend?.order === "percent", up: delta >= 0,

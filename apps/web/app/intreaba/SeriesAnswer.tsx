@@ -6,7 +6,7 @@ import type { PartialYear } from "@/lib/ask/compile";
 import type { EvidenceFilters, EvidenceScope } from "@/lib/ask/evidence";
 import type { AskSpec } from "@/lib/ask/spec";
 import type { SeriesPoint } from "@/lib/ask/series";
-import { countWords } from "@/lib/ask/answer-text";
+import { countWords, ownParts, ownWords } from "@/lib/ask/answer-text";
 import { askLink } from "@/lib/ask/source-spec";
 import { monthsLabel } from "@/lib/ask/months-window";
 import { formatInt, formatRon, formatRonFull, cleanName } from "@/lib/format";
@@ -14,7 +14,7 @@ import { readableCpvName } from "@/lib/entity-summary";
 import { useTip } from "./blocks";
 import DetailCard from "./answer/DetailCard";
 import KitLink, { recordsWords } from "./answer/KitLink";
-import { TotalMark } from "./answer/TotalLine";
+import { OwnKey, OwnParts, TotalMark } from "./answer/TotalLine";
 import { useAnswerFact } from "./answer/use-answer-fact";
 import { useChartMotion } from "./answer/chart-motion";
 import HelpTip from "./builder/HelpTip";
@@ -53,6 +53,10 @@ const ABOVE_TIP = { title: "Contracte ținute în afara totalurilor", text: "Val
  * `adjusted`: `data` holds the sums at the base year's prices (lib/ask/real-shared.ts). The chart adds no line for it
  * (nothing may move when the switch turns): the year in progress, which stays as it is, says „neajustat” in its own
  * tip and card.
+ *
+ * One firm's own totals (owner, 15 December 2026; SeriesPoint.joint): each bar is what the firm won alone with, above
+ * it, the whole value of the contracts won with other winners, lighter inside an outline, as the years on the firm's
+ * page. Drawn by value and without a split only: a split's parts and a count have no second part to show.
  */
 export default function SeriesAnswer({ data, spec, partial, onSources, adjusted = false }: { data: SeriesData; spec: AskSpec; partial: readonly PartialYear[]; onSources: Sources; adjusted?: boolean }) {
   const t = useTip();
@@ -78,6 +82,7 @@ export default function SeriesAnswer({ data, spec, partial, onSources, adjusted 
       <div className="ask-bigstat ask-ts-one">
         <div className="v">{display(only)}</div>
         <div className="d">{only.year} · {formatRonFull(only.value)} · {countWords(only.count, "înregistrare", "înregistrări")}</div>
+        <OwnParts parts={ownParts(only)} />
         <div className="qb qb-relax">
           {!spec.timeseries?.months && !f.monthFrom && !f.monthTo && <KitLink className="qb-relax-link" link={{ label: "Vezi lună de lună", glyph: "›", href: months }} />}
           {(f.yearFrom || f.yearTo) && <KitLink className="qb-relax-link" link={{ label: "Toți anii", glyph: "›", href: askLink(withoutPeriod(spec)) }} />}
@@ -91,6 +96,7 @@ export default function SeriesAnswer({ data, spec, partial, onSources, adjusted 
   const labels = seriesLabels(bars.length, bars.indexOf(peak));
   const off = (on: boolean, className: string) => (on ? "" : ` ${className}`);
   const split = Boolean(data.parts?.length);
+  const own = !split && !asCount && drawn.some((p) => (p.joint ?? 0) > 0);
   const daMark = !monthly && (spec.dataset === "da" || spec.timeseries?.split === "channel");
   const ready = facts.status === "ready" ? facts.value : null;
   const above = aboveTotal(ready, drawn);
@@ -102,6 +108,7 @@ export default function SeriesAnswer({ data, spec, partial, onSources, adjusted 
   return (
     <div className={`ask-ts-wrap${card ? " has-card" : ""}`}>
       {t.el}
+      {own && <OwnKey className="ts-own-key" />}
       {split && <ul className="ts-legend qb-tipwrap" aria-label="Părțile barelor">
         {[...data.parts!].reverse().map((part) => <li key={part.key}>
           <i className={`ts-sw ts-sw--${partTone(data, part)}`} aria-hidden="true" />{part.label}
@@ -122,6 +129,8 @@ export default function SeriesAnswer({ data, spec, partial, onSources, adjusted 
                 </div>
               );
             const on = picked === key;
+            const two = own && p.value > 0 ? ownParts(p) : null;
+            const twoWords = two && two.joint > 0 ? ownWords(two) : null;
             const isRef = ref && !monthly && p.year === ref.year && p.value > 0;
             return (
               <button
@@ -130,22 +139,25 @@ export default function SeriesAnswer({ data, spec, partial, onSources, adjusted 
                 ref={motion.join}
                 className={`col${part ? " partial" : ""}${on ? " is-picked" : ""}`}
                 aria-pressed={on}
-                aria-label={`${barName(p)}: ${asCount ? countWords(p.count, "înregistrare", "înregistrări") : formatRonFull(p.value)}${part ? ", incomplet" : ""}`}
+                aria-label={`${barName(p)}: ${asCount ? countWords(p.count, "înregistrare", "înregistrări") : formatRonFull(p.value)}${twoWords ? `, ${twoWords}` : ""}${part ? ", incomplet" : ""}`}
                 onClick={() => setPicked(on ? null : key)}
                 {...t.bind(
                   barName(p),
                   asCount ? countWords(p.count, "înregistrare", "înregistrări") : formatRonFull(p.value),
-                  `${countWords(p.count, "înregistrare", "înregistrări")}${part ? ` · ${part.provisional ? "date parțiale sau provizorii" : "an acoperit parțial"}` : ""}${pending.includes(p.year) ? " · neajustat" : ""} · click → detaliul barei`,
+                  `${twoWords ? `${twoWords} · ` : ""}${countWords(p.count, "înregistrare", "înregistrări")}${part ? ` · ${part.provisional ? "date parțiale sau provizorii" : "an acoperit parțial"}` : ""}${pending.includes(p.year) ? " · neajustat" : ""} · click → detaliul barei`,
                 )}
               >
                 <div className={`cv${off(labels.value.has(i), "ts-off")}${off(labels.valuePhone.has(i), "ts-off-sm")}`}>{display(p)}</div>
                 {/* In chronological order over at most 240 ms: a month of a long series waits a fraction of a year's step. */}
-                <div className={`${!split && p === peak ? "bar peak" : "bar"} cm-tw ${motion.enter("cm-y")}`}
+                <div className={`${two ? "bar cq-own is-own" : !split && p === peak ? "bar peak" : "bar"} cm-tw ${motion.enter("cm-y")}`}
                   style={{ height: `${Math.max(2, (metric(p) / max) * 100)}%`, "--i": i * Math.min(1, 10 / bars.length) } as CSSProperties}>
                   {split && barParts(data, p).map(({ part: piece, value, count }) => {
                     const amount = asCount ? count : value;
                     return amount > 0 ? <i key={piece.key} ref={motion.join} className={`ts-seg ts-sw--${partTone(data, piece)} cm-tw`} style={{ height: `${(amount / Math.max(metric(p), 1)) * 100}%` }} /> : null;
                   })}
+                  {/* Bottom up: alone, then with other winners. */}
+                  {two && two.alone > 0 && <i className="ts-alone cm-tw" style={{ height: `${(two.alone / p.value) * 100}%` }} />}
+                  {two && two.joint > 0 && <i className="ts-joint cm-tw" style={{ height: `${(two.joint / p.value) * 100}%` }} />}
                   {isRef && <i className="ts-ref cm-tw" style={{ bottom: `${Math.min(100, (metric(ref) / Math.max(metric(p), 1)) * 100)}%` }} aria-hidden="true" />}
                 </div>
                 <div className={`cl${off(monthly ? bars.length <= 6 || p.month === 1 : labels.yearPhone.has(i), "ts-off-sm")}${off(!monthly || bars.length <= 12 || p.month === 1 || p.month === 7, "ts-off")}`}>{yearLabel(p, part ? "*" : "")}{daMark && p.year === DA_CAP_YEAR && <span className="ts-cap" aria-hidden="true">▴</span>}</div>

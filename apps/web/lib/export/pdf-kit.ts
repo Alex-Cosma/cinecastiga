@@ -130,6 +130,8 @@ export interface Column<R> {
   text: (row: R, index: number) => string;
   /** A second, quieter line under the text. */
   sub?: (row: R) => string | null;
+  /** Up to this many lines for the quieter text (default one, cut with „…”). */
+  subLines?: number;
   /** Up to this many lines for the text (default one, cut with „…”). */
   lines?: number;
   strong?: boolean;
@@ -158,14 +160,14 @@ export function table<R>(l: Layout, columns: readonly Column<R>[], rows: readonl
       const inner = c.width - (i === columns.length - 1 || c.align === "right" ? 0 : PAD);
       const f = c.strong ? CELL_STRONG : CELL;
       const sub = c.sub?.(row) ?? null;
-      return { lines: wrap(c.text(row, index), f, inner, c.lines ?? 1), f, sub: sub ? fit(sub, SUB, inner) : null };
+      return { lines: wrap(c.text(row, index), f, inner, c.lines ?? 1), f, sub: sub ? (c.subLines ?? 1) > 1 ? wrap(sub, SUB, inner, c.subLines) : [fit(sub, SUB, inner)] : [] };
     });
-    const height = Math.max(...cells.map((c) => 7 + c.lines.length * 11 + (c.sub ? 10 : 0)));
+    const height = Math.max(...cells.map((c) => 7 + c.lines.length * 11 + c.sub.length * 10));
     if (l.y + height > l.bottom) { l.newPage(); head(); }
     cells.forEach((cell, i) => {
       const c = columns[i]!, right = c.align === "right", x = right ? xs[i]! + c.width : xs[i]!;
       cell.lines.forEach((text, k) => l.text(text, cell.f, INK.ink, x, l.y + 13 + k * 11, right ? "right" : "left"));
-      if (cell.sub) l.text(cell.sub, SUB, INK.muted, x, l.y + 13 + cell.lines.length * 11 - 1, right ? "right" : "left");
+      cell.sub.forEach((text, k) => l.text(text, SUB, INK.muted, x, l.y + 13 + cell.lines.length * 11 - 1 + k * 10, right ? "right" : "left"));
     });
     l.y += height;
     l.line(l.left, l.y, l.left + l.width, l.y, INK.line, 0.5);

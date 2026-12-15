@@ -51,12 +51,21 @@ describe("beginner glossary", () => {
     expect(GLOSSARY["aceleasi-luni"].text).toContain("ultima lună completă");
   });
 
-  it("states the consortium rule exactly as the methodology does", () => {
-    expect(GLOSSARY.consortiu.text).toContain("În lipsa cotelor reale, valoarea unui consorțiu este împărțită egal între membri. Cotele însumate refac valoarea contractului; nu dovedesc venitul încasat de fiecare firmă.");
-    // Întreabă says the same rule in the kit's words (kit §4 "Asocieri").
-    expect(GLOSSARY["in-asociere"].title).toBe("În asociere");
-    expect(GLOSSARY["in-asociere"].text).toContain("În lipsa cotelor reale, valoarea contractului este împărțită egal între ele. Cotele însumate refac valoarea contractului; nu dovedesc venitul încasat de fiecare firmă.");
-    expect(GLOSSARY["in-asociere"].text).not.toMatch(/consorți/);
+  it("says a contract with several winners in the owner's words (15 December 2026)", () => {
+    // A record shows the whole contract, a split between firms is an estimate, and several winners are not an association.
+    expect(GLOSSARY.consortiu.title).toBe("Contract cu mai mulți câștigători");
+    expect(GLOSSARY.consortiu.text).toContain("valoarea întreagă a contractului");
+    expect(GLOSSARY.consortiu.text).toContain("SEAP nu publică partea fiecăruia");
+    expect(GLOSSARY.consortiu.text).toContain("se împarte egal: o estimare, marcată „estimat”");
+    expect(GLOSSARY.consortiu.text).toContain("nu înseamnă mereu o asociere");
+    // A firm's own total: two parts, never added up across firms.
+    expect(GLOSSARY["in-asociere"].title).toBe("Cu alți câștigători");
+    expect(GLOSSARY["in-asociere"].text).toContain("ce a câștigat singură");
+    expect(GLOSSARY["in-asociere"].text).toContain("Totalurile firmelor nu se adună între ele");
+    // No entry calls such a contract a consortium or an association, or its share by the words left behind.
+    for (const [id, entry] of Object.entries(GLOSSARY)) {
+      expect(`${entry.title} ${entry.text}`.replace("nu înseamnă mereu o asociere", ""), id).not.toMatch(/consorți|asocier|cote egale|cotă estimată|parte egală/i);
+    }
   });
 
   it("names a firm's first record «Prima dată», never its first appearance or a start date (kit §4, trusa 6)", () => {

@@ -198,7 +198,16 @@ describe.runIf(Boolean(connection))("the source lists of the marts stage (dedica
         const got = await drawer(q, spec, 0, { limit: 1000 }, alfa);
         const ctx = predicateContext(q, spec, alfa, { dataset: "all", yearFrom: null, yearTo: null, seat: false });
         const members = networkMembersCond(q, { ctx, dataset: "all", focalRole: "supplier", focalId: "10", group: partners, since: 2024, signals: false, every: null })!;
-        const [want] = await q`select count(*)::int n, coalesce(sum(d.closing_value), 0)::text v from ${slim} d
+        // One firm's list: its records, each contract at its whole value (owner, 15 December 2026), so the sum is the
+        // firm's own total with these partners.
+        const whole = q`(
+          select authority_id, supplier_id, county, cpv_code, closing_value, finalization_date, null::boolean as is_single_bidder, 'da'::text as src, closing_value as whole
+          from marts.da_transactions
+          union all
+          select authority_id, supplier_id, county, cpv_code, closing_value, finalization_date, is_single_bidder, 'contracts'::text, contract_value_full
+          from marts.contract_transactions
+        )` as unknown as Fragment;
+        const [want] = await q`select count(*)::int n, coalesce(sum(d.whole), 0)::text v from ${whole} d
           where d.closing_value > 0 and (d.src = 'contracts' or d.closing_value <= 2000000) and d.supplier_id = 10 and d.authority_id is not null and ${members}`;
         expect([partners, got.sourceTotal, Number(got.sourceValue).toFixed(2)]).toEqual([partners, want!["n"], Number(want!["v"]).toFixed(2)]);
         expect([partners, got.rows.length, got.rows.length > 0]).toEqual([partners, want!["n"], true]);
@@ -209,10 +218,11 @@ describe.runIf(Boolean(connection))("the source lists of the marts stage (dedica
       await q.unsafe(TRANSACTION_MART_BUILD_INDEXES.find((i) => i.name === "da_tx_authority_cover_idx")!.definition);
       forgetRollupsReady();
       const firm: AskSpec = { block: "table", measure: "value", dim: "authority", filters: { supplierId: 10 } };
-      for (const [sort, column] of [["value", "closing_value"], ["date", "finalization_date"]] as const) {
-        const want = await q`select d.src, d.ref_id::text ref, d.supplier_id::text s, d.closing_value::text v from (
-            select sicap_da_id ref_id, authority_id, supplier_id, closing_value, finalization_date, 'da'::text src from marts.da_transactions
-            union all select contract_id, authority_id, supplier_id, closing_value, finalization_date, 'contracts' from marts.contract_transactions) d
+      // A record's value is the contract's whole value (owner, 15 December 2026): the firm's list shows it and orders by it.
+      for (const [sort, column] of [["value", "whole"], ["date", "finalization_date"]] as const) {
+        const want = await q`select d.src, d.ref_id::text ref, d.supplier_id::text s, d.whole::text v from (
+            select sicap_da_id ref_id, authority_id, supplier_id, closing_value, closing_value whole, finalization_date, 'da'::text src from marts.da_transactions
+            union all select contract_id, authority_id, supplier_id, closing_value, contract_value_full, finalization_date, 'contracts' from marts.contract_transactions) d
           where d.closing_value > 0 and (d.src = 'contracts' or d.closing_value <= 2000000) and d.supplier_id = 10 and d.authority_id is not null
           order by ${q(column)} desc nulls last, d.src, d.ref_id, d.supplier_id nulls first` as unknown as { src: string; ref: string; s: string; v: string }[];
         for (const page of [0, 1, 2]) {

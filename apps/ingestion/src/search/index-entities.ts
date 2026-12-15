@@ -41,9 +41,19 @@ interface EntityDoc {
   cui: string | null;
   county: string | null;
   roles: string[];
+  /** The sum of the firm's contract shares and direct acquisitions (entity_profile.total_ron_full), as before. */
   supplierTotal: number;
+  /** The firm's own total (owner, 15 December 2026): what it won alone plus the whole value of the contracts it won
+   *  with other winners. Not additive across firms. */
+  supplierOwnTotal: number;
   authorityTotal: number;
+  /** The sort key: the larger of the entity's totals in its two roles, a firm by its own total. */
   total: number;
+}
+
+/** The sort key of an entity: an institution by what it contracted, a firm by its own total, the larger of the two. */
+export function entitySortTotal(totals: { supplierOwnTotal: number; authorityTotal: number }): number {
+  return Math.max(totals.supplierOwnTotal, totals.authorityTotal);
 }
 
 const BATCH = 20_000;
@@ -114,6 +124,7 @@ export async function indexEntities(
       e.county,
       array_agg(distinct ep.role) as roles,
       coalesce(max(ep.total_ron_full) filter (where ep.role = 'supplier'), 0)  as supplier_total,
+      coalesce(max(ep.total_ron_full - ep.joint_ron_part + ep.joint_ron_full) filter (where ep.role = 'supplier'), 0) as supplier_own_total,
       coalesce(max(ep.total_ron_full) filter (where ep.role = 'authority'), 0) as authority_total
     from core.entities e
     join marts.entity_profile ep on ep.entity_id = e.id
@@ -125,6 +136,7 @@ export async function indexEntities(
     county: string | null;
     roles: string[];
     supplier_total: string;
+    supplier_own_total: string;
     authority_total: string;
   }[];
 
@@ -147,6 +159,7 @@ export async function indexEntities(
   for (let i = 0; i < rows.length; i += BATCH) {
     const docs: EntityDoc[] = rows.slice(i, i + BATCH).map((r) => {
       const supplierTotal = Number(r.supplier_total);
+      const supplierOwnTotal = Number(r.supplier_own_total);
       const authorityTotal = Number(r.authority_total);
       return {
         id: Number(r.id),
@@ -156,8 +169,9 @@ export async function indexEntities(
         county: r.county,
         roles: r.roles,
         supplierTotal,
+        supplierOwnTotal,
         authorityTotal,
-        total: Math.max(supplierTotal, authorityTotal),
+        total: entitySortTotal({ supplierOwnTotal, authorityTotal }),
       };
     });
     const task = await index.addDocuments(docs);

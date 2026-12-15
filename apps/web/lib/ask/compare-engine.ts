@@ -1,4 +1,5 @@
 import type { DbSql } from "@seap/db";
+import { wholeValue } from "./adjusted";
 import { formatRon } from "../format";
 import { countWords } from "./answer-text";
 import { nearestPopulationMembers, readPopulationMappingRows, sectorTownHallPopulations, uniquePopulationMappings } from "../peer-population";
@@ -11,6 +12,7 @@ import {
 } from "./facets";
 import { ground, type Grounding } from "./ground";
 import { andAll, fullValueUnion, groupPredicates, rowPredicates } from "./predicates";
+import { jointRollupReady } from "./rollups";
 import { KIND_WORDS, questionKey, type QuestionSpec } from "./question-ui";
 import { AUTHORITY_KINDS, type AskSpec } from "./spec";
 import {
@@ -48,9 +50,16 @@ const without = (spec: AskSpec, keys: readonly string[]): AskSpec => {
 
 interface PairGrouped { gy: number; gc: number; gk: number; go: number; party: string; y: string | null; c5: string | null; kind: string | null; county: string | null; v: string; n: string }
 
-/** One pass over the pair's records for the sections that share a draft: grouping sets over a grouping by party and client. */
+/**
+ * One pass over the pair's records for the sections that share a draft: grouping sets over a grouping by party and client.
+ * Two firms: each one's own total, a contract at its whole value (owner, 15 December 2026), as the answer's cards
+ * read it and on the same condition (compile.ts case "compare": the rollups' columns are there), so a window's
+ * figures are the ones the answer will show. Two institutions: the sums of their records, as before.
+ */
 async function pairPass(sql: DbSql, p: Prepared, sections: readonly Section[], run: Runner): Promise<PairGrouped[]> {
-  const source = txAggFragment(sql, p.dataset, false, fullValueUnion(p.ctx)) as unknown as Fragment;
+  const own = p.ctx.comparison?.role !== "authority" && await jointRollupReady(sql);
+  const source = txAggFragment(sql, p.dataset, false, fullValueUnion(p.ctx) || own && p.dataset === "all") as unknown as Fragment;
+  const value: Fragment = own ? wholeValue(sql, p.dataset !== "da") : sql`d.closing_value`;
   const base = andAll(sql, rowPredicates(p.ctx));
   const where = andAll(sql, [base, ...groupPredicates(p.ctx, source, base)]);
   const party: Fragment = p.ctx.comparison?.role === "authority" ? sql`d.authority_id` : sql`d.supplier_id`;
@@ -67,7 +76,7 @@ async function pairPass(sql: DbSql, p: Prepared, sections: readonly Section[], r
     from (
       select g.party, g.y, g.c5, ${kind} kind, g.county, g.v, g.n from (
         select ${party}::text party, d.authority_id other, substr(d.cpv_code, 1, 5) c5, substr(d.finalization_date, 1, 4) y, d.county,
-               sum(d.closing_value) v, count(*) n
+               sum(${value}) v, count(*) n
         from ${source} d where ${where} group by 1, 2, 3, 4, 5) g) x
     group by grouping sets (${sets.reduce((a, b) => sql`${a}, ${b}`)})
   `);

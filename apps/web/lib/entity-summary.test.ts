@@ -37,9 +37,14 @@ describe("“Pe scurt” for an authority", () => {
     expect(text(s.sentences[1]!)).toBe("Cel mai mare furnizor: Rer Sud (21%). Domeniu principal: lucrări de construcții (55%).");
     expect(s.sentences[1]).toContainEqual({ text: "Rer Sud", href: "/entitati/2044213" });
   });
-  it("counts consortium contracts and leaves the equal split to the glossary tip", () => {
-    expect(text(s.sentences[2]!)).toBe("30 de contracte în consorțiu.");
-    expect(s.sentences[2]).toContainEqual({ text: "30 de contracte în consorțiu", tip: "consortiu" });
+  it("counts the contracts with several winners in a sentence, never as a note under the top", () => {
+    expect(text(s.sentences[2]!)).toBe("30 de contracte au mai mulți câștigători.");
+    expect(s.notes).toEqual([]);
+    expect(s.sentences.map(text).join(" ")).not.toMatch(/consor|asocier/i);
+  });
+  it("marks the largest supplier's share as an estimate when it holds equal shares", () => {
+    const estimated = composeEntitySummary({ ...authority, partners: [{ ...authority.partners[1]! }] })!;
+    expect(text(estimated.sentences[1]!)).toContain("Cel mai mare furnizor: Concelex (9%, cu părți estimate).");
   });
   it("builds two bar lists of at most three rows, shares of the same total", () => {
     expect(s.subjectsTitle).toBe("Ce a atribuit");
@@ -50,8 +55,8 @@ describe("“Pe scurt” for an authority", () => {
     ]);
     expect(s.partnersTitle).toBe("Cui a atribuit");
     expect(s.partners[0]).toMatchObject({ label: "Rer Sud", href: "/entitati/2044213", shareLabel: "21%", share: 0.2114 });
-    expect(s.partners[0]!.consortium).toBeUndefined();
-    expect(s.partners[1]!.consortium).toContain("2 contracte în consorțiu");
+    expect(s.partners[0]!.estimated).toBeUndefined();
+    expect(s.partners[1]!.estimated).toBe(true);
     expect(s.partners[2]).toMatchObject({ label: "Partener neidentificat", shareLabel: "0%" });
     expect(s.partners[2]!.href).toBeUndefined();
   });
@@ -72,12 +77,21 @@ describe("“Pe scurt” for a supplier", () => {
     expect(s.subjectsTitle).toBe("Ce a câștigat");
     expect(s.partnersTitle).toBe("Cine i-a atribuit");
   });
-  it("counts a consortium winner's contracts and links the equal-split explanation", () => {
-    const s = composeEntitySummary({ ...authority, role: "supplier", nDa: 0, nContracts: 1, nConsortium: 1, partners: [] })!;
+  it("says a firm's total as won alone or with other winners when it holds whole contracts won with others (owner, 15 December 2026)", () => {
+    const s = composeEntitySummary({ ...authority, role: "supplier", withOthers: true, nConsortium: 349 })!;
+    expect(text(s.sentences[0]!)).toBe(
+      `A câștigat ${formatRon("1572884046.27")}, singură sau cu alți câștigători, din 782 de achiziții directe și 155 de contracte prin proceduri, între 2018 și 2026.`);
+    // The largest client is named without a share: shares of a whole are never set against that total.
+    expect(text(s.sentences[1]!)).toBe("Cel mai mare client: Rer Sud. Domeniu principal: lucrări de construcții (55%).");
+    expect(s.sentences).toHaveLength(2);
+    expect(s.partners.every((b) => b.estimated === undefined)).toBe(true);
+    expect(s.sentences.map(text).join(" ")).not.toMatch(/consor|asocier|estimat/i);
+  });
+  it("keeps the sentences of a firm that always won alone", () => {
+    const s = composeEntitySummary({ ...authority, role: "supplier", nDa: 0, nContracts: 1, nConsortium: 0, partners: [authority.partners[0]!] })!;
     expect(text(s.sentences[0]!)).toContain(" dintr-un contract prin procedură, între");
-    expect(s.sentences.at(-1)).toEqual([{ text: "Un contract în consorțiu", tip: "consortiu" }, "."]);
-    expect(text(composeEntitySummary({ ...authority, role: "supplier", nConsortium: 349 })!.sentences.at(-1)!))
-      .toBe("349 de contracte în consorțiu.");
+    expect(text(s.sentences[0]!)).not.toContain("singură");
+    expect(text(s.sentences[1]!)).toContain("Cel mai mare client: Rer Sud (21%).");
   });
 });
 

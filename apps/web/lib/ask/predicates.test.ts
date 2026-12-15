@@ -191,7 +191,8 @@ describe("the conditions of a question", () => {
     const ctx = ctxFor(all);
     expect(texts(rowPredicates(ctx)).map((t) => t.replace(/ \[.*$/, ""))).toEqual([
       "d.closing_value > 0",
-      "d.closing_value >= $1::numeric",
+      // A precise selection's value bound reads the whole purchase (owner, 15 December 2026), as its size does.
+      "coalesce(d.contract_value_full, d.closing_value) >= $1::numeric",
       "(d.src = 'contracts' or d.closing_value <= $1)",
       "(d.cpv_code like $1)",
       "not (d.cpv_code like $1)",
@@ -382,7 +383,7 @@ describe("the common selection (F3, plan §3, §4.1)", () => {
   it("shows each condition in the SQL text", () => {
     const shown = displayPredicates(ctxFor(stat({ purchaseKind: "lucrari", purchaseValueMin: 1_000_000 })), "T");
     expect(shown).toContain("cpv_code like '45%'  -- doar lucrări (tipul din codul CPV)");
-    expect(shown).toContain("coalesce(contract_value_full, closing_value) >= 1000000  -- de peste 1 mil. lei: valoarea întregii achiziții, nu cota câștigătorului");
+    expect(shown).toContain("coalesce(contract_value_full, closing_value) >= 1000000  -- de peste 1 mil. lei: valoarea întregii achiziții");
     expect(displayPredicates(ctxFor(stat({ procedure: "negociere_fara_publicare" }, "contracts")), "T"))
       .toContain("procedure_type in ('Negociere fara publicare prealabila')  -- procedura declarată în SEAP");
   });

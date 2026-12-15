@@ -2,6 +2,7 @@ import { askHref } from "./discovery-links";
 import { AUTHORITY_CLOUD_SPEC, CONTRACT_WINNERS_SPEC, FIRM_DEPENDENCE_CLOUD_SPEC, NATIONAL_DA_COUNT_SPEC } from "./ask/site-links";
 import type { AskSpec } from "./ask/spec";
 import { countyName } from "./counties";
+import { ALONE_OR_WITH_OTHERS } from "./entity-summary";
 import { cleanName, formatCalendarDate } from "./format";
 import { roCount, takesDe } from "./ro-count";
 import { parseSignalState, signalUrl } from "./signals-shared";
@@ -22,6 +23,11 @@ import { titleName } from "./tidy-name";
  * its year: the site's shared questions (lib/ask/site-links.ts) or a shape the legacy corpus already runs (the years
  * as bars, a year month by month, the single-bidder contracts). A fact about one institution or one contract links to
  * its page.
+ *
+ * Contracts with several winners (owner, 15 December 2026): a fact about one firm's own contracts gives their whole
+ * value and says „singură sau cu alți câștigători” when some were won with others (`joint` in its numbers); a fact
+ * that divides a whole between firms keeps the equal shares and says they are an estimate. The words of a published
+ * fact are the ones saved with it: these defaults reach only proposals.
  */
 export interface FactWords {
   figure: string;
@@ -55,6 +61,10 @@ const name = (raw: unknown): string => titleName(cleanName(typeof raw === "strin
 /** A name that closes its sentence: „Farmexim S.A.” brings its own full stop. */
 const lastName = (raw: unknown): string => { const text = name(raw); return text.endsWith(".") ? text : `${text}.`; };
 const year = (data: Record<string, unknown>): number => n(data.year);
+/** After a firm's own sum that holds contracts won with other winners, at their whole value: „, singură sau cu alți câștigători”. */
+const ownWords = (data: Record<string, unknown>): string => n(data.joint) > 0 ? `, ${ALONE_OR_WITH_OTHERS}` : "";
+/** After a sum divided between firms: a contract with several winners is in it as equal parts, an estimate. */
+const SPLIT_ESTIMATE = "La contractele cu mai mulți câștigători, valoarea e împărțită egal între ei: o estimare.";
 /** A question of „Întreabă” narrowed to the years of the fact. */
 const inYears = (spec: AskSpec, from: number, to = from): string => askHref({ ...spec, filters: { ...spec.filters, yearFrom: from, yearTo: to } });
 /** The years as bars: what the owner's own link for „2025 against 2024” opens. */
@@ -258,7 +268,7 @@ const RECIPES: Record<string, Recipe> = {
   foreign_share: (d) => ({
     figure: factPercent(n(d.share)), unit: null,
     statement: `din valoarea contractată în ${year(d)} a revenit firmelor cu sediul în afara României.`,
-    context: `${money(n(d.value))}, la ${roCount(n(d.firms), "o firmă", "firme")}. În consorții, valoarea se împarte egal între membri.`,
+    context: `${money(n(d.value))}, la ${roCount(n(d.firms), "o firmă", "firme")}. ${SPLIT_ESTIMATE}`,
     linkHref: null, linkLabel: null,
   }),
   foreign_country: (d) => {
@@ -267,7 +277,7 @@ const RECIPES: Record<string, Recipe> = {
     return {
       ...factMoney(n(d.value)),
       statement: `au câștigat în ${year(d)} firme din ${country}.`,
-      context: `${roCount(n(d.firms), "O firmă", "firme")}; ${factPercent(n(d.share))} ${ofCountryYear(d)}. În consorții, valoarea se împarte egal între membri.`,
+      context: `${roCount(n(d.firms), "O firmă", "firme")}; ${factPercent(n(d.share))} ${ofCountryYear(d)}. ${SPLIT_ESTIMATE}`,
       linkHref: null, linkLabel: null,
     };
   },
@@ -322,13 +332,13 @@ const RECIPES: Record<string, Recipe> = {
   many_buyers: (d) => ({
     figure: int(d.buyers), unit: unitOf(n(d.buyers), "instituții"),
     statement: `au cumpărat de la ${name(d.supplier)} în ${year(d)}.`,
-    context: `${records(d.n).replace(/^o /, "O ")}, împreună ${money(n(d.value))}.`,
+    context: `${records(d.n).replace(/^o /, "O ")}, împreună ${money(n(d.value))}${ownWords(d)}.`,
     linkHref: `/entitati/${String(d.supplierId)}`, linkLabel: "Vezi firma",
   }),
   pair_contracts: (d) => ({
     figure: int(d.n), unit: unitOf(n(d.n), "contracte"),
     statement: `a semnat ${name(d.authority)} cu aceeași firmă în ${year(d)}: ${lastName(d.supplier)}`,
-    context: `Împreună, ${money(n(d.value))}. Numărul include loturi și contracte subsecvente.`,
+    context: `Împreună, ${money(n(d.value))}${ownWords(d)}. Numărul include loturi și contracte subsecvente.`,
     linkHref: `/entitati/${String(d.authorityId)}`, linkLabel: "Vezi instituția",
   }),
   busiest_day_da: (d) => ({

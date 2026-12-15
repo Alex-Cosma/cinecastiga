@@ -1,14 +1,18 @@
 // An adjusted run reads the marts through their twins and conditions on the source's value (adjusted.ts).
-import { martAs, sourceValueColumn } from "./adjusted";
+import { adjusting, martAs, sourceValueColumn, wholeValue } from "./adjusted";
 import type { DbSql } from "@seap/db";
 import type { Dataset } from "./spec";
 import { sumDecimalStrings } from "./evidence";
-import { andAll, ownCountySql, rowPredicates, seatOf, type PredicateCtx } from "./predicates";
+import { andAll, ownCountySql, populationReadsValue, rowPredicates, seatOf, type PredicateCtx } from "./predicates";
+import { jointRows } from "./joint";
+import { jointRollupReady } from "./rollups";
+/** A condition reads the whole purchase's value (its size, or a precise selection's value bound): the union carries it. */
+const readsWhole = (ctx: PredicateCtx): boolean => ctx.purchaseValueMin !== null || ctx.purchaseValueMax !== null || populationReadsValue(ctx.population);
 import {
   DEPENDENCE_PAIR_SHARE, FIRM_SHARE_MIN, FIRM_SHARE_TOTAL, NETWORK_LISTS, NETWORK_ROWS, RELATION_SIGNALS, networkGroupOf,
   type NetworkData, type NetworkGroup, type NetworkList, type NetworkListData, type NetworkPartner, type NetworkRow,
 } from "./network-shared";
-import { SANKEY_DOMAINS, SANKEY_PARTNERS, SANKEY_REST, type SankeyData, type SankeyDomain, type SankeyFlow, type SankeyPartner } from "./sankey-shared";
+import { SANKEY_DOMAINS, SANKEY_PARTNERS, SANKEY_REST, SANKEY_SHOWN, type SankeyData, type SankeyDomain, type SankeyFlow, type SankeyPartner } from "./sankey-shared";
 
 /*
  * The relations of one entity (plan §4.8, §4.9, F4): network-2 and sankey-2,
@@ -78,6 +82,39 @@ const focalOf = (sql: DbSql, focalRole: "authority" | "supplier") => focalRole =
 /** The year of a record, null when its date has none. */
 const yearOf = (sql: DbSql) => sql`case when substr(d.finalization_date, 1, 4) ~ '^[0-9]{4}$' then substr(d.finalization_date, 1, 4)::int end`;
 
+/*
+ * Contracts with several winners (owner, 15 December 2026; joint.ts). Around a firm every number is the firm's own:
+ * its records at each institution, each contract at its whole value, so nothing is counted twice and the lists, their
+ * totals and the flows add up (`own` on the answer; `joint` is then the whole value of the contracts won with other
+ * winners). Around an institution the partners are how its money divides between firms: the values stay the estimated
+ * equal shares, and a count over several firms counts a contract once (sharedRows). The signals read the shares in
+ * both cases, as before. The firm's own reading waits on the first build with the rollups' columns, as every other
+ * answer does (jointRollupReady), so a firm's network and its total never disagree.
+ */
+
+/** One winner's row of a contract with several winners, with the selections it is in. */
+interface SharedRow { pid: string; cid: string; stem?: string | null; sel: boolean; per: boolean; ev: boolean }
+/**
+ * The centre institution's rows of contracts with several winners in `where` (a few thousand at most: 4.2 thousand
+ * for the institution with the most, on the local copy of 15 December 2026), on its id index. `stem`: the flow's domain.
+ */
+async function sharedRows(s: DbSql, where: Fragment, flags: { sel: Fragment; per: Fragment; ev: Fragment }, stem?: Fragment): Promise<SharedRow[]> {
+  return (await s`
+    select x.* from (
+      select d.supplier_id::text pid, d.contract_id::text cid${stem ? s`, ${stem} stem` : s``},
+             coalesce(${flags.sel}, false) sel, coalesce(${flags.per}, false) per, coalesce(${flags.ev}, false) ev
+      from ${jointRows(s)} d where ${where}
+    ) x where x.sel or x.per or x.ev
+  `) as unknown as SharedRow[];
+}
+/** How many of `rows` are beyond one per contract: what a sum of the firms' own counts holds too much. */
+function sharedExtra(rows: readonly SharedRow[], keep: (row: SharedRow) => boolean): number {
+  const contracts = new Set<string>();
+  let n = 0;
+  for (const row of rows) if (keep(row)) { n++; contracts.add(row.cid); }
+  return n - contracts.size;
+}
+
 /**
  * The official signals on the relation of each partner `p.pid` with the
  * centre (network final §3.4): a possible split of this pair, a shared
@@ -113,7 +150,7 @@ export interface RelationQuery {
 }
 
 interface PartnerRow {
-  pid: string; y0: number | null; y1: number | null; yrs: number[] | null; vr: string; vrda: string; vrct: string;
+  pid: string; y0: number | null; y1: number | null; yrs: number[] | null; vr: string; vrw: string; vrda: string; vrct: string;
   vs: string; ns: string; cs: string; vp: string; np: string; cp: string;
   eda: string; nda: string; ect: string; nct: string;
   nm: string | null; co: string | null; emp: number | null; ft: string | null; sig: string[];
@@ -129,22 +166,30 @@ interface PartnerRow {
  * indexes, summed first by partner, year, channel, several winners and the
  * three selections (a few rows per partner: a large firm's 466 thousand
  * records come down to about 40 thousand), then by partner.
+ * `whole`: the build holds a firm's own totals. Around a firm every sum is then of whole contracts, but the two the
+ * signals read (vrda, vrct: the shares); around an institution the sums stay the shares, and `vrw` is the pair at the
+ * contracts' whole value as the source states it, against the firm's own total (the firm's share of its winnings).
  */
-async function partnerRows(s: DbSql, q: RelationQuery): Promise<PartnerRow[]> {
+async function partnerRows(s: DbSql, q: RelationQuery, whole: boolean): Promise<PartnerRow[]> {
   const { ctx, dataset, focalRole, focalId } = q;
+  const own = whole && focalRole === "supplier";
+  const value: Fragment = own ? wholeValue(s, true) : s`d.closing_value`;
+  // The same in both readings: a share of the firm's winnings is not a sum to adjust.
+  const pairWhole: Fragment = !whole ? s`d.closing_value` : adjusting() ? s`coalesce(d.contract_value_full, d.closing_value_src)` : wholeValue(s, true);
+  const firmTotal: Fragment = whole ? s`ep.total_ron_split - coalesce(ep.joint_ron_part, 0) + coalesce(ep.joint_ron_full, 0)` : s`ep.total_ron_split`;
   const pid = partnerOf(s, focalRole), partnerRole = focalRole === "authority" ? "supplier" : "authority";
   const rel = andAll(s, [...rowPredicates(relationCtx(ctx)), s`${pid} is not null`]);
   const sel = selectionCond(s, ctx, dataset, { years: false, ...(q.threshold ? { threshold: q.threshold } : {}) });
   const per = selectionCond(s, ctx, dataset, { years: true, ...(q.threshold ? { threshold: q.threshold } : {}) });
   const every = q.every ? andAll(s, rowPredicates(q.every)) : s`false`;
-  const full = ctx.purchaseValueMin !== null || ctx.purchaseValueMax !== null;
+  const full = readsWhole(ctx) || whole;
   // The grouping is all in memory, on a few rows per partner: JIT would cost more than it saves (as the trend's).
   await s.unsafe("set local jit = off");
   return (await s`
     with t as (
       select ${pid} pid, substr(d.finalization_date, 1, 4) yt, d.src, d.n_winners > 1 j,
              coalesce(${sel}, false) sel, coalesce(${per}, false) per, coalesce(${every}, false) ev,
-             sum(d.closing_value) v, count(*) n
+             sum(${value}) v, sum(d.closing_value) vshare, sum(${pairWhole}) vwhole, count(*) n
       from ${relationUnion(s, full)} d
       where ${rel}
       group by 1, 2, 3, 4, 5, 6, 7
@@ -152,27 +197,27 @@ async function partnerRows(s: DbSql, q: RelationQuery): Promise<PartnerRow[]> {
       select t.*, case when t.yt ~ '^[0-9]{4}$' then t.yt::int end y from t
     ), p as (
       select pid, min(y) y0, max(y) y1, array_agg(distinct y order by y) filter (where y is not null) yrs,
-             sum(v) vr, coalesce(sum(v) filter (where src = 'da'), 0) vrda, coalesce(sum(v) filter (where src = 'contracts'), 0) vrct,
+             sum(v) vr, sum(vwhole) vrw, coalesce(sum(vshare) filter (where src = 'da'), 0) vrda, coalesce(sum(vshare) filter (where src = 'contracts'), 0) vrct,
              coalesce(sum(v) filter (where sel), 0) vs, coalesce(sum(n) filter (where sel), 0) ns, coalesce(sum(v) filter (where sel and j), 0) cs,
              coalesce(sum(v) filter (where per), 0) vp, coalesce(sum(n) filter (where per), 0) np, coalesce(sum(v) filter (where per and j), 0) cp,
              coalesce(sum(v) filter (where ev and src = 'da'), 0) eda, coalesce(sum(n) filter (where ev and src = 'da'), 0) nda,
              coalesce(sum(v) filter (where ev and src = 'contracts'), 0) ect, coalesce(sum(n) filter (where ev and src = 'contracts'), 0) nct
       from r group by pid
     )
-    select p.pid::text pid, p.y0, p.y1, p.yrs, p.vr::text, p.vrda::text, p.vrct::text, p.vs::text, p.ns, p.cs::text, p.vp::text, p.np, p.cp::text,
+    select p.pid::text pid, p.y0, p.y1, p.yrs, p.vr::text, p.vrw::text, p.vrda::text, p.vrct::text, p.vs::text, p.ns, p.cs::text, p.vp::text, p.np, p.cp::text,
            p.eda::text, p.nda, p.ect::text, p.nct,
-           ep.name_display nm, ${ownCountySql(s, partnerRole, ctx.seatColumn)} co, ep.employees emp, ep.total_ron_split::text ft,
+           ep.name_display nm, ${ownCountySql(s, partnerRole, ctx.seatColumn)} co, ep.employees emp, (${firmTotal})::text ft,
            ${relationSignals(s, focalRole, focalId)} sig
     from p
     left join marts.entity_profile ep on ep.entity_id = p.pid and ep.role = ${partnerRole}
   `) as unknown as PartnerRow[];
 }
 
-/** The streams of a selection on every channel, from the partners' sums. */
-function streamsOf(rows: readonly PartnerRow[]): NonNullable<NetworkData["streams"]> {
+/** The streams of a selection on every channel, from the partners' sums; `extra`: the contracts' rows beyond one per contract. */
+function streamsOf(rows: readonly PartnerRow[], extra = 0): NonNullable<NetworkData["streams"]> {
   return {
     da: { value: Number(sumDecimalStrings(rows.map((r) => r.eda))), count: rows.reduce((n, r) => n + Number(r.nda), 0) },
-    contracts: { value: Number(sumDecimalStrings(rows.map((r) => r.ect))), count: rows.reduce((n, r) => n + Number(r.nct), 0) },
+    contracts: { value: Number(sumDecimalStrings(rows.map((r) => r.ect))), count: rows.reduce((n, r) => n + Number(r.nct), 0) - extra },
   };
 }
 
@@ -200,14 +245,14 @@ export const NETWORK_ORDER_COMPARE = {
   years: (a: Listed, b: Listed) => b.years - a.years || byValue(a, b),
 } as const;
 
-/** One list: its totals over every partner, and the first rows of every order, by value. */
-function listOf(listed: Listed[]): NetworkListData {
+/** One list: its totals over every partner, and the first rows of every order, by value. `extra`: its rows beyond one per contract. */
+function listOf(listed: Listed[], extra = 0): NetworkListData {
   const held = new Set<string>();
   for (const compare of Object.values(NETWORK_ORDER_COMPARE)) for (const row of [...listed].sort(compare).slice(0, NETWORK_ROWS)) held.add(row.id);
   const rows: NetworkRow[] = listed.filter((row) => held.has(row.id)).sort(byValue)
     .map((row) => ({ entityId: row.id, value: Number(row.v), count: row.n, joint: Number(row.c) }));
   return {
-    partners: listed.length, value: Number(sumDecimalStrings(listed.map((row) => row.v))), count: listed.reduce((n, row) => n + row.n, 0),
+    partners: listed.length, value: Number(sumDecimalStrings(listed.map((row) => row.v))), count: listed.reduce((n, row) => n + row.n, 0) - extra,
     oneOff: listed.filter((row) => row.n === 1).length, joint: Number(sumDecimalStrings(listed.map((row) => row.c))), rows,
   };
 }
@@ -222,9 +267,16 @@ function listOf(listed: Listed[]): NetworkListData {
  * `bounded`: „Toți” from the records the question bounds (boundedNetwork).
  */
 export async function networkAnswer(s: DbSql, q: RelationQuery & { since: number; complete: number; signals: boolean; focalName: string; list: NetworkList; bounded?: boolean; watch?: NetworkWatch }): Promise<NetworkData | null> {
-  if (q.bounded) return await boundedNetwork(s, q);
-  const all = await partnerRows(s, q);
+  const whole = await jointRollupReady(s);
+  if (q.bounded) return await boundedNetwork(s, q, whole);
+  const all = await partnerRows(s, q, whole);
   const rows = q.signals ? all.filter((row) => row.sig.length > 0) : all;
+  // Around an institution a contract with several winners is a row of each of them: counted once in a list's records.
+  const shared = q.focalRole === "authority" && q.dataset !== "da" ? await sharedRows(s, andAll(s, [...rowPredicates(relationCtx(q.ctx)), s`d.supplier_id is not null`]), {
+    sel: selectionCond(s, q.ctx, q.dataset, { years: false, ...(q.threshold ? { threshold: q.threshold } : {}) }),
+    per: selectionCond(s, q.ctx, q.dataset, { years: true, ...(q.threshold ? { threshold: q.threshold } : {}) }),
+    ev: q.every ? andAll(s, rowPredicates(q.every)) : s`false`,
+  }) : [];
   const lists: Record<NetworkList, Listed[]> = { all: [], new: [], continuing: [], gone: [] };
   let lastNew: number | null = null;
   for (const row of rows) {
@@ -249,12 +301,15 @@ export async function networkAnswer(s: DbSql, q: RelationQuery & { since: number
   }
   // A watch's fixed partners may have no record left in the selection: an empty group, never a missing relation.
   if (!(watch?.fixed && group) && !NETWORK_LISTS.some((list) => lists[list].length)) return null;
-  const data = Object.fromEntries(NETWORK_LISTS.map((list) => [list, listOf(lists[list])])) as Record<NetworkList, NetworkListData>;
+  const listed = new Set(rows.map((row) => row.pid));
+  const extraOf = (list: NetworkList, ids: ReadonlySet<string>) => shared.length ? sharedExtra(shared, (row) => ids.has(row.pid) && (list === "all" ? row.per : row.sel)) : 0;
+  const data = Object.fromEntries(NETWORK_LISTS.map((list) => [list, listOf(lists[list], extraOf(list, new Set(lists[list].map((row) => row.id))))])) as Record<NetworkList, NetworkListData>;
   const held = new Set(NETWORK_LISTS.flatMap((list) => data[list].rows.map((row) => row.entityId)));
   const partners: Record<string, NetworkPartner> = {};
   for (const row of rows) {
     if (!held.has(row.pid)) continue;
-    const firmTotal = row.ft === null ? 0 : Number(row.ft), share = firmTotal > 0 ? Number(row.vr) / firmTotal : 0;
+    // The firm's share of its winnings: the pair against the firm's total, both its own (whole contracts) once the build holds them.
+    const firmTotal = row.ft === null ? 0 : Number(row.ft), share = firmTotal > 0 ? Number(whole ? row.vrw : row.vr) / firmTotal : 0;
     const dependent = row.sig.includes("da_dependence") || row.sig.includes("award_dependence");
     partners[row.pid] = {
       entityId: row.pid, name: row.nm ?? "?", county: row.co, employees: row.emp,
@@ -265,7 +320,9 @@ export async function networkAnswer(s: DbSql, q: RelationQuery & { since: number
   }
   return {
     block: "network", focal: { entityId: q.focalId, name: q.focalName, role: q.focalRole }, since: q.since, complete: q.complete, list: q.list,
-    lists: data, partners, lastNew, ...(q.every ? { streams: streamsOf(rows) } : {}),
+    ...(whole && q.focalRole === "supplier" ? { own: true as const } : {}),
+    lists: data, partners, lastNew,
+    ...(q.every ? { streams: streamsOf(rows, shared.length ? sharedExtra(shared, (row) => row.ev && (!q.signals || listed.has(row.pid))) : 0) } : {}),
     ...(watch?.fixed && group ? { members: { list: group, frozen: watch.fixed.frozen, frozenAt: watch.fixed.frozenAt } } : {}),
   };
 }
@@ -282,21 +339,24 @@ export async function networkAnswer(s: DbSql, q: RelationQuery & { since: number
  * (`relation: "pending"`) and the screen asks part=network once it is drawn
  * (network-facts.ts), never before the answer.
  */
-async function boundedNetwork(s: DbSql, q: RelationQuery & { since: number; complete: number; focalName: string }): Promise<NetworkData | null> {
+async function boundedNetwork(s: DbSql, q: RelationQuery & { since: number; complete: number; focalName: string }, whole: boolean): Promise<NetworkData | null> {
   const { ctx, dataset, focalRole } = q;
   const pid = partnerOf(s, focalRole), partnerRole = focalRole === "authority" ? "supplier" : "authority";
   const per = selectionCond(s, ctx, dataset, { years: true, ...(q.threshold ? { threshold: q.threshold } : {}) });
-  const full = ctx.purchaseValueMin !== null || ctx.purchaseValueMax !== null;
+  const own = whole && focalRole === "supplier";
+  const full = readsWhole(ctx) || own;
+  const value: Fragment = own ? wholeValue(s, true) : s`d.closing_value`;
   const rows = (await s`
-    select ${pid}::text pid, coalesce(sum(d.closing_value), 0)::text v, count(*) n,
-           coalesce(sum(d.closing_value) filter (where d.n_winners > 1), 0)::text c
+    select ${pid}::text pid, coalesce(sum(${value}), 0)::text v, count(*) n,
+           coalesce(sum(${value}) filter (where d.n_winners > 1), 0)::text c
     from ${relationUnion(s, full)} d
     where ${per} and ${pid} is not null
     group by 1
   `) as unknown as { pid: string; v: string; n: string; c: string }[];
   if (!rows.length) return null;
   // The order by years waits on the relation's years: until then it is the order by value (byValue breaks the ties).
-  const all = listOf(rows.map((row) => ({ id: row.pid, v: row.v, n: Number(row.n), c: row.c, years: 0 })));
+  const shared = focalRole === "authority" && dataset !== "da" ? await sharedRows(s, s`${per} and d.supplier_id is not null`, { sel: s`false`, per: s`true`, ev: s`false` }) : [];
+  const all = listOf(rows.map((row) => ({ id: row.pid, v: row.v, n: Number(row.n), c: row.c, years: 0 })), sharedExtra(shared, () => true));
   const held = all.rows.map((row) => row.entityId);
   const profiles = (await s`
     select ep.entity_id::text pid, ep.name_display nm, ${ownCountySql(s, partnerRole, ctx.seatColumn)} co, ep.employees emp
@@ -311,6 +371,7 @@ async function boundedNetwork(s: DbSql, q: RelationQuery & { since: number; comp
   const none: NetworkListData = { partners: 0, value: 0, count: 0, oneOff: 0, joint: 0, rows: [] };
   return {
     block: "network", focal: { entityId: q.focalId, name: q.focalName, role: focalRole }, since: q.since, complete: q.complete, list: "all",
+    ...(own ? { own: true as const } : {}),
     lists: { all, new: none, continuing: none, gone: none }, partners, lastNew: null, relation: "pending",
   };
 }
@@ -329,7 +390,7 @@ export async function unknownSeatPartners(s: DbSql, q: RelationQuery & { list: N
   const seat = seatOf(s, ctx.seatColumn);
   const [row] = (await s`
     select count(*)::int n from (
-      select distinct d.supplier_id id from ${relationUnion(s, ctx.purchaseValueMin !== null || ctx.purchaseValueMax !== null)} d where ${rel} and ${sel}
+      select distinct d.supplier_id id from ${relationUnion(s, readsWhole(ctx))} d where ${rel} and ${sel}
     ) p
     left join marts.entity_profile ep on ep.entity_id = p.id and ep.role = 'supplier'
     where ep.entity_id is null or (${seat.romanian} and ${seat.county} is null)
@@ -368,7 +429,7 @@ export function networkMembersList(s: DbSql, q: RelationQuery & { group: Network
       select ${pid} pid, min(${yearOf(s)}) y0, max(${yearOf(s)}) y1,
              coalesce(sum(d.closing_value) filter (where d.src = 'da'), 0) vrda, coalesce(sum(d.closing_value) filter (where d.src = 'contracts'), 0) vrct,
              count(*) filter (where coalesce(${sel}, false)) ns
-      from ${relationUnion(s, q.ctx.purchaseValueMin !== null || q.ctx.purchaseValueMax !== null)} d
+      from ${relationUnion(s, readsWhole(q.ctx))} d
       where ${rel}
       group by 1
     ) p
@@ -417,10 +478,13 @@ async function domainNames(s: DbSql, stems: readonly string[]): Promise<Map<stri
  * rest of each side as one node, every flow between them, the value from
  * contracts with several winners and, with an institution in the centre, the
  * firms each partner shares those contracts with. Null when the selection is
- * empty.
+ * empty. Around a firm the flows are its own records at their whole value (`own`); around an institution they are the
+ * shares, and every count over several firms (the totals, a domain, the rest of the firms) counts a contract once.
  */
 export async function sankeyAnswer(s: DbSql, q: RelationQuery & { focalName: string; prefixes: readonly string[] }): Promise<SankeyData | null> {
   const { ctx, dataset, focalRole, focalId } = q;
+  const own = focalRole === "supplier" && await jointRollupReady(s);
+  const value: Fragment = own ? wholeValue(s, true) : s`d.closing_value`;
   const pid = partnerOf(s, focalRole), partnerRole = focalRole === "authority" ? "supplier" : "authority";
   const { stem, stemLen } = sankeyStem(s, q.prefixes);
   const sel = selectionCond(s, ctx, dataset, { years: true, ...(q.threshold ? { threshold: q.threshold } : {}) });
@@ -431,12 +495,12 @@ export async function sankeyAnswer(s: DbSql, q: RelationQuery & { focalName: str
   const scope: Fragment[] = shares ? rowPredicates(shares) : rowPredicates(ctx);
   if (!shares && dataset !== "all") scope.push(s`d.src = ${dataset}`);
   const where = andAll(s, [...scope, s`${pid} is not null`, s`d.cpv_code is not null`]);
-  const full = ctx.purchaseValueMin !== null || ctx.purchaseValueMax !== null;
+  const full = readsWhole(ctx) || own;
   const rows = (await s`
     select x.pid::text pid, x.stem, x.src, coalesce(sum(x.v) filter (where x.sel), 0)::text v, count(*) filter (where x.sel) n,
            coalesce(sum(x.v) filter (where x.sel and x.nw > 1), 0)::text c, coalesce(sum(x.v), 0)::text ev, count(*) en
     from (
-      select ${pid} pid, ${stem} stem, d.src, d.closing_value v, d.n_winners nw, coalesce(${sel}, false) sel
+      select ${pid} pid, ${stem} stem, d.src, ${value} v, d.n_winners nw, coalesce(${sel}, false) sel
       from ${relationUnion(s, full)} d where ${where}
     ) x
     where x.stem is not null
@@ -444,6 +508,10 @@ export async function sankeyAnswer(s: DbSql, q: RelationQuery & { focalName: str
   `) as unknown as FlowRow[];
   const selected = rows.filter((row) => Number(row.n) > 0);
   if (!selected.length) return null;
+  // Around an institution: the rows of its contracts with several winners, to count each contract once across firms.
+  const winnerRows = focalRole === "authority" && dataset !== "da"
+    ? (await sharedRows(s, where, { sel, per: s`false`, ev: s`true` }, stem)).filter((row) => row.stem !== null && row.stem !== undefined) : [];
+  const extra = (keep: (row: SharedRow) => boolean) => winnerRows.length ? sharedExtra(winnerRows, keep) : 0;
   // Each partner and each domain over the whole selection.
   const partnerSums = new Map<string, { v: string[]; n: number; c: string[]; stems: Set<string> }>();
   const domainSums = new Map<string, { v: string[]; n: number; partners: Set<string>; src: "da" | "contracts" }>();
@@ -465,7 +533,7 @@ export async function sankeyAnswer(s: DbSql, q: RelationQuery & { focalName: str
       where ep.entity_id = any(${s.array([...topPartners])}::bigint[]) and ep.role = ${partnerRole}` as unknown as Promise<{ id: string; nm: string | null }[]>,
     domainNames(s, [...topDomains]),
     focalRole === "authority" ? jointWith(s, sel, focalId, partnerRank.slice(0, SANKEY_PARTNERS).filter((p) => Number(sumDecimalStrings(p.at.c)) > 0).map((p) => p.key), full)
-      : Promise.resolve(new Map<string, { names: string[]; more: number }>()),
+      : Promise.resolve(new Map<string, { names: string[]; ids: string[]; more: number }>()),
   ]);
   const nameOf = new Map(names.map((r) => [r.id, r.nm ?? "?"]));
   const flows = new Map<string, SankeyFlow & { vs: string[] }>();
@@ -479,40 +547,65 @@ export async function sankeyAnswer(s: DbSql, q: RelationQuery & { focalName: str
     flow.vs.push(row.v); flow.count += Number(row.n);
     flows.set(key, flow);
   }
+  const categoryOf = (row: SharedRow) => topDomains.has(row.stem!) ? row.stem! : SANKEY_REST;
+  // The rest of the firms is several firms: its flows count a contract once (a firm's own flow is its own contracts).
+  for (const flow of flows.values()) if (flow.partnerId === SANKEY_REST)
+    flow.count -= extra((row) => row.sel && !topPartners.has(row.pid) && categoryOf(row) === flow.categoryCode);
+  // The screen shows the first 6, 10 or 15 partners and folds the others into the rest: that node's records, and
+  // those of its flows, with each contract once, for every length that leaves a rest (sankey-answer.ts).
+  const order = partnerRank.map((p) => p.key);
+  const rest: NonNullable<SankeyData["rest"]> = {};
+  if (winnerRows.length) for (const shown of SANKEY_SHOWN) {
+    if (order.length <= shown) continue;
+    const kept = new Set(order.slice(0, shown));
+    const counts: Record<string, number> = {};
+    let count = 0;
+    for (const row of selected) if (!kept.has(row.pid)) {
+      const category = topDomains.has(row.stem) ? row.stem : SANKEY_REST;
+      counts[category] = (counts[category] ?? 0) + Number(row.n); count += Number(row.n);
+    }
+    for (const category of Object.keys(counts)) counts[category]! -= extra((row) => row.sel && !kept.has(row.pid) && categoryOf(row) === category);
+    rest[shown] = { count: count - extra((row) => row.sel && !kept.has(row.pid)), flows: counts };
+  }
   const partners: SankeyPartner[] = partnerRank.slice(0, SANKEY_PARTNERS).map(({ key, at, value }) => {
     const joint = shared.get(key);
     return {
       entityId: key, name: nameOf.get(key) ?? "?", value: Number(value), count: at.n, domains: at.stems.size, joint: Number(sumDecimalStrings(at.c)),
-      ...(joint ? { with: joint.names, withMore: joint.more } : {}),
+      ...(joint ? { with: joint.names, withIds: joint.ids, withMore: joint.more } : {}),
     };
   });
-  const domains: SankeyDomain[] = domainRank.slice(0, SANKEY_DOMAINS).map(({ key, at, value }) => ({
-    code: key, name: cpvNames.get(key) ?? null, value: Number(value), count: at.n, partners: at.partners.size,
-    // A domain of one record says which it is, a contract or a direct acquisition (its only row is the one grouped).
-    ...(at.n === 1 ? { single: at.src } : {}),
-  }));
+  const domains: SankeyDomain[] = domainRank.slice(0, SANKEY_DOMAINS).map(({ key, at, value }) => {
+    const count = at.n - extra((row) => row.sel && row.stem === key);
+    return {
+      code: key, name: cpvNames.get(key) ?? null, value: Number(value), count, partners: at.partners.size,
+      // A domain of one record says which it is, a contract or a direct acquisition (a contract of several winners is one record).
+      ...(count === 1 ? { single: at.src } : {}),
+    };
+  });
   return {
     block: "sankey", focal: { entityId: focalId, name: q.focalName, role: focalRole },
+    ...(own ? { own: true as const } : {}),
     flows: [...flows.values()].map(({ vs, ...flow }) => ({ ...flow, value: Number(sumDecimalStrings(vs)) }))
       .sort((a, b) => b.value - a.value || (a.partnerId < b.partnerId ? -1 : a.partnerId > b.partnerId ? 1 : a.categoryCode < b.categoryCode ? -1 : 1)),
     partners, domains,
     totals: {
-      value: Number(sumDecimalStrings(selected.map((row) => row.v))), count: selected.reduce((n, row) => n + Number(row.n), 0),
+      value: Number(sumDecimalStrings(selected.map((row) => row.v))), count: selected.reduce((n, row) => n + Number(row.n), 0) - extra((row) => row.sel),
       partners: partnerSums.size, domains: domainSums.size,
     },
     stemLen, joint: Number(sumDecimalStrings(selected.map((row) => row.c))),
+    ...(Object.keys(rest).length ? { rest } : {}),
     ...(shares ? { streams: {
       da: { value: Number(sumDecimalStrings(rows.filter((r) => r.src === "da").map((r) => r.ev))), count: rows.filter((r) => r.src === "da").reduce((n, r) => n + Number(r.en), 0) },
-      contracts: { value: Number(sumDecimalStrings(rows.filter((r) => r.src === "contracts").map((r) => r.ev))), count: rows.filter((r) => r.src === "contracts").reduce((n, r) => n + Number(r.en), 0) },
+      contracts: { value: Number(sumDecimalStrings(rows.filter((r) => r.src === "contracts").map((r) => r.ev))), count: rows.filter((r) => r.src === "contracts").reduce((n, r) => n + Number(r.en), 0) - extra((row) => row.ev) },
     } } : {}),
   };
 }
 
 /** The firms that won the selection's contracts together with each partner (final sankey §3.10): the three most frequent by name, and how many more. */
-async function jointWith(s: DbSql, sel: Fragment, focalId: string, partnerIds: readonly string[], full: boolean): Promise<Map<string, { names: string[]; more: number }>> {
+async function jointWith(s: DbSql, sel: Fragment, focalId: string, partnerIds: readonly string[], full: boolean): Promise<Map<string, { names: string[]; ids: string[]; more: number }>> {
   if (!partnerIds.length) return new Map();
   const rows = (await s`
-    select x.pid::text pid, coalesce(ep.name_display, o.supplier_name, '?') nm, count(distinct x.cid) k
+    select x.pid::text pid, coalesce(ep.name_display, o.supplier_name, '?') nm, count(distinct x.cid) k, min(o.supplier_id)::text oid
     from (
       select d.supplier_id pid, d.contract_id cid from ${relationUnion(s, full)} d
       where ${sel} and d.authority_id = ${focalId} and d.src = 'contracts' and d.n_winners > 1
@@ -522,11 +615,11 @@ async function jointWith(s: DbSql, sel: Fragment, focalId: string, partnerIds: r
     left join marts.entity_profile ep on ep.entity_id = o.supplier_id and ep.role = 'supplier'
     group by 1, 2
     order by 1, 3 desc, 2
-  `) as unknown as { pid: string; nm: string; k: string }[];
-  const out = new Map<string, { names: string[]; more: number }>();
+  `) as unknown as { pid: string; nm: string; k: string; oid: string }[];
+  const out = new Map<string, { names: string[]; ids: string[]; more: number }>();
   for (const row of rows) {
-    const at = out.get(row.pid) ?? { names: [], more: 0 };
-    if (at.names.length < 3) at.names.push(row.nm); else at.more++;
+    const at = out.get(row.pid) ?? { names: [], ids: [], more: 0 };
+    if (at.names.length < 3) { at.names.push(row.nm); at.ids.push(row.oid); } else at.more++;
     out.set(row.pid, at);
   }
   return out;

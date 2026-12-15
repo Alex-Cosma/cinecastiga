@@ -12,6 +12,7 @@ import type { KitTip } from "../builder/kit-types";
 import { useAnswerFact } from "./use-answer-fact";
 import { G, Ghost } from "../../../components/ghost/Ghost";
 import { useChartMotion } from "./chart-motion";
+import { EstimateMark } from "./TotalLine";
 
 /*
  * „Din care” under a total (plan §4.1, final stat §3.7): the same total by the
@@ -118,8 +119,13 @@ export function MixGhost() {
   </Ghost>;
 }
 
-/** `adjusted`: the total above is shown at the base year's prices (lib/sum-mode.ts); the composition follows it where it has that reading. */
-export default function StatMix({ spec, onOnly, adjusted = false }: { spec: AskSpec; onOnly: (next: AskSpec, words: string) => void; adjusted?: boolean }) {
+/**
+ * `adjusted`: the total above is shown at the base year's prices (lib/sum-mode.ts); the composition follows it where it has that reading.
+ * `estimated`: the selection keeps records by something of the firm (its seat or size, a person's firms): the rows
+ * divide the kept firms' equal shares of the contracts with several winners, so they are marked as an estimate
+ * (lib/ask/caveat-kinds.ts). One firm's own total and its rows hold its contracts whole: no mark.
+ */
+export default function StatMix({ spec, onOnly, adjusted = false, estimated = false }: { spec: AskSpec; onOnly: (next: AskSpec, words: string) => void; adjusted?: boolean; estimated?: boolean }) {
   const fact = useAnswerFact(spec, "mix", undefined, adjusted);
   const base = useId();
   const [chosen, setChosen] = useState<MixTab | null>(null);
@@ -144,6 +150,7 @@ export default function StatMix({ spec, onOnly, adjusted = false }: { spec: AskS
       <span className="qb-mix-head">Din care</span>
       {tabs.length === 1 && <span className="qb-mix-head">· {TABS[tab]}</span>}
       <HelpTip tip={TIPS[tab]} />
+      {estimated && <EstimateMark />}
       {tabs.length > 1 && <Segmented label="Din care" mode="tabs" size="sm" value={tab} onChange={(value) => setChosen(value as MixTab)}
         options={tabs.map((t) => ({ value: t, label: TABS[t], controls: `${base}-p` }))} />}
     </div>

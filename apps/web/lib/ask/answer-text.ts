@@ -5,6 +5,7 @@
  */
 import { formatRon } from "../format";
 import { roCount } from "../ro-count";
+import { WITH_OTHERS } from "../consortium";
 
 const pct1 = new Intl.NumberFormat("ro-RO", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const pct0 = new Intl.NumberFormat("ro-RO", { maximumFractionDigits: 0 });
@@ -81,17 +82,44 @@ export function entityNoun(dim: string | undefined, n: number): string {
 }
 
 /**
+ * A firm's own total in its two parts (owner, 15 December 2026): what it won alone and, at the contracts' whole value,
+ * what it won with other winners. Null for a number that does not carry the second part (`joint`): a sum of shares,
+ * drawn as before (an institution's or a county's total, an answer stored before the change).
+ */
+export function ownParts(row: { value: number; joint?: number | undefined }): { alone: number; joint: number } | null {
+  if (row.joint === undefined) return null;
+  const joint = Math.min(Math.max(0, row.joint), Math.max(0, row.value));
+  return { alone: Math.max(0, row.value - joint), joint };
+}
+
+/** The rows of a list are firms' own totals: they share contracts, so they are not parts of one whole. */
+export function ownRows(rows: readonly { joint?: number | undefined }[]): boolean {
+  return rows.some((row) => row.joint !== undefined);
+}
+
+/** The two parts in a tip's lines („Singură: 6,1 mld. lei” / „Cu alți câștigători: 20,9 mld. lei”); a part of 0 is left out. */
+export function ownLines(parts: { alone: number; joint: number }, format: (value: number) => string = formatRon): string {
+  return [...(parts.alone > 0 ? [`Singură: ${format(parts.alone)}`] : []), ...(parts.joint > 0 ? [`${WITH_OTHERS.charAt(0).toLocaleUpperCase("ro-RO")}${WITH_OTHERS.slice(1)}: ${format(parts.joint)}`] : [])].join("\n");
+}
+
+/** The same on one line: „singură 6,1 mld. lei · cu alți câștigători 20,9 mld. lei”. */
+export function ownWords(parts: { alone: number; joint: number }, format: (value: number) => string = formatRon): string {
+  return [...(parts.alone > 0 ? [`singură ${format(parts.alone)}`] : []), ...(parts.joint > 0 ? [`${WITH_OTHERS} ${format(parts.joint)}`] : [])].join(" · ");
+}
+
+/**
  * The ranking's last row: everything after the shown entities. Null when the
  * total is unknown, nothing is left, or the numbers do not reconcile (never a
- * negative or invented rest).
+ * negative or invented rest). Null too on firms' own totals: a contract with several winners is whole in each of
+ * them, so the selection's value less the rows shown is not what the other firms won.
  */
 export function rankingRest(
-  rows: { value: number; count: number }[],
+  rows: { value: number; count: number; joint?: number | undefined }[],
   totals: RankingTotals | undefined,
   /** The whole the share is of, when the list is narrower than it (F3: a band of CÂȘTIGĂTORII); `totals` otherwise. */
   over?: RankingTotals | undefined,
 ): { entities: number; value: number; count: number; share: number } | null {
-  if (!totals || totals.value <= 0) return null;
+  if (!totals || totals.value <= 0 || ownRows(rows)) return null;
   const shownValue = rows.reduce((sum, r) => sum + r.value, 0);
   const shownCount = rows.reduce((sum, r) => sum + r.count, 0);
   const entities = totals.entities - rows.length;

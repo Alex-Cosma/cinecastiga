@@ -3,8 +3,8 @@ import { randomUUID } from "node:crypto";
 import { canonicalEntityId, createDb, MonitoringRefreshUnavailableError, withMonitoringSnapshot, type DbSql } from "@seap/db";
 import { getInvestigationAccess, isWorkspaceId, withInvestigationAccess } from "./investigation-access";
 import { openPersonKey } from "./person-token";
-import type { CaptureRequest, CaptureSummary, CaptureStatus, FrozenRecord } from "./evidence-captures-shared";
-import { contractSnapshot, freezeRow, validateCaptureRequest } from "./evidence-capture-input";
+import type { CaptureRequest, CaptureRowBasis, CaptureSummary, CaptureStatus, FrozenRecord } from "./evidence-captures-shared";
+import { contractRecords, contractSnapshot, freezeRow, validateCaptureRequest } from "./evidence-capture-input";
 import { ground } from "./ask/ground";
 import { runRows, runSpec } from "./ask/compile";
 import { scatterWithFacts } from "./ask/scatter";
@@ -17,6 +17,7 @@ import { entityCaptureSpec, personCaptureSpec } from "./ask/site-links";
 import { localityScopeError } from "./ask/question-ui";
 import { readCoverage } from "./coverage";
 import { readSignalEvidence } from "./signal-evidence";
+import { firmOwnTotals, FIRM_TOTALS_BASIS } from "./firm-own-totals";
 import { bindRadiografiePattern, readRadiografieEvidence, requireRadiografiePattern, RadiografieIdentityError, validateRadiografieSelection } from "./radiografie-evidence";
 import { readContractEvidence, readDaEvidence, type SourceEvidence } from "./source-evidence";
 import { bindConnectionEvidence, connectionEvidenceError, withConnectionEvidence } from "./connection-evidence";
@@ -25,9 +26,9 @@ import { bindPeerEvidence, peerCaptureFingerprint, peerEvidenceError, peerEviden
 const globalDb = globalThis as unknown as { __evidenceCaptureSql?: DbSql };
 export const captureDatabase = () => globalDb.__evidenceCaptureSql ??= createDb().sql;
 export const CAPTURE_METHODOLOGY = {
-  version: "frozen-evidence-1", riskVersion: null, // Stored captures name the actual published risk methodology below.
+  version: "frozen-evidence-2", riskVersion: null, // Stored captures name the actual published risk methodology below.
   values: "Valori înregistrate în surse, nu plăți verificate. Sumele exacte sunt șiruri zecimale.",
-  contracts: "Rândurile contractelor reprezintă cotele canonice ale furnizorilor; valoarea integrală a contractului rămâne separată și nu se adună pentru fiecare membru al consorțiului.",
+  contracts: "Un rând de contract este contractul, la valoarea lui întreagă, cu toți câștigătorii numiți: SEAP nu publică partea fiecăruia. La dovezile unui semnal și la membrii unei comparații, un contract cu mai mulți câștigători apare cu partea egală estimată a fiecăruia, cum o folosește calculul; metadatele capturii spun care dintre cele două (rowBasis).",
   completeness: "O captură completă conține toate rândurile selecției efective. O eroare anulează toate rândurile versiunii; nu se publică un eșantion ca rezultat complet.",
   sources: "Datele normalizate și linkurile originale sunt incluse; paginile externe și documentele lor nu sunt arhivate în acest pachet.",
   risk: "Semnalele statistice sunt piste de verificare, nu dovezi de nereguli. Riscul (0–100%) nu este o probabilitate de corupție.",
@@ -146,21 +147,60 @@ async function persistRecords(q: DbSql, captureId: string, records: FrozenRecord
   }
 }
 
-/** SQL-to-SQL copy: no page limit, JS row buffer or client-provided amounts. */
-async function persistQueryRows(q: DbSql, captureId: string, source: ReturnType<DbSql>) {
-  await q`insert into app.evidence_capture_rows(capture_id,row_no,record,value_exact)
-    select ${captureId},row_number() over(),jsonb_build_object(
-      'daCode',r.da_code,'date',left(r.finalization_date,10),
-      'authorityId',r.authority_id::text,'authority',r.authority_name,
-      'supplierId',r.supplier_id::text,'supplier',r.supplier_name,'county',r.county,
-      'cpvCode',r.cpv_code,'cpvName',r.cpv_name,'valueExact',r.closing_value::text,
-      'src',r.src,'refId',case when r.src='contracts' then c.ca_notice_contract_id::text else r.ref_id::text end,'contractInternalId',case when r.src='contracts' then r.ref_id::text else null end,'caNoticeId',r.ca_notice_id::text,'tedPubnum',r.ted_pubnum,
-      'state',r.state,'nWinners',r.n_winners,'contractValueFull',r.contract_value_full::text,
-      'valueSuspect',coalesce(r.value_suspect,false),
-      'sourceUrl',case when r.src='da' and r.ref_id is not null then 'https://e-licitatie.ro/pub/direct-acquisition/view/'||r.ref_id::text
-        when r.src='contracts' and r.ca_notice_id is not null then 'https://e-licitatie.ro/pub/notices/ca-notices/view-c/'||r.ca_notice_id::text else null end,
-      'tedUrl',case when r.ted_pubnum ~ '^[0-9-]+$' then 'https://ted.europa.eu/en/notice/-/detail/'||r.ted_pubnum else null end
-    ),r.closing_value::numeric from (${source}) r left join core.contracts c on r.src='contracts' and c.id=r.ref_id`;
+/** The selection's rows as they were handed over: how many, and their two sums (the shares, the whole values). */
+interface SelectionFigures { rows: number; shares: string; whole: string }
+/**
+ * How the selection's rows are kept:
+ *   "contract"  a contract once, whichever of its winners the selection holds (the records of a question, an entity,
+ *               a person's firms);
+ *   "party"     every row handed over, each a pair's own record of the contract (a documented connection);
+ *   "share"     every row handed over, at the winner's estimated share, as before 15 December 2026 (a comparison's
+ *               members, whose sums are checked member by member).
+ * In the first two a contract's row holds its whole value and names all its winners, read from the marts by the
+ * contract. SQL-to-SQL copy: no page limit, JS row buffer or client-provided amounts.
+ */
+async function persistQueryRows(q: DbSql, captureId: string, source: ReturnType<DbSql>, keep: "contract" | "party" | "share"): Promise<SelectionFigures> {
+  const whole = keep !== "share";
+  // The winner's share where the selection hands it beside the record's whole value (`share_value`, Întreabă from 15
+  // December 2026); a selection without that column hands the share as the row's value.
+  const share = q`coalesce(to_jsonb(r)->>'share_value',r.closing_value::text)`;
+  const [figures] = await q`with selection as materialized (select r.* from (${source}) r),
+    kept as (
+      insert into app.evidence_capture_rows(capture_id,row_no,record,value_exact)
+      select ${captureId},row_number() over(),jsonb_build_object(
+        'daCode',r.da_code,'date',left(r.finalization_date,10),
+        'authorityId',r.authority_id::text,'authority',r.authority_name,
+        'supplierId',r.supplier_id::text,'supplier',r.supplier_name,'county',r.county,
+        'cpvCode',r.cpv_code,'cpvName',r.cpv_name,'valueExact',${whole ? q`coalesce(r.contract_value_full::text,r.closing_value::text)` : share},
+        'src',r.src,'refId',case when r.src='contracts' then c.ca_notice_contract_id::text else r.ref_id::text end,'contractInternalId',case when r.src='contracts' then r.ref_id::text else null end,'caNoticeId',r.ca_notice_id::text,'tedPubnum',r.ted_pubnum,
+        'state',r.state,'nWinners',r.n_winners,'contractValueFull',r.contract_value_full::text,
+        'valueSuspect',coalesce(r.value_suspect,false),
+        'sourceUrl',case when r.src='da' and r.ref_id is not null then 'https://e-licitatie.ro/pub/direct-acquisition/view/'||r.ref_id::text
+          when r.src='contracts' and r.ca_notice_id is not null then 'https://e-licitatie.ro/pub/notices/ca-notices/view-c/'||r.ca_notice_id::text else null end,
+        'tedUrl',case when r.ted_pubnum ~ '^[0-9-]+$' then 'https://ted.europa.eu/en/notice/-/detail/'||r.ted_pubnum else null end
+      )||${whole ? q`case when r.src='contracts' then jsonb_build_object('valueBasis','contract')||case when joint.winners is null then '{}'::jsonb else jsonb_build_object('winners',joint.winners) end else '{}'::jsonb end` : q`'{}'::jsonb`},
+      ${whole ? q`coalesce(r.contract_value_full::numeric,r.closing_value::numeric)` : q`(${share})::numeric`}
+      from (select s.*,row_number() over(partition by s.src,s.ref_id order by s.supplier_id nulls last) member_no from selection s) r
+      left join core.contracts c on r.src='contracts' and c.id=r.ref_id
+      left join lateral(select jsonb_agg(jsonb_build_object('id',t.supplier_id::text,'name',t.supplier_name) order by t.supplier_name,t.supplier_id) winners
+        from marts.contract_transactions t where t.contract_id=r.ref_id) joint on ${whole} and r.src='contracts' and r.n_winners>1
+      where ${keep === "contract" ? q`r.member_no=1` : q`true`}
+      returning 1)
+    select (select count(*) from selection)::int "rows",(select trim_scale(coalesce(sum(closing_value::numeric),0)) from selection)::text shares,
+      (select trim_scale(coalesce(sum(coalesce(contract_value_full::numeric,closing_value::numeric)),0)) from selection)::text whole,(select count(*) from kept)::int kept`;
+  return { rows: Number(figures!.rows), shares: String(figures!.shares), whole: String(figures!.whole) };
+}
+
+/**
+ * The rows handed over are the whole selection: as many as the selection counts, their sum the selection's (of the
+ * shares, or of the whole values where its records are contracts). What a capture then states is counted from the
+ * rows it kept.
+ */
+async function keptFigures(q: DbSql, captureId: string, selected: SelectionFigures | null, sources: { total: number; value: string }) {
+  const [same] = selected ? await q`select ${selected.shares}::numeric=${sources.value}::numeric or ${selected.whole}::numeric=${sources.value}::numeric ok` : [];
+  if (!selected || selected.rows !== sources.total || !same?.ok) throw new CaptureError("Captura nu corespunde selecției complete. Nu am salvat o listă parțială.");
+  const [kept] = await q`select count(*)::int n,trim_scale(coalesce(sum(value_exact),0))::text total from app.evidence_capture_rows where capture_id=${captureId}`;
+  return { expectedRows: Number(kept!.n), expectedTotal: String(kept!.total) };
 }
 
 /** `entities`: names of the ids the spec's population lists (an entity capture), for its pills and notes. */
@@ -179,12 +219,19 @@ async function queryCapture(q: DbSql, captureId: string, spec: AskSpec, request:
   if ("error" in ran) throw new CaptureError(ran.error);
   // scatter-2: the frozen list keeps the records behind each signal and the rates' shares the screen asks afterwards.
   const answer = ran.data.block === "scatter" && "scatter" in ran.data ? { ...ran, data: { ...ran.data, scatter: await scatterWithFacts(database, ran.data.scatter) } } : ran;
+  let selected: SelectionFigures | null = null;
   const sources = await runRows(database, spec, grounding, 0, { ...options, ...(entities ? { entities } : {}),
-    capture: { persist: (database, query) => persistQueryRows(database, captureId, query) } });
+    capture: { persist: async (database, query) => { selected = await persistQueryRows(database, captureId, query, connection ? "party" : "contract"); } } });
   if ("error" in sources) throw new CaptureError(sources.error);
-  const connectionSourceCounts = connection ? await q`select record->>'authorityId' "authorityId",record->>'supplierId' "supplierId",
-    count(*)::int "rowCount",trim_scale(sum(value_exact))::text "totalExact" from app.evidence_capture_rows
-    where capture_id=${captureId} group by record->>'authorityId',record->>'supplierId'` : [];
+  const kept = await keptFigures(q, captureId, selected, sources);
+  // A pair's sources are the kept records the firm is a winner of: the row's own firm, or one of the winners a
+  // contract kept once lists (two firms of a route can have won the same contract of their common buyer).
+  const connectionSourceCounts = connection ? await q`select pair.authority "authorityId",pair.supplier "supplierId",
+    count(r.row_no)::int "rowCount",trim_scale(sum(r.value_exact))::text "totalExact"
+    from jsonb_to_recordset(${json(connection.context.pairs.map(pair => ({ authority: pair.authority.id, supplier: pair.supplier.id })))}::jsonb) pair(authority text,supplier text)
+    left join app.evidence_capture_rows r on r.capture_id=${captureId} and r.record->>'authorityId'=pair.authority
+      and (r.record->>'supplierId'=pair.supplier or exists(select 1 from jsonb_array_elements(coalesce(r.record->'winners','[]'::jsonb)) w where w->>'id'=pair.supplier))
+    group by pair.authority,pair.supplier` : [];
   const connectionSources = connection?.context.pairs.map(pair => {
     const source = connectionSourceCounts.find(row => row.authorityId === pair.authority.id && row.supplierId === pair.supplier.id);
     return { authorityId: pair.authority.id, supplierId: pair.supplier.id, rowCount: Number(source?.rowCount ?? 0),
@@ -197,7 +244,7 @@ async function queryCapture(q: DbSql, captureId: string, spec: AskSpec, request:
     evidenceOptions: { search: request.options.search, state: request.options.state, stream: request.options.stream },
     grounding, effectiveSpec: spec, sources: sourceMetadata, warnings: [...answer.caveats, ...sources.scopeNotes] },
     // Which meaning of the question the frozen answer was computed with, for readers of result.json (lib/ask/answer-core.ts).
-    result: { ...answer, answerVersion: answerVersion(spec, answer) }, expectedRows: sources.total, expectedTotal: sources.value, methodology: CAPTURE_METHODOLOGY };
+    result: { ...answer, answerVersion: answerVersion(spec, answer) }, ...kept, methodology: { ...CAPTURE_METHODOLOGY, rowBasis: "contract" as CaptureRowBasis } };
 }
 
 async function peerCapture(q: DbSql, captureId: string, request: CaptureRequest, peerEvidence?: BoundPeerEvidence) {
@@ -205,9 +252,12 @@ async function peerCapture(q: DbSql, captureId: string, request: CaptureRequest,
   if (!request.peerBinding || request.peerBinding.fingerprint!==peerCaptureFingerprint(bound))
     throw new CaptureError("Membrii sau datele comparației s-au schimbat. Reia comparația; nu am salvat un alt grup în locul lui.");
   const options = peerEvidenceOptions(bound,request.options,true);
-  const sources = await runRows(captureTransaction(q),bound.spec,bound.grounding,0,{...options,
-    capture:{persist:(database,query)=>persistQueryRows(database,captureId,query)}});
+  let selected: SelectionFigures | null = null;
+  // A comparison is computed on each member's shares: its capture lists one row per member and contract (DrillOpts.perWinner).
+  const sources = await runRows(captureTransaction(q),bound.spec,bound.grounding,0,{...options,perWinner:true,
+    capture:{persist:async(database,query)=>{selected=await persistQueryRows(database,captureId,query,"share");}}});
   if ("error" in sources) throw new CaptureError(sources.error);
+  const kept = await keptFigures(q, captureId, selected, sources);
   const roleKey = bound.selection.role === "authority" ? "authorityId" : "supplierId";
   const stored = await q`select record->>${roleKey} entity_id,count(*)::int row_count,trim_scale(sum(value_exact))::text total_exact
     from app.evidence_capture_rows where capture_id=${captureId} group by 1`;
@@ -229,8 +279,8 @@ async function peerCapture(q: DbSql, captureId: string, request: CaptureRequest,
   return {summary:{title:context.title,peer:bound.selection,peerContext:context,grounding:bound.grounding,effectiveSpec:bound.spec,
     evidenceScope:{},evidenceOptions:{search:request.options.search,state:request.options.state,stream:request.options.stream},sources:sourceMetadata,
     warnings:[...bound.comparison.methodology.descriptions,...sources.scopeNotes]},
-    result:{type:"peer-comparison",...context},expectedRows:sources.total,expectedTotal:sources.value,
-    methodology:{...CAPTURE_METHODOLOGY,peerMethodology:bound.comparison.methodology}};
+    result:{type:"peer-comparison",...context},...kept,
+    methodology:{...CAPTURE_METHODOLOGY,rowBasis:"share" as CaptureRowBasis,peerMethodology:bound.comparison.methodology}};
 }
 
 async function namedCapture(q: DbSql, captureId: string, request: CaptureRequest) {
@@ -264,21 +314,21 @@ async function namedCapture(q: DbSql, captureId: string, request: CaptureRequest
       to_char(contract_date at time zone 'Europe/Bucharest', 'YYYY-MM-DD') date from core.contracts c where ca_notice_contract_id=${id}`;
     if (!contract) throw new CaptureError("Contractul nu mai este disponibil.");
     const rows = await readContractEvidence(q, q`ct.contract_id=${contract.id}`);
-    records = rows.map(row => freezeRow(row));
+    records = contractRecords(rows);
     summary = { ...contractSnapshot(contract.value,contract.currency,rows,contract.title), date: contract.date, amountStatus:contract.amount_status,valueRon:contract.value_ron,
       sourceUrls: contract.notice_id ? [`https://e-licitatie.ro/pub/notices/ca-notices/view-c/${contract.notice_id}`] : [],
-      warnings: ["Valoarea integrală a contractului este separată de cotele furnizorilor. Nu este dovada plății.",
+      warnings: ["Valoarea e a contractului întreg, cu toți câștigătorii lui: SEAP nu publică partea fiecăruia. Nu este dovada plății.",
         ...(!rows.length ? ["Contractul există în sursa importată, dar nu este inclus în populația analitică actuală. Valoarea și moneda originale rămân în context."] : [])] };
   }
   if (request.kind === "notice") {
     const rows = await readContractEvidence(q, q`ct.ca_notice_id=${id}`);
     const [notice] = await q`select notice_no,notice_no title,ron_contract_value::text value from core.awards where ca_notice_id=${id}`;
     if (!notice) throw new CaptureError("Anunțul nu mai este disponibil.");
-    records = rows.map(row => freezeRow(row));
+    records = contractRecords(rows);
     summary = { title: notice.title, noticeNo: notice.notice_no, originalNoticeValueExact: notice.value,
       nContracts: new Set(rows.map(r => r.refId)).size, authority: rows[0]?.authority ?? null,
       sourceUrls: [`https://e-licitatie.ro/pub/notices/ca-notices/view-c/${id}`],
-      warnings: ["Numărul de contracte distincte este separat de numărul cotelor furnizorilor. Valoarea anunțului nu este adunată la contracte."] };
+      warnings: ["Fiecare contract al anunțului e o înregistrare, la valoarea lui întreagă, cu toți câștigătorii. Valoarea anunțului nu este adunată la contracte."] };
   }
   if (finding) {
     records = finding.records.map(row => freezeRow(row));
@@ -289,7 +339,8 @@ async function namedCapture(q: DbSql, captureId: string, request: CaptureRequest
   await persistRecords(q, captureId, records);
   return { summary, result: finding?.context ?? summary, expectedRows: records.length,
     expectedTotal: records.some(row=>row.valueExact===null) ? null : finding?.totalExact ?? null,
-    methodology: { ...CAPTURE_METHODOLOGY, ...(finding ? { sourceVersion: finding.methodology } : {}) } };
+    // A signal's evidence is the signal's own computation: each winner's estimated share of a contract.
+    methodology: { ...CAPTURE_METHODOLOGY, rowBasis: (finding ? "share" : "contract") as CaptureRowBasis, ...(finding ? { sourceVersion: finding.methodology } : {}) } };
 }
 
 async function entityOrPerson(q: DbSql, captureId: string, request: CaptureRequest) {
@@ -305,13 +356,17 @@ async function entityOrPerson(q: DbSql, captureId: string, request: CaptureReque
   const [entity] = await q`select name_display name,county,cui_canonical cui from core.entities where id=${id}`;
   if (!entity) throw new CaptureError("Entitatea nu mai este disponibilă.");
   const profiles = await q`select role,n_das,n_contracts,total_ron_full::text value from marts.entity_profile where entity_id=${id}`;
+  // A firm's own totals (owner, 15 December 2026): alone, with other winners, and the headline, beside the sum of
+  // shares the profile holds (`totalRon`, which every earlier capture has and a comparison with them still reads).
+  const own = profiles.some(r => r.role === "supplier") ? await firmOwnTotals(q, id) : null;
   // The risk score per role (rf-2026.18), the highest first: the summary's score is that role's, as a dossier clip's.
   const flags = await q`select role,score,n_flags,to_jsonb(flags) flags,score_parts parts from marts.entity_flags where entity_id=${id}
     order by score_raw desc,n_flags desc,role`;
   // The name is known here: "Activitatea entității: <nume>", not the id.
   const result = await queryCapture(q,captureId,entityCaptureSpec(id),request,undefined,{ [String(id)]: String(entity.name) });
   result.summary = { ...result.summary, ...{ entityId:id,requestedEntityId:request.refId,title: entity.name, name: entity.name, county: entity.county, cui: entity.cui,
-    roles: Object.fromEntries(profiles.map(r => [r.role,{ nDas:r.n_das,nContracts:r.n_contracts,totalRon:r.value }])),
+    roles: Object.fromEntries(profiles.map(r => [r.role,{ nDas:r.n_das,nContracts:r.n_contracts,totalRon:r.value,
+      ...(r.role === "supplier" && own ? { ...own, totalsBasis: FIRM_TOTALS_BASIS } : {}) }])),
     riskProfiles: flags, score: flags[0] ? Number(flags[0].score) : null, nFlags: flags[0] ? Number(flags[0].n_flags) : 0 } };
   return result;
 }

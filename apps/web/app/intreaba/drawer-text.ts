@@ -1,5 +1,5 @@
 import { countWords } from "../../lib/ask/answer-text";
-import type { DrillRow } from "../../lib/ask/compile";
+import type { DrillResult, DrillRow, DrillSort } from "../../lib/ask/compile";
 import { formatEvidenceAmount, type EvidenceFilters, type EvidenceScope, type EvidenceStatus } from "../../lib/ask/evidence";
 import type { AskSpec } from "../../lib/ask/spec";
 import { leiRounded } from "../../lib/lei";
@@ -41,6 +41,18 @@ export function summaryParts(total: number, value: string, from: string | null, 
   return [records(total), leiRounded(value) ?? "—", ...(dates ? [dates] : [])];
 }
 
+/**
+ * Beside the selection's sum, on a list that something of the firm selects (a seat, a size, a group of firms) when a
+ * listed contract has winners outside the selection: the list adds the contracts whole, while the answer above it
+ * adds only the selected firms' estimated equal shares (DrillResult.shareValue). The words before that figure, and
+ * the figure to the leu; null on every other list, where the two are one sum and the line says nothing more.
+ */
+export const SELECTION_SHARE = "din care partea firmelor din selecție:";
+export function selectionShare(result: Pick<DrillResult, "shareValue" | "sourceValue">): string | null {
+  if (result.shareValue === undefined || Number(result.shareValue) === Number(result.sourceValue)) return null;
+  return leiRounded(result.shareValue) ?? null;
+}
+
 /** A record's domain line only says something when it is not its title again (Z3-03: „Servicii de cadastru” twice). */
 export function cpvRepeatsTitle(title: string | null | undefined, cpv: string | null | undefined): boolean {
   const norm = (text: string | null | undefined) => (text ?? "").trim().toLocaleLowerCase("ro-RO");
@@ -60,11 +72,51 @@ export function countyFixed(spec: Pick<AskSpec, "filters">, scope?: Pick<Evidenc
 
 /**
  * A record's value in its stored precision, when the amount's own tip (to the ban, components/Lei.tsx) does not already say it:
- * more decimals than shown, or a consortium's share. Null otherwise: the pair is left out.
+ * more decimals than shown. Null otherwise: the pair is left out. A contract with several winners is listed at its
+ * whole value (owner, 15 December 2026), which is the source's own figure: no share to spell out.
  */
-export function recordExactValue(row: Pick<DrillRow, "valueExact" | "nWinners">): string | null {
+export function recordExactValue(row: Pick<DrillRow, "valueExact">): string | null {
   const exact = formatEvidenceAmount(row.valueExact, true);
-  return exact !== formatEvidenceAmount(row.valueExact) || (row.nWinners ?? 0) > 1 ? exact : null;
+  return exact !== formatEvidenceAmount(row.valueExact) ? exact : null;
+}
+
+/**
+ * The contract's whole value for a row's details, only where it is another figure than the row's own value. A row is
+ * the contract at its whole value since 15 December 2026, so the pair would say the same amount twice; it stays for a
+ * row that still carries a winner's share (an answer of a server before the change).
+ */
+export function wholeContractValue(row: Pick<DrillRow, "valueExact" | "contractValueFull">): string | null {
+  if (row.contractValueFull === null) return null;
+  return Number(row.contractValueFull) === Number(row.valueExact) ? null : row.contractValueFull;
+}
+
+/**
+ * One firm's own list (the question is about a firm, or the part opened is one firm): each row is one of its
+ * contracts, so the row's note names the other winners. On any other list a row names all the contract's winners.
+ * Two firms compared are not one firm's list until a side is opened.
+ */
+export function firmList(spec: Pick<AskSpec, "filters">, scope?: Pick<EvidenceScope, "entityIds" | "role"> | undefined): boolean {
+  const f = spec.filters;
+  if (scope?.role === "supplier" && scope.entityIds?.length === 1) return true;
+  return Boolean(f.supplierId || f.supplierName) && !(f.compareWithId || f.compareWith);
+}
+
+/**
+ * The order the list's control shows. `whole` (the contract's full value) was an order of its own while a row was a
+ * winner's share; a row is the whole contract since 15 December 2026, so it is „Valoare”: one option, and a link
+ * that names `whole` keeps working.
+ */
+export function drawerSort<T extends DrillSort | undefined>(sort: T): Exclude<T, "whole"> | "value" {
+  return (sort === "whole" ? "value" : sort) as Exclude<T, "whole"> | "value";
+}
+
+/**
+ * A row's key in the list. A record is a contract or a direct acquisition (its channel and source id), whoever won
+ * it: never a winner's id, which once told apart the rows of one contract. Its place on the page keeps the keys
+ * distinct whatever a server sends; the contracts held out of the totals are listed before the others, apart.
+ */
+export function recordKey(row: Pick<DrillRow, "src" | "refId" | "valueHeld">, index: number): string {
+  return `${row.valueHeld ? "held:" : ""}${row.src}:${row.refId ?? "?"}:${index}`;
 }
 
 /**

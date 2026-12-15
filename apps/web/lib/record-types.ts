@@ -7,7 +7,8 @@
 
 /** Other records of one institution–supplier pair, both channels, WITHOUT the record on the page. Same filters as
  * the totals: direct acquisitions 0 < value ≤ 2 mil. lei, procedure contracts value > 0 (marts.da_transactions,
- * marts.contract_transactions; a consortium contract counts the winner's split share). */
+ * marts.contract_transactions). The sum is of the records as they are listed: a contract with several winners at
+ * its whole value (owner, 15 December 2026). */
 export interface PairHistory {
   nDa: number;
   nCt: number;
@@ -26,6 +27,8 @@ export interface PairContext {
   dependence: {
     /** 0..1, value at this institution / value at all institutions (v_all / v_total, capped at 1). */
     share: number | null;
+    /** The firm's total includes estimated equal shares of contracts with several winners, so the share is an estimate. */
+    estimated?: boolean;
     /** Records at this institution, both channels (n_here + n_da_here). */
     nHere: number;
     nContractsHere: number;

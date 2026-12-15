@@ -125,6 +125,15 @@ describe("assembleCounts: grouped rows as a window's options", () => {
     expect(assembleCounts("size", "records", [], meta).options.map((o) => o.value)).toEqual(["0", "1", "2", "3"]);
     expect(assembleCounts("channel", "records", [], meta).rest).toBeNull();
   });
+  it("takes the rows beyond one per contract out of a group's records, in any spelling of its key, never out of its value", () => {
+    // Two contracts in Cluj and one without a county, each with one winner more than one: a row that takes it out.
+    const counts = assembleCounts("county", "records", [
+      { k: "CLUJ", v: "900", n: "12" }, { k: null, v: "100", n: "3" }, { k: "Cluj", v: "0", n: "-2" }, { k: null, v: "0", n: "-1" },
+    ], meta);
+    expect(counts.options).toEqual([{ value: "Cluj", n: 10, value_ron: 900, share: 0.9 }]);
+    expect(counts.rest).toMatchObject({ n: 2, value_ron: 100 });
+    expect(counts.total).toEqual({ n: 12, value_ron: 1000 });
+  });
 });
 
 describe("the words of a count", () => {

@@ -10,8 +10,27 @@ import type { DbSql } from "@seap/db";
  * that names an entity is skipped when the name looks like a person's (PFA, cabinet, întreprindere individuală), and
  * asks for a look when the entity has a contract held as a probable error.
  *
+ * A contract with several winners is one row per winner in the marts, at an estimated equal share (owner, 15 December
+ * 2026). A fact about one firm's own contracts (`many_buyers`, `pair_contracts`) says their whole value, won alone or
+ * with other winners; a fact that divides a whole between firms keeps the shares, which add up (`top_firms_share`,
+ * `foreign_share`, `foreign_country`, `zero_staff`, `new_firms`, `firms_one_client`); a fact that counts contracts or
+ * records counts such a contract once (`single_bidder`, `no_notice`, `domain_year`, `biggest_buyer`, `archive_records`,
+ * `da_share_count`).
+ *
  * Offline: no source traffic. One transaction; a failure leaves the proposals as they were.
  */
+
+/**
+ * The end of the key of a fact whose numbers the change of 15 December 2026 moved: its recipe reads contracts with
+ * several winners and this fact has some. A fact published on the old basis keeps its key, its numbers and its words;
+ * the run proposes the new numbers beside it, under the new key, for the administrator to choose. A fact the change
+ * does not touch (a firm that always won alone, an institution without such contracts) keeps its key, so nothing new
+ * is proposed for it.
+ */
+export const REBASED = ":b2";
+export const rebasedKey = (key: string, moved: boolean): string => moved ? `${key}${REBASED}` : key;
+/** The key the same fact had before; null for a key the change did not move. */
+export const keyBeforeRebase = (key: string): string | null => key.endsWith(REBASED) ? key.slice(0, -REBASED.length) : null;
 
 /** Entities whose name is a person's are never named in a fact (owner's rule). */
 const PERSON_NAME = /(^|[^a-z])(p\.?\s?f\.?\s?a\.?|persoan[aă] fizic[aă]|cabinet|[iî]ntreprindere (individual[aă]|familial[aă])|[iî]\.\s?i\.|medic|avocat|notar|expert contabil|birou individual)([^a-z]|$)/i;
@@ -56,7 +75,7 @@ const SIGNALS: Record<string, "firms" | "institutions" | "records"> = {
   da_round: "records", da_above_ceiling: "records", award_calloffs_over_ceiling: "records",
 };
 const SIGNAL_MIN = 100;
-const LOOK_SEAT = "Țara firmei e cea declarată în SEAP; în consorții valoarea e împărțită egal între membri. Verifică firmele mari înainte de publicare.";
+const LOOK_SEAT = "Țara firmei e cea declarată în SEAP; la un contract cu mai mulți câștigători valoarea e împărțită egal între ei, o estimare. Verifică firmele mari înainte de publicare.";
 const LOOK_TOWN = "O valoare greșită la sursă schimbă mult cifra pe locuitor. Verifică în pagina primăriei contractele mari ale anului.";
 const LOOK_PAIR = "Numără înregistrările de contract, cu loturi și contracte subsecvente. Verifică pe pagina instituției.";
 
@@ -180,11 +199,12 @@ export async function factProposals(q: DbSql, year: number): Promise<FactProposa
         from: r.y0 == null ? null : num(r.y0), to: r.y1 == null ? null : num(r.y1), years: ((r.years as number[] | null) ?? []).map(num) } });
   }
 
+  // Contracts, each once: the rows of a contract with several winners all say the same about its tenders.
   const [single] = await q`
-    select count(*) filter (where is_single_bidder is not null)::int known, count(*) filter (where is_single_bidder)::int single,
-      count(distinct contract_id)::int contracts
+    select count(distinct contract_id) filter (where is_single_bidder is not null)::int known, count(distinct contract_id) filter (where is_single_bidder)::int single,
+      count(distinct contract_id)::int contracts, count(*) filter (where is_single_bidder is not null)::int known_rows
     from marts.contract_transactions where left(finalization_date, 4) = ${y}`;
-  if (num(single?.known) >= 500) out.push({ key: `single_bidder:${y}`, recipe: "single_bidder", kind: "share",
+  if (num(single?.known) >= 500) out.push({ key: rebasedKey(`single_bidder:${y}`, num(single!.known_rows) !== num(single!.known)), recipe: "single_bidder", kind: "share",
     data: { year, known: num(single!.known), single: num(single!.single), share: num(single!.single) / num(single!.known), contracts: num(single!.contracts) },
     look: `Numărul de oferte se cunoaște doar la ${num(single!.known).toLocaleString("ro-RO")} din ${num(single!.contracts).toLocaleString("ro-RO")} de contracte ale anului: proporția nu e a tuturor.` });
 
@@ -201,23 +221,32 @@ async function moreProposals(q: DbSql, year: number, yearTotal: number, daCount:
   const y = String(year);
   if (!(yearTotal > 0)) return out;
 
+  // The rollups count a contract with several winners once per winner. What a fact calls a record or a contract is
+  // the contract, so the rows beyond the first are taken out: per domain, for the procedure without a notice, in all.
+  const repeated = await q`
+    select left(cpv_code, 2) cpv2, coalesce(procedure_type = ${NO_NOTICE}, false) no_notice, (count(*) - count(distinct contract_id))::int rows
+    from marts.contract_transactions where left(finalization_date, 4) = ${y} and n_winners > 1 group by 1, 2`;
+  const repeatedIn = (keep: (r: (typeof repeated)[number]) => boolean): number => repeated.filter(keep).reduce((sum, r) => sum + num(r.rows), 0);
+
   // The year's largest domains.
   const domains = await q`
     select m.cpv2, sum(m.v)::text v, sum(m.n)::int n, (select t.name_ro from marts.cpv_tree t where t.code like m.cpv2 || '000000%' limit 1) name
     from marts.agg_national_mix m where m.y = ${y} and m.cpv2 is not null group by m.cpv2 order by sum(m.v) desc limit ${DOMAINS}`;
   for (const r of domains) {
     const share = num(r.v) / yearTotal;
-    if (share >= DOMAIN_MIN_SHARE && r.name) out.push({ key: `domain_year:${y}:${String(r.cpv2)}`, recipe: "domain_year", kind: "sum",
-      data: { year, cpv2: String(r.cpv2), name: r.name, value: num(r.v), n: num(r.n), share } });
+    const again = repeatedIn((x) => x.cpv2 === r.cpv2);
+    if (share >= DOMAIN_MIN_SHARE && r.name) out.push({ key: rebasedKey(`domain_year:${y}:${String(r.cpv2)}`, again > 0), recipe: "domain_year", kind: "sum",
+      data: { year, cpv2: String(r.cpv2), name: r.name, value: num(r.v), n: num(r.n) - again, share } });
   }
 
   // The institutions with the largest value of the year, and how much of the year the first ten hold.
+  // `nc`: on an institution's rows, its records with every contract counted once.
   const buyers = await q`
-    select eid::text id, max(nm) name, sum(v)::text v, sum(n)::int n from marts.agg_entity_year
+    select eid::text id, max(nm) name, sum(v)::text v, round(sum(nc))::int n, sum(n)::int rows from marts.agg_entity_year
     where role = 'authority' and y = ${y} group by eid order by sum(v) desc limit ${BUYERS}`;
   buyers.forEach((r, i) => {
     if (looksLikePerson(r.name)) return;
-    out.push({ key: `biggest_buyer:${y}:${String(r.id)}`, recipe: "biggest_buyer", kind: "sum", entityIds: [String(r.id)],
+    out.push({ key: rebasedKey(`biggest_buyer:${y}:${String(r.id)}`, num(r.rows) !== num(r.n)), recipe: "biggest_buyer", kind: "sum", entityIds: [String(r.id)],
       data: { year, authorityId: String(r.id), authority: r.name, value: num(r.v), n: num(r.n), share: num(r.v) / yearTotal, rank: i + 1 } });
   });
   const [buyerShare] = await q`
@@ -248,8 +277,9 @@ async function moreProposals(q: DbSql, year: number, yearTotal: number, daCount:
   const [notice] = await q`
     select coalesce(sum(v) filter (where procedure_type = ${NO_NOTICE}), 0)::text v, coalesce(sum(n) filter (where procedure_type = ${NO_NOTICE}), 0)::int n, sum(v)::text total
     from marts.agg_national_mix where src = 'contracts' and y = ${y}`;
-  if (num(notice?.n) >= 100 && num(notice?.total) > 0) out.push({ key: `no_notice:${y}`, recipe: "no_notice", kind: "sum",
-    data: { year, value: num(notice!.v), n: num(notice!.n), share: num(notice!.v) / num(notice!.total) } });
+  const noticeAgain = repeatedIn((x) => x.no_notice === true), noticeContracts = num(notice?.n) - noticeAgain;
+  if (noticeContracts >= 100 && num(notice?.total) > 0) out.push({ key: rebasedKey(`no_notice:${y}`, noticeAgain > 0), recipe: "no_notice", kind: "sum",
+    data: { year, value: num(notice!.v), n: noticeContracts, share: num(notice!.v) / num(notice!.total) } });
 
   // Firms by their last balance sheet and by the year of their registration.
   const [staff] = await q`
@@ -306,25 +336,29 @@ async function moreProposals(q: DbSql, year: number, yearTotal: number, daCount:
       data: { county: r.county, share: r.same, bucharest: r.bucharest, national, end: "bottom", rank: i + 1, ...years } }));
   }
 
-  // Firms with the most institutions as clients in the year, and the pairs with the most contracts.
+  // Firms with the most institutions as clients in the year, and the pairs with the most contracts. Both are a
+  // firm's own numbers: what it won alone (`v - vj_part`) plus the whole value of its contracts with other winners
+  // (`vj_full`, also given apart as `joint`); the thresholds read the same sum. Such sums are never added across firms.
   const sellers = await q`
-    select p.supplier_id::text id, max(e.name_display) name, count(distinct p.authority_id)::int buyers, sum(p.n)::int n, sum(p.v)::text v
+    select p.supplier_id::text id, max(e.name_display) name, count(distinct p.authority_id)::int buyers, sum(p.n)::int n,
+      sum(p.v - p.vj_part + p.vj_full)::text v, sum(p.vj_full)::text joint
     from marts.agg_pair_year p join core.entities e on e.id = p.supplier_id
-    where p.y = ${y} group by p.supplier_id having sum(p.v) >= ${MANY_BUYERS_MIN_VALUE} order by count(distinct p.authority_id) desc limit ${MANY_BUYERS_FIRMS + 3}`;
+    where p.y = ${y} group by p.supplier_id having sum(p.v - p.vj_part + p.vj_full) >= ${MANY_BUYERS_MIN_VALUE} order by count(distinct p.authority_id) desc limit ${MANY_BUYERS_FIRMS + 3}`;
   sellers.filter((r) => !looksLikePerson(r.name)).slice(0, MANY_BUYERS_FIRMS).forEach((r, i) => out.push({
-    key: `many_buyers:${y}:${String(r.id)}`, recipe: "many_buyers", kind: "count", entityIds: [String(r.id)],
-    data: { year, supplierId: String(r.id), supplier: r.name, buyers: num(r.buyers), n: num(r.n), value: num(r.v), rank: i + 1 } }));
+    key: rebasedKey(`many_buyers:${y}:${String(r.id)}`, num(r.joint) > 0), recipe: "many_buyers", kind: "count", entityIds: [String(r.id)],
+    data: { year, supplierId: String(r.id), supplier: r.name, buyers: num(r.buyers), n: num(r.n), value: num(r.v), ...(num(r.joint) > 0 ? { joint: num(r.joint) } : {}), rank: i + 1 } }));
   const pairs = await q`
-    select p.authority_id::text authority_id, max(a.name_display) authority, p.supplier_id::text supplier_id, max(s.name_display) supplier, sum(p.n)::int n, sum(p.v)::text v
+    select p.authority_id::text authority_id, max(a.name_display) authority, p.supplier_id::text supplier_id, max(s.name_display) supplier, sum(p.n)::int n,
+      sum(p.v - p.vj_part + p.vj_full)::text v, sum(p.vj_full)::text joint
     from marts.agg_pair_year p join core.entities a on a.id = p.authority_id join core.entities s on s.id = p.supplier_id
-    where p.src = 'contracts' and p.y = ${y} group by p.authority_id, p.supplier_id having sum(p.v) >= ${PAIR_MIN_VALUE} order by sum(p.n) desc limit ${4 * PAIRS}`;
+    where p.src = 'contracts' and p.y = ${y} group by p.authority_id, p.supplier_id having sum(p.v - p.vj_part + p.vj_full) >= ${PAIR_MIN_VALUE} order by sum(p.n) desc limit ${4 * PAIRS}`;
   // One pair for an institution: its other firms would say the same thing again.
   const paired = new Set<string>();
   pairs.filter((r) => !looksLikePerson(r.authority) && !looksLikePerson(r.supplier) && !paired.has(String(r.authority_id)) && paired.add(String(r.authority_id)))
     .slice(0, PAIRS).forEach((r, i) => out.push({
-    key: `pair_contracts:${y}:${String(r.authority_id)}:${String(r.supplier_id)}`, recipe: "pair_contracts", kind: "count", look: LOOK_PAIR,
+    key: rebasedKey(`pair_contracts:${y}:${String(r.authority_id)}:${String(r.supplier_id)}`, num(r.joint) > 0), recipe: "pair_contracts", kind: "count", look: LOOK_PAIR,
     entityIds: [String(r.authority_id), String(r.supplier_id)],
-    data: { year, authorityId: String(r.authority_id), authority: r.authority, supplierId: String(r.supplier_id), supplier: r.supplier, n: num(r.n), value: num(r.v), rank: i + 1 } }));
+    data: { year, authorityId: String(r.authority_id), authority: r.authority, supplierId: String(r.supplier_id), supplier: r.supplier, n: num(r.n), value: num(r.v), ...(num(r.joint) > 0 ? { joint: num(r.joint) } : {}), rank: i + 1 } }));
 
   // The year's fullest days.
   const [daDay] = await q`
@@ -339,13 +373,19 @@ async function moreProposals(q: DbSql, year: number, yearTotal: number, daCount:
 
   // The archive as a whole, direct acquisitions by number against value, and the year against one long before.
   if (span && num(span.v) > 0) {
+    // Every contract once, in the years the rollup holds.
+    const [again] = await q`
+      select (count(*) - count(distinct contract_id))::int rows from marts.contract_transactions
+      where n_winners > 1 and left(finalization_date, 4) between ${String(span.y0)} and ${String(span.y1)}`;
     out.push({ key: "archive_value", recipe: "archive_value", kind: "sum", data: { from: num(span.y0), to: num(span.y1), value: num(span.v) } });
-    out.push({ key: "archive_records", recipe: "archive_records", kind: "count", data: { from: num(span.y0), to: num(span.y1), n: num(span.n) } });
+    out.push({ key: rebasedKey("archive_records", num(again?.rows) > 0), recipe: "archive_records", kind: "count", data: { from: num(span.y0), to: num(span.y1), n: num(span.n) - num(again?.rows) } });
   }
   const yearRows = await q`select y::int y, v_plaf::text v, n_plaf::text n from marts.agg_years where y::int in (${year}::int, ${year - PAST_YEARS}::int)`;
   const thisYear = yearRows.find((r) => num(r.y) === year), past = yearRows.find((r) => num(r.y) === year - PAST_YEARS);
-  if (thisYear && daCount > 0 && num(thisYear.n) > 0) out.push({ key: `da_share_count:${y}`, recipe: "da_share_count", kind: "share",
-    data: { year, das: daCount, records: num(thisYear.n), share: daCount / num(thisYear.n), daValue: daTotal, total: yearTotal, valueShare: daTotal / yearTotal } });
+  const yearRecords = thisYear ? num(thisYear.n) - repeatedIn(() => true) : 0;
+  // The same key as before: the proportion moves by a fraction of a percent, below what its words show.
+  if (thisYear && daCount > 0 && yearRecords > 0) out.push({ key: `da_share_count:${y}`, recipe: "da_share_count", kind: "share",
+    data: { year, das: daCount, records: yearRecords, share: daCount / yearRecords, daValue: daTotal, total: yearTotal, valueShare: daTotal / yearTotal } });
   if (thisYear && past && num(past.v) > 0) out.push({ key: `year_vs_past:${y}`, recipe: "year_vs_past", kind: "sum",
     data: { year, total: num(thisYear.v), pastYear: year - PAST_YEARS, past: num(past.v), ratio: num(thisYear.v) / num(past.v) },
     look: `Verifică în „Surse și acoperire” că arhiva e completă pentru ${year - PAST_YEARS}; prețurile au crescut și ele între cei doi ani.` });
@@ -356,6 +396,7 @@ async function moreProposals(q: DbSql, year: number, yearTotal: number, daCount:
 /**
  * Writes the run's proposals into app.facts. A fact already decided (approved, rejected, withdrawn) is left as it is;
  * a proposal gets this run's numbers; a proposal whose words nobody edited and that the run no longer finds is removed.
+ * A fact the change of basis moved (REBASED) has a new key, so it is proposed beside the one decided on the old basis.
  */
 export async function buildFacts(sql: DbSql, log: (message: string) => void = () => {}) {
   return sql.begin(async (tx) => {
@@ -370,7 +411,12 @@ export async function buildFacts(sql: DbSql, log: (message: string) => void = ()
       where e = any(${q.array(named)}::bigint[])`).map((r) => String(r.id)));
     let added = 0;
     for (const p of proposals) {
-      const look = p.look ?? ((p.entityIds ?? []).some((id) => held.has(id)) ? "O instituție sau o firmă numită aici are un contract marcat „Eroare probabilă”. Verifică cifra înainte de publicare." : null);
+      // The fact published on the old basis stays public until the administrator withdraws it: the proposal says so.
+      const before = keyBeforeRebase(p.key);
+      const [old] = before ? await q`select id::text id from app.facts where key = ${before} and status = 'approved'` : [];
+      const replaces = old ? `Cifre noi pentru faptul nr. ${String(old.id)}, publicat pe vechiul calcul (contractele cu mai mulți câștigători). Dacă îl publici pe acesta, retrage-l pe acela.` : null;
+      const note = p.look ?? ((p.entityIds ?? []).some((id) => held.has(id)) ? "O instituție sau o firmă numită aici are un contract marcat „Eroare probabilă”. Verifică cifra înainte de publicare." : null);
+      const look = [replaces, note].filter(Boolean).join(" ") || null;
       const rows = await q`
         insert into app.facts (key, recipe, kind, data, entity_ids, check_status, check_note, refreshed_at)
         values (${p.key}, ${p.recipe}, ${p.kind}, ${JSON.stringify(p.data)}::jsonb, ${q.array(p.entityIds ?? [])}::bigint[], ${look ? "look" : "ok"}, ${look}, clock_timestamp())

@@ -91,7 +91,10 @@ export interface TopEntity {
 export async function getTopEntities(role: Role, limit = 15): Promise<TopEntity[]> {
   const sql = db();
   const rows = (await sql`
-    select te.entity_id, te.rank, ep.name_display, ep.county, te.total_ron_full
+    select te.entity_id, te.rank, ep.name_display, ep.county,
+           -- A firm's own total: what it won alone plus the whole value of what it won with other winners (the order
+           -- of its rank since migration 0127); an institution's total as it is.
+           case when te.role = 'supplier' then te.total_ron_full - te.joint_ron_part + te.joint_ron_full else te.total_ron_full end total_ron_full
     from marts.top_entities te
     join marts.entity_profile ep on ep.entity_id = te.entity_id and ep.role = te.role
     where te.role = ${role}
@@ -323,12 +326,16 @@ export interface DaTx {
   valueHeld?: boolean;
   /** Contract rows: published winners. >1 means closingValue is an equal-split share. */
   nWinners: number | null;
-  /** Contract rows: the whole contract amount the share was split from. */
+  /** Contract rows: the whole contract amount the share was split from; it is the value a record shows. */
   contractValueFull: number | null;
-  /** Consortium rows: names of the other winners (at most 4), never invented. */
-  consortiumOthers: string[];
-  /** The same winners with their ids, so each name links to its page. */
-  consortiumMembers?: { id: string; name: string }[];
+  /** The same amount as text, exact to the ban (the table's hover). */
+  contractValueFullExact?: string | null;
+  /**
+   * A contract with several winners: the other winners with their ids (each name links to its page), never invented.
+   * On a firm's table every winner but the firm; on an institution's, where the row is the contract and `partner` its
+   * first winner, every other one.
+   */
+  coWinners: { id: string; name: string }[];
   /** Contract rows: contractKind (contract, calloff, framework, amendment, review); null for DAs. */
   financialKind?: string | null;
   /** Direct acquisitions: the title published in SICAP, when there is one (the entity page's table, UX audit Z5-06). */
@@ -424,10 +431,20 @@ export interface Partner {
   partnerId: string;
   partnerName: string | null;
   n: number;
+  /**
+   * An institution's firm: the firm's part of the institution's total, with estimated equal shares of the contracts
+   * with several winners (a breakdown: the parts add up). A firm's institution: what the firm won there, alone and
+   * with other winners, the latter at the contracts' whole value (owner, 15 December 2026).
+   */
   totalRon: number;
+  /** The part of the entity's total; on a firm's list the rows are not parts of a whole a reader is shown. */
   pct: number;
-  /** Contract rows in the total that are equal-split consortium shares. */
+  /** Contract rows in the total that are of contracts with several winners. */
   nConsortium: number;
+  /** A firm's institution: the part of `totalRon` won with other winners (those contracts' whole value). */
+  jointRon?: number;
+  /** A firm's institution: `totalRon` against the largest row of the whole list, 0–1 (the bar's length). */
+  ofTop?: number;
 }
 
 /** Top counterparties for an entity, by DA value, with share of total. */
@@ -491,13 +508,31 @@ export interface EntityActivity {
   /** One row per contract and supplier, matching the source table. */
   nCt: number;
   nContracts: number;
+  /** Direct acquisitions and contract rows at their share (`closing_value`): an institution's total. */
   valueExact: string;
   dateFrom: string | null;
   dateTo: string | null;
   excludedDa: number;
+  /** Contract rows of contracts with several winners (for a firm, the number of those contracts). */
+  nJoint: number;
+  /** The part of `valueExact` that is estimated equal shares of those contracts. */
+  jointPart: string;
+  /** Their whole value, once per row: what a firm won with other winners. Meaningless for an institution. */
+  jointFull: string;
+  /**
+   * A firm's own total (owner, 15 December 2026): what it won alone plus the whole value of the contracts won with
+   * other winners, `valueExact - jointPart + jointFull`. Not additive across firms; meaningless for an institution.
+   */
+  ownExact: string;
+  /** Records the table lists, marked, although the value review holds them out of the totals (an institution's: contracts). */
+  nHeld: number;
 }
 
-/** Counts and money are computed together from the ordinary value-query scope. */
+/**
+ * Counts and money are computed together from the ordinary value-query scope. The numbers of contracts with several
+ * winners come from the rows themselves (`n_winners`, `contract_value_full`), so they are right before the first run
+ * that writes the rollups' columns.
+ */
 export async function getEntityTxCounts(entityId: string, role: Role): Promise<EntityActivity> {
   const sql = db();
   const id = await canonicalEntityId(sql, /^\d+$/.test(entityId) ? entityId : "0");
@@ -512,20 +547,39 @@ export async function getEntityTxCounts(entityId: string, role: Role): Promise<E
       from marts.da_transactions where ${partyCol} = ${id}
     ), ct as (
       select count(*) n, count(distinct contract_id) contracts, coalesce(sum(closing_value),0) v,
-        min(finalization_date) d0, max(finalization_date) d1
+        min(finalization_date) d0, max(finalization_date) d1,
+        count(*) filter (where n_winners > 1) nj,
+        coalesce(sum(closing_value) filter (where n_winners > 1), 0) jp,
+        coalesce(sum(contract_value_full) filter (where n_winners > 1), 0) jf
       from marts.contract_transactions where ${partyCol} = ${id} and closing_value > 0
+    ), held as (
+      -- As the records table lists them (lib/entity-tx.ts): an institution's contract once, a firm's own row.
+      select ${role === "authority" ? sql`count(distinct contract_id)` : sql`count(*)`} n
+      from marts.contract_transactions_held where ${partyCol} = ${id} and coalesce(contract_value_full, closing_value) > 0
     )
-    select da.n n_da, ct.n n_ct, ct.contracts, (da.v + ct.v)::text value,
+    select da.n n_da, ct.n n_ct, ct.contracts, (da.v + ct.v)::text value, ct.nj, ct.jp::text jp, ct.jf::text jf,
+      (da.v + ct.v - ct.jp + ct.jf)::text own, held.n n_held,
       least(da.d0, ct.d0) date_from, greatest(da.d1, ct.d1) date_to, da.excluded
-    from da cross join ct
+    from da cross join ct cross join held
   `;
   return { nDa: Number(r?.n_da ?? 0), nCt: Number(r?.n_ct ?? 0), nContracts: Number(r?.contracts ?? 0),
     valueExact: String(r?.value ?? "0"), dateFrom: r?.date_from == null ? null : String(r.date_from).slice(0,10),
-    dateTo: r?.date_to == null ? null : String(r.date_to).slice(0,10), excludedDa: Number(r?.excluded ?? 0) };
+    dateTo: r?.date_to == null ? null : String(r.date_to).slice(0,10), excludedDa: Number(r?.excluded ?? 0),
+    nJoint: Number(r?.nj ?? 0), jointPart: String(r?.jp ?? "0"), jointFull: String(r?.jf ?? "0"),
+    ownExact: String(r?.own ?? r?.value ?? "0"), nHeld: Number(r?.n_held ?? 0) };
 }
 
-/** One year of an entity's activity per channel: records and exact value. */
-export interface EntityYear { year: number; nDa: number; valueDa: string; nCt: number; valueCt: string }
+/**
+ * One year of an entity's activity per channel: records and exact value. A contract with several winners is a row per
+ * winner at its estimated share (`nCt`, `valueCt`); beside them, what the two readings of 15 December 2026 need:
+ * `nContracts` the year's contracts counted once (an institution's count), `nJoint` the rows of such contracts (a
+ * firm's contracts won with other winners), `jointPart` their shares inside `valueCt`, `jointFull` their whole value.
+ */
+export interface EntityYear {
+  year: number; nDa: number; valueDa: string; nCt: number; valueCt: string;
+  nContracts?: number; nJoint?: number; jointPart?: string; jointFull?: string;
+}
+type EntityYearRow = { src: "da" | "contracts"; y: string | null; n: number; v: string; nk?: number | null; nj?: number | null; jp?: string | null; jf?: string | null };
 /**
  * The entity's activity per year on getEntityTxCounts' basis (owner, 2 November 2026: the entity page's years chart):
  * a direct acquisition's year of finalisation, a contract's year of signing. Records without a usable date (contracts
@@ -536,28 +590,38 @@ export async function getEntityYears(entityId: string, role: Role): Promise<{ ye
   const id = await canonicalEntityId(sql, /^\d+$/.test(entityId) ? entityId : "0");
   const partyCol = role === "authority" ? sql`authority_id` : sql`supplier_id`;
   const rows = (await sql`
-    select 'da' src, left(finalization_date, 4) y, count(*)::int n, sum(closing_value)::text v
+    select 'da' src, left(finalization_date, 4) y, count(*)::int n, sum(closing_value)::text v,
+      null::int nk, null::int nj, null::text jp, null::text jf
     from marts.da_transactions
     where ${partyCol} = ${id} and closing_value > 0 and closing_value <= 2000000
     group by 2
     union all
-    select 'contracts' src, left(finalization_date, 4) y, count(*)::int n, sum(closing_value)::text v
+    select 'contracts' src, left(finalization_date, 4) y, count(*)::int n, sum(closing_value)::text v,
+      count(distinct contract_id)::int nk, (count(*) filter (where n_winners > 1))::int nj,
+      coalesce(sum(closing_value) filter (where n_winners > 1), 0)::text jp,
+      coalesce(sum(contract_value_full) filter (where n_winners > 1), 0)::text jf
     from marts.contract_transactions
     where ${partyCol} = ${id} and closing_value > 0
     group by 2
-  `) as unknown as { src: "da" | "contracts"; y: string | null; n: number; v: string }[];
+  `) as unknown as EntityYearRow[];
   return entityYearsFrom(rows);
 }
 
 /** getEntityYears' rows per channel and year, folded into years (ascending) and the undated rest. */
-export function entityYearsFrom(rows: readonly { src: "da" | "contracts"; y: string | null; n: number; v: string }[]): { years: EntityYear[]; undated: Omit<EntityYear, "year"> } {
-  const undated = { nDa: 0, valueDa: "0", nCt: 0, valueCt: "0" };
-  const byYear = new Map<number, EntityYear>();
+export function entityYearsFrom(rows: readonly EntityYearRow[]): { years: EntityYear[]; undated: Omit<EntityYear, "year"> } {
+  const empty = () => ({ nDa: 0, valueDa: "0", nCt: 0, valueCt: "0", nContracts: 0, nJoint: 0, jointPart: "0", jointFull: "0" });
+  const undated = empty();
+  const byYear = new Map<number, ReturnType<typeof empty> & { year: number }>();
   for (const r of rows) {
     const year = r.y && /^\d{4}$/.test(r.y) ? Number(r.y) : null;
-    const into = year === null ? undated : byYear.get(year) ?? byYear.set(year, { year, nDa: 0, valueDa: "0", nCt: 0, valueCt: "0" }).get(year)!;
+    const into = year === null ? undated : byYear.get(year) ?? byYear.set(year, { year, ...empty() }).get(year)!;
     if (r.src === "da") { into.nDa += Number(r.n); into.valueDa = sumDecimalStrings([into.valueDa, r.v]); }
-    else { into.nCt += Number(r.n); into.valueCt = sumDecimalStrings([into.valueCt, r.v]); }
+    else {
+      into.nCt += Number(r.n); into.valueCt = sumDecimalStrings([into.valueCt, r.v]);
+      // Rows read before these columns existed (a test's fixture) count every row as a contract with one winner.
+      into.nContracts += Number(r.nk ?? r.n); into.nJoint += Number(r.nj ?? 0);
+      into.jointPart = sumDecimalStrings([into.jointPart, r.jp ?? "0"]); into.jointFull = sumDecimalStrings([into.jointFull, r.jf ?? "0"]);
+    }
   }
   return { years: [...byYear.values()].sort((a, b) => a.year - b.year), undated };
 }
@@ -628,9 +692,13 @@ export async function getEntityContractsAboveCap(entityId: string, role: Role, s
 }
 
 /**
- * Paginated counterparties across BOTH channels (DA closing values + contract
- * winner-split shares — same anti-double-count basis as entity totals), with
- * share of the entity's grand total.
+ * Paginated counterparties across both channels, largest first.
+ *
+ * An institution's firms are a breakdown of its total: direct acquisitions and each firm's share of the contracts
+ * (`closing_value`, an estimated equal share where a contract has several winners), with the part of the total.
+ * A firm's institutions are the firm's own numbers (owner, 15 December 2026): per institution what it won alone plus
+ * the whole value of the contracts won with other winners (`jointRon`), ranked by their sum; `ofTop` is the row
+ * against the list's largest, since such rows are not shown as parts of a whole.
  */
 export async function getEntityPartnersPaged(
   entityId: string,
@@ -641,30 +709,34 @@ export async function getEntityPartnersPaged(
   adjusted = false,
 ): Promise<{ rows: Partner[]; total: number }> {
   const sql = db();
-  const value = adjusted ? sql`closing_value * ${priceFactorSql(sql, sql`left(finalization_date, 4)`)}` : sql`closing_value`;
+  const priced = (v: ReturnType<DbSql>) => (adjusted ? sql`${v} * ${priceFactorSql(sql, sql`left(finalization_date, 4)`)}` : v);
   const id = await canonicalEntityId(sql, /^\d+$/.test(entityId) ? entityId : "0");
   const isAuth = role === "authority";
   const partyCol = isAuth ? sql`authority_id` : sql`supplier_id`;
   const cpName = isAuth ? sql`supplier_name` : sql`authority_name`;
   const cpId = isAuth ? sql`supplier_id` : sql`authority_id`;
+  // A contract row's value in this list, and the same where the contract has several winners (else null).
+  const contractValue: ReturnType<DbSql> = isAuth ? sql`closing_value` : sql`case when n_winners > 1 then contract_value_full else closing_value end`;
+  const jointValue: ReturnType<DbSql> = isAuth ? sql`closing_value` : sql`contract_value_full`;
   const offset = (Math.max(1, page) - 1) * pageSize;
   const rows = (await sql`
     with u as (
-      select ${cpId} pid, ${cpName} pname, ${value} cv, false cons
+      select ${cpId} pid, ${cpName} pname, ${priced(sql`closing_value`)} cv, null::numeric jv
       from marts.da_transactions
       where ${partyCol} = ${id} and closing_value > 0 and closing_value <= 2000000
       union all
-      select ${cpId}, ${cpName}, ${value}, n_winners > 1
+      select ${cpId}, ${cpName}, ${priced(contractValue)}, case when n_winners > 1 then ${priced(jointValue)} end
       from marts.contract_transactions
       where ${partyCol} = ${id} and closing_value > 0
     ),
     agg as (
-      select pid, max(pname) pname, count(*) n, sum(cv) t, count(*) filter (where cons) nc
+      select pid, max(pname) pname, count(*) n, sum(cv) t, count(jv) nc, coalesce(sum(jv), 0) tj
       from u group by pid
     ),
-    tot as (select sum(t) grand, count(*) parties from agg)
-    select pid, pname, n, t, nc,
+    tot as (select sum(t) grand, count(*) parties, max(t) top from agg)
+    select pid, pname, n, t, nc, tj,
            round(t/nullif((select grand from tot),0),4) pct,
+           round(t/nullif((select top from tot),0),4) of_top,
            (select parties from tot)::int parties
     from agg order by t desc nulls last, pid asc nulls last
     limit ${pageSize} offset ${offset}
@@ -674,7 +746,9 @@ export async function getEntityPartnersPaged(
     n: number;
     t: string | null;
     nc: number | string | null;
+    tj: string | null;
     pct: string | null;
+    of_top: string | null;
     parties: number;
   }[];
   // page past the end returns no rows — fall back to a bare count for the pager
@@ -700,6 +774,7 @@ export async function getEntityPartnersPaged(
       totalRon: Number(r.t ?? 0),
       pct: Number(r.pct ?? 0),
       nConsortium: Number(r.nc ?? 0),
+      ...(isAuth ? {} : { jointRon: Number(r.tj ?? 0), ofTop: Number(r.of_top ?? 0) }),
     })),
   };
 }
@@ -723,13 +798,19 @@ export interface EntitySubjects {
  * "Pe scurt": the entity's recorded value by CPV division, over exactly the
  * population of getEntityTxCounts and the partner list (DAs with a positive value
  * of at most 2 million lei + contract rows with a positive winner share). The
- * division values therefore add up to the page's total. The transaction rows are
+ * division values therefore add up to the page's total: an institution's at each
+ * winner's share, a firm's own total (getEntityTxCounts' `ownExact`) at the whole
+ * value of the contracts won with other winners. The transaction rows are
  * aggregated once and never materialized; the consortium count reads only the
  * multi-winner contract rows (no sort of every DA row, no spill to disk).
  */
 export async function getEntitySubjects(entityId: string, role: Role, limit = 3, sql: DbSql = db(), adjusted = false): Promise<EntitySubjects> {
   // Sums at the base year's prices (lib/price-index.ts): the divisions are then ranked by the adjusted value.
-  const value = adjusted ? sql`closing_value * ${priceFactorSql(sql, sql`left(finalization_date, 4)`)}` : sql`closing_value`;
+  const priced = (v: ReturnType<DbSql>) => (adjusted ? sql`${v} * ${priceFactorSql(sql, sql`left(finalization_date, 4)`)}` : v);
+  const value = priced(sql`closing_value`);
+  // A firm's domains are parts of its own total, which holds the contracts won with other winners at their whole
+  // value (owner, 15 December 2026); an institution's are parts of its total, where the shares add up.
+  const contractValue = role === "authority" ? value : priced(sql`case when n_winners > 1 then contract_value_full else closing_value end`);
   const id = await canonicalEntityId(sql, /^\d+$/.test(entityId) ? entityId : "0");
   const partyCol = role === "authority" ? sql`authority_id` : sql`supplier_id`;
   const rows = (await sql`
@@ -739,7 +820,7 @@ export async function getEntitySubjects(entityId: string, role: Role, limit = 3,
         from marts.da_transactions
         where ${partyCol} = ${id} and closing_value > 0 and closing_value <= 2000000
         union all
-        select left(cpv_code, 2), ${value}
+        select left(cpv_code, 2), ${contractValue}
         from marts.contract_transactions
         where ${partyCol} = ${id} and closing_value > 0
       ) u group by d
@@ -992,7 +1073,9 @@ export async function getEntityProfile(entityId: string): Promise<EntityProfile 
     left join marts.top_entities te
       on te.entity_id = ep.entity_id and te.role = ep.role
     where ep.entity_id = ${id}
-    order by ep.total_ron_full desc nulls last
+    -- The larger role first (the page's default tab): the firm role by its own total, what it won alone plus the
+    -- whole value of what it won with other winners (owner, 15 December 2026); the columns read 0 before the first run.
+    order by case when ep.role = 'supplier' then ep.total_ron_full - ep.joint_ron_part + ep.joint_ron_full else ep.total_ron_full end desc nulls last
   `) as unknown as {
     role: Role;
     name_display: string | null;

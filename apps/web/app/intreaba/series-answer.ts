@@ -1,6 +1,6 @@
 import type { BlockData, PartialYear } from "../../lib/ask/compile";
 import type { EvidenceFilters, EvidenceScope } from "../../lib/ask/evidence";
-import { countWords, formatChange, formatShare } from "../../lib/ask/answer-text";
+import { countWords, formatChange, formatShare, ownParts } from "../../lib/ask/answer-text";
 import { monthsLabel } from "../../lib/ask/months-window";
 import { retarget } from "../../lib/ask/filters/retarget";
 import { CHANNEL_PARTS, OTHER_PART, type SeriesPart, type SeriesPoint } from "../../lib/ask/series";
@@ -134,14 +134,24 @@ export function barLinks(spec: AskSpec, data: SeriesData, point: Pick<SeriesPoin
   return links;
 }
 
+/** Whether a record's value is part of a sum that holds it (to the ban: the two are added from the same rows). */
+export const recordInside = (record: number, sum: number): boolean => record <= sum + 0.005;
+
 export interface BarFact { label: string; value: string }
 /**
  * A bar's facts: its value and records, each part, the change against the
  * year before only between two complete years (on the incomplete last year,
- * the same months against the same months of the year before).
+ * the same months against the same months of the year before). On one firm's
+ * own total (SeriesPoint.joint), the value's two parts where it won anything
+ * with other winners.
  */
 export function barFacts(data: SeriesData, point: SeriesPoint, partial: readonly PartialYear[]): { facts: BarFact[]; lines: string[] } {
-  const facts: BarFact[] = [{ label: "Valoare", value: formatRonFull(point.value) }, { label: "Înregistrări", value: formatInt(point.count) }];
+  const own = ownParts(point);
+  const facts: BarFact[] = [
+    { label: "Valoare", value: formatRonFull(point.value) },
+    ...(own && own.joint > 0 ? [{ label: "Singură", value: formatRonFull(own.alone) }, { label: "Cu alți câștigători", value: formatRonFull(own.joint) }] : []),
+    { label: "Înregistrări", value: formatInt(point.count) },
+  ];
   const lines: string[] = [];
   for (const { part, value, count } of data.parts ? barParts(data, point) : [])
     lines.push(`${part.label}: ${formatRon(value)} · ${countWords(count, "înregistrare", "înregistrări")}${point.value > 0 ? ` · ${formatShare(value / point.value)}` : ""}`);
@@ -159,9 +169,16 @@ export function barFacts(data: SeriesData, point: SeriesPoint, partial: readonly
   return { facts, lines };
 }
 
-/** The largest record of a bar, as its line says it („1 contract: 946 mil. lei, 0,5% din an”). */
-export function largestWords(point: SeriesPoint, max: { value: number; src: "da" | "contracts" }): string {
-  const share = point.value > 0 ? ` (${formatShare(max.value / point.value)} din ${point.month ? "lună" : "an"})` : "";
+/**
+ * The largest record of a bar, as its line says it („Cea mai mare înregistrare: 946 mil. lei (0,5% din an)”). The
+ * record is a contract at its whole value (owner, 15 December 2026). Its share of the bar is said only while the
+ * record is inside the bar's sum: an institution's, a territory's or the country's bar holds the whole contract, and
+ * one firm's bar is its own total (alone plus the whole contracts won with others). Where the selection keeps only
+ * some of a contract's winners (firms by seat or size: `max.parts`, facet-parts.ts sumsHoldParts), the bar holds
+ * their parts and the contract can be larger than the bar: no share is said. Never a share above 100%.
+ */
+export function largestWords(point: SeriesPoint, max: { value: number; src: "da" | "contracts"; parts?: true }): string {
+  const share = point.value > 0 && !max.parts && recordInside(max.value, point.value) ? ` (${formatShare(max.value / point.value)} din ${point.month ? "lună" : "an"})` : "";
   return `Cea mai mare înregistrare: ${formatRon(max.value)}${share}`;
 }
 /** The contracts of a bar held out of the totals („2 contracte cu valoare probabil greșită, în afara barei”). */

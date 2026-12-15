@@ -1,12 +1,12 @@
 import { countyName } from "../../lib/counties";
-import { fileSlug } from "../../lib/ask/answer-text";
+import { fileSlug, ownParts, ownRows } from "../../lib/ask/answer-text";
 import type { BlockData, DistributionDataV1, DistributionDataV3, DistributionMember, ScoredMember } from "../../lib/ask/compile";
 import { CRITERION_LABEL, scoreBandOf } from "../../lib/ask/peer-groups-shared";
 import { RISK_BAND_WORD, riskBand, riskFact, riskPoints, type RiskCriterion } from "../../lib/risk-score";
-import { OUTSIDE_WHY, type FactOutsideRow, type FactSample } from "../../lib/ask/fact-check-shared";
+import { OUTSIDE_WHY, sampleValue, shownSamples, type FactOutsideRow, type FactSample } from "../../lib/ask/fact-check-shared";
 import { employeesWords } from "../../lib/ask/filters/words";
 import { isHistoricalProfile } from "../../lib/ask/population";
-import { placeShare, podiumRest, riskBandWord, riskPlaces } from "../../lib/ask/entity-card-shared";
+import { ownTotals, placeParts, placeShare, podiumRest, riskBandWord, riskPlaces } from "../../lib/ask/entity-card-shared";
 import type { AskSpec } from "../../lib/ask/spec";
 import { shownTrendList, trendRowView } from "./trend-answer";
 import { breakdownShown } from "./breakdown-answer";
@@ -65,6 +65,17 @@ const csvAny = (value: unknown): string => csvQ(value === undefined || value ===
 /** B − A of two amounts in lei, to the ban: a float subtraction leaves noise (1130000000.12 − 481712345.67 = 648287654.4499998). */
 export const leiDifference = (a: number, b: number): number => Math.round((b - a) * 100) / 100;
 
+/**
+ * A firm's own total in the file (owner, 15 December 2026): `valoare_lei` is what the firm won alone plus the whole
+ * value of the contracts it won with other winners, and the two parts are the file's last columns. No percentage of
+ * a total: such totals share contracts and do not add up. Empty on a row that does not carry the parts.
+ */
+const OWN_COLUMNS = "singura_lei,cu_alti_castigatori_lei";
+const ownCells = (row: { value: number; joint?: number | undefined }): string => {
+  const parts = ownParts(row);
+  return parts ? `${leiDifference(parts.joint, row.value)},${parts.joint}` : ",";
+};
+
 /** The rows of the shown result, as before F1b; the map's with its county facts (F5) where they are read. */
 function rowsOf(data: BlockData, spec: AskSpec, extra: CsvExtra = {}): string[] {
   switch (data.block) {
@@ -73,29 +84,38 @@ function rowsOf(data: BlockData, spec: AskSpec, extra: CsvExtra = {}): string[] 
       // CÂȘTIGĂTORII the list is narrowed to, on every row (S4t-band-csv: the title and the chips say it, the file too).
       const firms = spec.dim === "supplier";
       const band = firms ? employeesWords(spec.filters.minEmployees, spec.filters.maxEmployees)?.replace(/^cu /, "") ?? null : null;
-      return [`nume,${firms ? "sediu" : "judet"},valoare_lei,achizitii,populatie${band ? ",angajati" : ""}`,
-        ...data.rows.map((r) => `${csvQ(r.entityId ? r.name : countyName(r.name))},${csvQ(countyName(r.county))},${r.value},${r.count},${r.population ?? ""}${band ? `,${csvQ(band)}` : ""}`)];
+      // The rows of firms' own totals (a ranking of firms, one firm's institutions) end with the two parts.
+      const own = ownRows(data.rows);
+      return [`nume,${firms ? "sediu" : "judet"},valoare_lei,achizitii,populatie${band ? ",angajati" : ""}${own ? `,${OWN_COLUMNS}` : ""}`,
+        ...data.rows.map((r) => `${csvQ(r.entityId ? r.name : countyName(r.name))},${csvQ(countyName(r.county))},${r.value},${r.count},${r.population ?? ""}${band ? `,${csvQ(band)}` : ""}${own ? `,${ownCells(r)}` : ""}`)];
     }
     case "timeseries": {
       // F3: a month's column on a series month by month, a value per part of a split (its parts' labels as columns).
       const month = data.grain === "month", parts = data.parts ?? [];
+      // One firm's evolution: its two parts per bar, after the split's columns.
+      const own = ownRows(data.series);
       return [
-        `an,${month ? "luna," : ""}valoare_lei,achizitii${parts.map((p) => `,${csvQ(`valoare_${p.label}`)}`).join("")}`,
-        ...data.series.map((p) => `${p.year},${month ? `${p.month ?? ""},` : ""}${p.value},${p.count}${parts.map((part) => `,${p.parts?.[part.key]?.value ?? 0}`).join("")}`),
+        `an,${month ? "luna," : ""}valoare_lei,achizitii${parts.map((p) => `,${csvQ(`valoare_${p.label}`)}`).join("")}${own ? `,${OWN_COLUMNS}` : ""}`,
+        ...data.series.map((p) => `${p.year},${month ? `${p.month ?? ""},` : ""}${p.value},${p.count}${parts.map((part) => `,${p.parts?.[part.key]?.value ?? 0}`).join("")}${own ? `,${ownCells(p)}` : ""}`),
       ];
     }
     case "map":
       // F5 (map final §4 „Surse și CSV”): `inregistrari`, per inhabitant, the card's columns, the seat or the share.
       return mapCsvRows(data, spec, extra.mapFacts ?? null, csvQ);
     case "stat":
-      return ["valoare_lei,achizitii", `${data.stat.value},${data.stat.count}`];
+      // One firm's total: its two parts beside it.
+      return ownParts(data.stat) ? [`valoare_lei,achizitii,${OWN_COLUMNS}`, `${data.stat.value},${data.stat.count},${ownCells(data.stat)}`]
+        : ["valoare_lei,achizitii", `${data.stat.value},${data.stat.count}`];
     case "compare":
-      // Selection totals by stream; the risk columns are the historical profile.
+      // Selection totals by stream; the risk columns are the historical profile. A firm's value is its own total: the
+      // last two columns say its two parts (owner, 15 December 2026: alone, and the whole value of the contracts won
+      // with other winners); empty for an institution and in an answer stored before, whose value sums shares.
       return [
-        "nume,judet,valoare_lei,inregistrari,valoare_proceduri_lei,contracte_proceduri,o_singura_oferta,oferte_cunoscute,valoare_directe_lei,achizitii_directe,parteneri,cri_istoric,semnale_istorice,flags",
+        "nume,judet,valoare_lei,inregistrari,valoare_proceduri_lei,contracte_proceduri,o_singura_oferta,oferte_cunoscute,valoare_directe_lei,achizitii_directe,parteneri,cri_istoric,semnale_istorice,flags,valoare_singura_lei,valoare_cu_alti_castigatori_lei",
         ...data.entities.map((e) => [csvQ(e.name), csvQ(countyName(e.county)), e.value, e.count, e.streams?.contracts.value ?? "", e.streams?.contracts.count ?? "",
           e.streams?.contracts.singleBid ?? "", e.streams?.contracts.bidsKnown ?? "", e.streams?.da.value ?? "", e.streams?.da.count ?? "",
-          e.partners ?? "", e.cri ?? "", e.hasProfile === false ? "" : e.nFlags, csvQ(e.flags.join("|"))].join(",")),
+          e.partners ?? "", e.cri ?? "", e.hasProfile === false ? "" : e.nFlags, csvQ(e.flags.join("|")),
+          e.withOthers === undefined ? "" : leiDifference(e.withOthers, e.value), e.withOthers ?? ""].join(",")),
       ];
     case "distribution": {
       // distribution-3: the score (distributionScoreCsv). An answer stored before it keeps its table: distribution-2 (final
@@ -139,6 +159,19 @@ function rowsOf(data: BlockData, spec: AskSpec, extra: CsvExtra = {}): string[] 
       // entity_card-2 (F6c): the podium's places with their share of the total and the rest.
       if (data.podium) {
         const { places, total, selection } = data.podium, rest = podiumRest(data.podium);
+        // Firms' own totals (owner, 15 December 2026): `valoare_lei` is what the firm won alone plus the whole value of
+        // the contracts it won with other winners, the two parts in columns of their own at the end. Such a total is no
+        // part of the selection's sum, so the percentage stays empty (the column is kept for a reader of the older
+        // file) and no rest is computed; the selection's and the category's sums of shares are rows of their own.
+        if (spec.dim === "supplier" && ownTotals(data.podium)) return [
+          `loc,nume,judet,valoare_lei,${selection ? "procent_din_categorie" : "procent_din_total"},inregistrari,singura_lei,cu_alti_castigatori_lei`,
+          ...places.map((place, i) => {
+            const parts = placeParts(place);
+            return [i + 1, csvQ(place.name), csvQ(countyName(place.county)), place.value, "", place.count, parts?.alone ?? "", parts?.joint ?? ""].join(",");
+          }),
+          ...(selection && total ? [["", csvQ(`categoria: ${total.entities}`), "", total.value, "", total.count, "", ""].join(",")] : []),
+          ...(selection ?? total ? [["", csvQ(`toată selecția: ${(selection ?? total)!.entities}`), "", (selection ?? total)!.value, "", (selection ?? total)!.count, "", ""].join(",")] : []),
+        ];
         // Under a band of CÂȘTIGĂTORII the share is of the category (the firms in the band), the selection's total a row of its own.
         return [
           `loc,nume,judet,valoare_lei,${selection ? "procent_din_categorie" : "procent_din_total"},inregistrari`,
@@ -169,17 +202,18 @@ function rowsOf(data: BlockData, spec: AskSpec, extra: CsvExtra = {}): string[] 
     }
     case "fact_check": {
       // fact_check-2: the list on screen (the five largest and the most recent), then the rows outside the sums it names
-      // (framework ceilings, excluded rows), each with whether it is in the sums.
+      // (framework ceilings, excluded rows), each with whether it is in the sums. A record is the contract: `valoare_lei`
+      // is its whole value, as on screen, with the other winners named in the last column (the sources' CSV does the same).
       const f = data.fact;
       if (f.version !== 2) return ["cod,data,ce,valoare_lei", ...f.samples.map((s) => `${csvQ(s.daCode)},${csvQ(s.date)},${csvQ(s.cpvName)},${s.value}`)];
       const sample = (s: FactSample) => [csvQ(s.recent ? "cea mai recentă" : "cele mai mari"), csvQ(s.daCode), csvQ(s.date), csvQ(s.cpvName),
-        s.src === "da" ? "achizitie_directa" : "contract", csvQ(s.procedure ?? ""), s.nWinners ?? "", s.fullValue ?? "", s.bids ?? "",
-        s.kind === "framework" ? "da (plafon)" : "da", s.value].join(",");
+        s.src === "da" ? "achizitie_directa" : "contract", csvQ(s.procedure ?? ""), s.nWinners ?? "", s.bids ?? "",
+        s.kind === "framework" ? "da (plafon)" : "da", sampleValue(s), csvQ((s.coWinners ?? []).map((w) => w.name).join("; "))].join(",");
       const outside = (r: FactOutsideRow) => [csvQ(r.category === "framework" ? "acord-cadru" : `exclus: ${OUTSIDE_WHY[r.category]}`), csvQ(r.code), csvQ(r.date),
-        csvQ(r.what), r.src === "da" ? "achizitie_directa" : "contract", csvQ(r.procedure ?? ""), "", "", "", "nu", r.value ?? ""].join(",");
+        csvQ(r.what), r.src === "da" ? "achizitie_directa" : "contract", csvQ(r.procedure ?? ""), "", "", "nu", r.value ?? "", csvQ("")].join(",");
       return [
-        "categorie,cod,data,ce,sursa,procedura,castigatori,valoare_contract_integral,oferte,in_sume,valoare_lei",
-        ...f.samples.map(sample), ...(f.frameworks?.rows ?? []).map(outside), ...(f.excluded?.rows ?? []).map(outside),
+        "categorie,cod,data,ce,sursa,procedura,castigatori,oferte,in_sume,valoare_lei,alti_castigatori",
+        ...shownSamples(f.samples).map(sample), ...(f.frameworks?.rows ?? []).map(outside), ...(f.excluded?.rows ?? []).map(outside),
       ];
     }
     case "trend": {

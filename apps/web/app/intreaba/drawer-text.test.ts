@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { countyFixed, cpvRepeatsTitle, dateSpan, kindCounts, recordExactValue, records, savedKind, splitScopeLabel, stateNote, summaryParts } from "./drawer-text";
+import { countyFixed, cpvRepeatsTitle, dateSpan, drawerSort, firmList, kindCounts, recordExactValue, recordKey, records, savedKind, SELECTION_SHARE, selectionShare, splitScopeLabel, stateNote, summaryParts, wholeContractValue } from "./drawer-text";
 
 // The records drawer (owner, 2 November 2026): on a phone the record comes first; sizes, the state's colour,
 // the exact value and the profile note's border follow the critique of the same day.
@@ -56,13 +56,65 @@ describe("a record's compact row (UX audit Z3-03)", () => {
 
 describe("a record's details", () => {
   it("gives the exact value in lei with bani only when it says more than the amount listed", () => {
-    expect(recordExactValue({ valueExact: "3250", nWinners: null })).toBeNull();
-    expect(recordExactValue({ valueExact: "5112469.92", nWinners: 1 })).toBeNull();
-    expect(recordExactValue({ valueExact: "941326.2", nWinners: null })).toBeNull();
-    expect(recordExactValue({ valueExact: "1333.333333", nWinners: 3 })).toBe("1.333,333333 lei");
-    expect(recordExactValue({ valueExact: "0.004", nWinners: null })).toBe("0,004 lei");
-    // A consortium's share, even when the bani say it all.
-    expect(recordExactValue({ valueExact: "2500.00", nWinners: 2 })).toBe("2.500,00 lei");
+    expect(recordExactValue({ valueExact: "3250" })).toBeNull();
+    expect(recordExactValue({ valueExact: "5112469.92" })).toBeNull();
+    expect(recordExactValue({ valueExact: "941326.2" })).toBeNull();
+    expect(recordExactValue({ valueExact: "1333.333333" })).toBe("1.333,333333 lei");
+    expect(recordExactValue({ valueExact: "0.004" })).toBe("0,004 lei");
+    // A contract with several winners is listed whole: its value is the source's figure, with nothing more to spell out.
+    expect(recordExactValue({ valueExact: "2500.00" })).toBeNull();
+  });
+
+  it("says the contract's whole value only where the row's value is another figure", () => {
+    expect(wholeContractValue({ valueExact: "858437469.2", contractValueFull: "858437469.20" })).toBeNull();
+    expect(wholeContractValue({ valueExact: "3250", contractValueFull: null })).toBeNull();
+    // A row that still carries a winner's share (an answer of a server before 15 December 2026).
+    expect(wholeContractValue({ valueExact: "171687493.84", contractValueFull: "858437469.2" })).toBe("858437469.2");
+  });
+
+  it("names the other winners on one firm's list and all of them on any other", () => {
+    expect(firmList({ filters: { supplierId: 2124463 } })).toBe(true);
+    expect(firmList({ filters: { supplierName: "Erbasu" } })).toBe(true);
+    expect(firmList({ filters: { authorityId: 2145416 } })).toBe(false);
+    expect(firmList({ filters: { county: "Cluj" } }, { county: "Cluj" } as never)).toBe(false);
+    // A ranking's row opened is that firm's list; a band of firms is not one firm's.
+    expect(firmList({ filters: { authorityId: 2145416 } }, { role: "supplier", entityIds: ["2124463"] })).toBe(true);
+    expect(firmList({ filters: {} }, { role: "supplier", entityIds: ["1", "2"] })).toBe(false);
+    expect(firmList({ filters: {} }, { role: "authority", entityIds: ["1"] })).toBe(false);
+    // Two firms compared: both firms' records, until one side is opened.
+    expect(firmList({ filters: { supplierId: 1, compareWithId: 2 } })).toBe(false);
+    expect(firmList({ filters: { supplierId: 1, compareWithId: 2 } }, { role: "supplier", entityIds: ["2"] })).toBe(true);
+  });
+
+  it("lists a contract with several winners whole: no share wording, no key by winner", () => {
+    const source = readFileSync(new URL("./EvidenceDrawer.tsx", import.meta.url), "utf8");
+    expect(source).not.toMatch(/Cotă 1\/|cotele firmelor|în asociere|consorțiu/);
+    expect(source).not.toMatch(/key=\{[^}]*supplierId/);
+    expect(source).toContain("<CoWinners row={r} ofFirm={ofFirm} />");
+  });
+
+  it("keeps one order by value: the older order by the whole purchase is „Valoare”", () => {
+    expect(drawerSort("whole")).toBe("value");
+    expect(drawerSort("value")).toBe("value");
+    expect(drawerSort("date")).toBe("date");
+    expect(drawerSort(undefined)).toBeUndefined();
+  });
+
+  it("says the selected firms' part beside the sum only where the list adds more than the answer", () => {
+    expect(selectionShare({ sourceValue: "21506113157.67", shareValue: "16012532125.40" })).toBe("16.012.532.125 lei");
+    expect(`, ${SELECTION_SHARE} ${selectionShare({ sourceValue: "500", shareValue: "250" })}`).toBe(", din care partea firmelor din selecție: 250 lei");
+    // Every other list (an institution's, one firm's, a peer's): the two are one sum, nothing is added to the line.
+    expect(selectionShare({ sourceValue: "26991266297.18" })).toBeNull();
+    expect(selectionShare({ sourceValue: "500.00", shareValue: "500" })).toBeNull();
+  });
+
+  it("keys a row by its record, never by a winner", () => {
+    const row = { src: "contracts" as const, refId: "593783" };
+    expect(recordKey(row, 0)).toBe("contracts:593783:0");
+    expect(recordKey({ ...row, valueHeld: true }, 0)).toBe("held:contracts:593783:0");
+    // Two rows of one contract (a server before the change) still get two keys.
+    expect(recordKey(row, 0)).not.toBe(recordKey(row, 1));
+    expect(recordKey({ src: "da", refId: null }, 4)).toBe("da:?:4");
   });
 
   it("says a state only where the kind does not: never an accepted acquisition's, never a contract's none", () => {

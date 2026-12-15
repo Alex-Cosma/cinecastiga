@@ -8,6 +8,7 @@ import { authorityKindCond } from "./authority-kind";
 import { employeesCond, firmSeatCond, newFirmCond, ownCountySql, purchaseKindCond, seatCountyCond } from "./predicates";
 import { sizeRanges, type Procedure, type PurchaseKind } from "./purchase";
 import { trendChannelColumns } from "./trend-partition";
+import { readsPerWinner } from "./joint";
 
 /**
  * Answers from the rollups of the nightly build (packages/db/src/ask-rollups.ts)
@@ -522,6 +523,34 @@ export async function rollupDaysReady(sql: DbSql): Promise<boolean> {
   return daysReady.ok;
 }
 /**
+ * The columns of contracts with several winners (owner, 15 December 2026; packages/db/src/joint-contracts.ts) on the
+ * pair and entity rollups (vj_part, vj_full, nj, nc beside v and n: ASK_JOINT_TABLES) and on agg_top_entities (the
+ * same with its suffixes, from nc_plaf to vj_full_all). Probed apart, as the days: the tables are created again by
+ * every transactions stage, so between a deploy and the first run after it they have none of these columns, and a
+ * statement that names one would fail. A reader that needs a firm's own total (v - vj_part + vj_full) or an
+ * institution's number of contracts (nc) asks here first and keeps its reading of before until the columns are there.
+ * `nc` is the last of the four a build writes, on every one of the seven tables, so its presence proves the others.
+ */
+let jointReady: { ok: boolean; at: number } | null = null;
+export async function jointRollupReady(sql: DbSql): Promise<boolean> {
+  // Tests only (joint.ts perWinnerReadingForTests): the rollups' parity with the live groupings is read on per-winner rows.
+  if (readsPerWinner()) return false;
+  if (jointReady && Date.now() - jointReady.at < 600_000) return jointReady.ok;
+  const [row] = (await sql`
+    select count(*) = 7 ok
+    from pg_attribute a
+    where not a.attisdropped
+      and ((a.attname = 'nc' and a.attrelid in (to_regclass('marts.agg_pair_year'), to_regclass('marts.agg_entity_month'),
+              to_regclass('marts.agg_entity_year'), to_regclass('marts.agg_entity_kind_year'),
+              to_regclass('marts.agg_entity_kind_month'), to_regclass('marts.agg_pair_kind_year')))
+        or (a.attname = 'nc_plaf' and a.attrelid = to_regclass('marts.agg_top_entities')))
+  `) as unknown as { ok: boolean }[];
+  jointReady = { ok: Boolean(row?.ok), at: Date.now() };
+  return jointReady.ok;
+}
+/** Tests: probe again. */
+export function forgetJointRollup(): void { jointReady = null; }
+/**
  * da_tx_cpv_cover_idx present (S5 PRE-trend, TRANSACTION_MART_BUILD_INDEXES): the direct acquisitions of a domain,
  * with their buyer, firm, value, county and day, from the index alone. A national domain of at most
  * DOMAIN_LIVE_ROWS records is then counted live in the windows, „Din care”, the bars and the map's county facts
@@ -702,8 +731,20 @@ export interface RollupTableOpts {
   keep?: (id: Fragment) => Fragment;
   /** The seat column is filled (mart-columns.ts): a firm's county is its seat (predicates.ts ownCountySql, F4). */
   seat: boolean;
+  /**
+   * A ranking of firms by each firm's own total (owner, 15 December 2026): what it won alone plus the whole value of
+   * the contracts it won with other winners (v - vj_part + vj_full), which is `v` and the order; `vj` is the second
+   * part. The selection's and the band's totals (tv, gv) stay the sums of the shares: a firm's own totals do not add
+   * up. Asked only once the rollups have the columns (jointRollupReady).
+   */
+  joint?: boolean;
+  /**
+   * A ranking of institutions counts a contract once: the rows a count of rows holds beyond one per contract, by
+   * institution (joint.ts jointExtraSql: k, x), taken out of n and of the selection's and the band's counts.
+   */
+  extra?: Fragment | null;
 }
-export interface RollupTableRow { id: string; nm: string; co: string | null; v: string; n: string; tv?: string; tn?: string; te?: string; gv?: string; gn?: string; ge?: string }
+export interface RollupTableRow { id: string; nm: string; co: string | null; v: string; n: string; vj?: string; tv?: string; tn?: string; te?: string; gv?: string; gn?: string; ge?: string }
 
 /**
  * case "table", dim authority/supplier, value or count measure: the live
@@ -725,6 +766,11 @@ export async function rollupTable(sql: DbSql, plan: { source: RollupSource; filt
   const sortKey = o.sort ?? (o.measure === "count" ? "count" : "value");
   // The county beside each entity: an institution's own, a firm's seat (owner-seat-switch).
   const county = ownCountySql(sql, o.dim, o.seat);
+  // A firm's own total and its part won with other winners (RollupTableOpts.joint); the sum of the shares otherwise.
+  const own: Fragment = o.joint ? sql`sum(p.v) - sum(p.vj_part) + sum(p.vj_full)` : sql`sum(p.v)`;
+  const vj: Fragment = o.joint ? sql`sum(p.vj_full)` : sql`null::numeric`;
+  // The institutions' rows beyond one per contract (RollupTableOpts.extra), beside the groups.
+  const extras: Fragment = o.extra ? sql`left join (${o.extra}) x on x.k = g.id` : sql`left join (select null::bigint k, 0::bigint x where false) x on false`;
   const count = async () => Number(((await sql`
     select count(distinct ${id}) t from ${fromSource(sql, source, "p")} where ${where} and ${id} is not null
   `) as unknown as { t: string }[])[0]?.t ?? 0);
@@ -732,21 +778,24 @@ export async function rollupTable(sql: DbSql, plan: { source: RollupSource; filt
     const aggSort = sortKey === "count" ? sql`n` : sql`v`;
     const rows = (await sql`
       with g as (
-        select ${id} id, sum(p.v) v, sum(p.n) n
-        from ${fromSource(sql, source, "p")}
-        where ${where} and ${id} is not null
-        group by ${id}
+        select g.id, g.v, g.vs, g.vj, g.n - coalesce(x.x, 0) n
+        from (
+          select ${id} id, ${own} v, sum(p.v) vs, ${vj} vj, sum(p.n) n
+          from ${fromSource(sql, source, "p")}
+          where ${where} and ${id} is not null
+          group by ${id}
+        ) g ${extras}
       ), topg as (
-        select g.id, g.v, g.n, sel.tv, sel.tn, sel.te, sum(g.v) over () gv, sum(g.n) over () gn, count(*) over () ge
-        from g cross join (select coalesce(sum(v), 0) tv, coalesce(sum(n), 0) tn, count(*) te from g) sel
+        select g.id, g.v, g.vj, g.n, sel.tv, sel.tn, sel.te, sum(g.vs) over () gv, sum(g.n) over () gn, count(*) over () ge
+        from g cross join (select coalesce(sum(vs), 0) tv, coalesce(sum(n), 0) tn, count(*) te from g) sel
         where ${o.keep(sql`g.id`)}
         order by ${aggSort} ${order}, g.id
         ${limit}
       )
-      select t.id, coalesce(max(ep.name_display), '(fără nume)') nm, max(${county}) co, t.v, t.n, t.tv, t.tn, t.te, t.gv, t.gn, t.ge
+      select t.id, coalesce(max(ep.name_display), '(fără nume)') nm, max(${county}) co, t.v, t.vj, t.n, t.tv, t.tn, t.te, t.gv, t.gn, t.ge
       from topg t
       left join marts.entity_profile ep on ep.entity_id = t.id and ep.role = ${o.dim}
-      group by t.id, t.v, t.n, t.tv, t.tn, t.te, t.gv, t.gn, t.ge
+      group by t.id, t.v, t.vj, t.n, t.tv, t.tn, t.te, t.gv, t.gn, t.ge
       order by ${sortKey === "count" ? sql`t.n` : sql`t.v`} ${order}, t.id
     `) as unknown as RollupTableRow[];
     if (!o.paged) return { rows, total: null };
@@ -757,7 +806,9 @@ export async function rollupTable(sql: DbSql, plan: { source: RollupSource; filt
   }
   if (sortKey === "value" || sortKey === "count" || sortKey === "percap") {
     const aggSort = sortKey === "count" ? sql`n` : sql`v`;
-    const rows = (await sql`
+    // The plain ranking keeps its one level (the totals as window sums over the groups); with the columns of
+    // contracts with several winners or the institutions' extra rows, the groups are read first.
+    const rows = (!o.joint && !o.extra ? await sql`
       with topg as (
         select ${id} id, sum(p.v) v, sum(p.n) n,
                sum(sum(p.v)) over () tv,
@@ -775,6 +826,27 @@ export async function rollupTable(sql: DbSql, plan: { source: RollupSource; filt
       left join marts.entity_profile ep on ep.entity_id = t.id and ep.role = ${o.dim}
       group by t.id, t.v, t.n, t.tv, t.tn, t.te
       order by ${sortKey === "count" ? sql`t.n` : sql`t.v`} ${order}, t.id
+    ` : await sql`
+      with g as (
+        select g.id, g.v, g.vs, g.vj, g.n - coalesce(x.x, 0) n
+        from (
+          select ${id} id, ${own} v, sum(p.v) vs, ${vj} vj, sum(p.n) n
+          from ${fromSource(sql, source, "p")}
+          where ${where} and ${id} is not null
+          group by ${id}
+        ) g ${extras}
+      ), topg as (
+        select g.id, g.v, g.vj, g.n, sum(g.vs) over () tv, sum(g.n) over () tn, count(*) over () te
+        from g
+        order by ${aggSort} ${order}, g.id
+        ${limit}
+      )
+      select t.id, coalesce(max(ep.name_display), '(fără nume)') nm,
+             max(${county}) co, t.v, t.vj, t.n, t.tv, t.tn, t.te
+      from topg t
+      left join marts.entity_profile ep on ep.entity_id = t.id and ep.role = ${o.dim}
+      group by t.id, t.v, t.vj, t.n, t.tv, t.tn, t.te
+      order by ${sortKey === "count" ? sql`t.n` : sql`t.v`} ${order}, t.id
     `) as unknown as RollupTableRow[];
     if (!o.paged) return { rows, total: null };
     return { rows, total: rows[0]?.te !== undefined ? Number(rows[0].te) : await count() };
@@ -783,12 +855,15 @@ export async function rollupTable(sql: DbSql, plan: { source: RollupSource; filt
   const sortFrag = sortKey === "name" ? sql`g.nm` : county;
   const rows = (await sql`
     with g as (
-      select ${id} id, max(p.nm) nm, sum(p.v) v, sum(p.n) n
-      from ${fromSource(sql, source, "p")}
-      where ${where} and ${id} is not null
-      group by ${id}
+      select g.id, g.nm, g.v, g.vj, g.n - coalesce(x.x, 0) n
+      from (
+        select ${id} id, max(p.nm) nm, ${own} v, ${vj} vj, sum(p.n) n
+        from ${fromSource(sql, source, "p")}
+        where ${where} and ${id} is not null
+        group by ${id}
+      ) g ${extras}
     )
-    select g.id, g.nm, ${county} co, g.v, g.n, count(*) over () te
+    select g.id, g.nm, ${county} co, g.v, g.vj, g.n, count(*) over () te
     from g
     left join marts.entity_profile ep on ep.entity_id = g.id and ep.role = ${o.dim}
     ${o.keep ? sql`where ${o.keep(sql`g.id`)}` : sql``}
@@ -823,6 +898,12 @@ const TOP_ENTITIES_KEPT = 2000;
 export async function rankedWithout(sql: DbSql, o: {
   dim: Role; ids: readonly string[]; measure: "value" | "count"; topN: number; seat: boolean;
   live: { own: (ids: readonly string[]) => Promise<{ id: string; v: string; n: string }[]>; unassigned: () => Promise<{ v: string; n: string }> };
+  /**
+   * The columns of contracts with several winners are there (jointRollupReady): a firm's row is its own total
+   * (v - vj_part + vj_full, with `vj`), in that order; an institution's records are its contracts (nc). The totals
+   * stay what they were: the sum of the shares and the rows (the caller takes the rows beyond one per contract out).
+   */
+  joint?: boolean;
 }): Promise<RollupTableRow[] | null> {
   if (o.topN + o.ids.length > TOP_ENTITIES_KEPT) return null;
   const ids = sql.array([...o.ids]);
@@ -835,7 +916,10 @@ export async function rankedWithout(sql: DbSql, o: {
   // The records no entity of the role holds are in agg_national, never in a ranking of that role.
   const none = await o.live.unassigned();
   if (Number(none.n) > 0) own.push({ id: "", ...none });
-  const ord = o.measure === "count" ? sql`n_plaf desc, eid` : sql`v_plaf desc, eid`;
+  const firms = o.joint && o.dim === "supplier", contracts = o.joint && o.dim === "authority";
+  const v: Fragment = firms ? sql`v_plaf - vj_part_plaf + vj_full_plaf` : sql`v_plaf`;
+  const n: Fragment = contracts ? sql`nc_plaf::bigint` : sql`n_plaf`;
+  const ord = o.measure === "count" ? sql`${n} desc, eid` : sql`${v} desc, eid`;
   // Their sums in numeric, as the rollup's window sums (an empty array has no type to bind).
   const ownRows = own.length
     ? sql`select * from unnest(${sql.array(own.map((row) => row.v))}::numeric[], ${sql.array(own.map((row) => row.n))}::bigint[])`
@@ -847,17 +931,17 @@ export async function rankedWithout(sql: DbSql, o: {
              (select coalesce(sum(n_plaf), 0) from ${martAs(sql, "agg_national")}) - (select coalesce(sum(n), 0) from own) tn,
              (select count(*) from marts.entity_profile ep where ep.role = ${o.dim} and ep.total_ron_split > 0) - ${left} te
     )
-    select t.eid id, coalesce(ep.name_display, '(fără nume)') nm, ${ownCountySql(sql, o.dim, o.seat)} co, t.v_plaf v, t.n_plaf n, sel.tv, sel.tn, sel.te
-    from (select eid, v_plaf, n_plaf from ${martAs(sql, "agg_top_entities")} where role = ${o.dim} and not (eid = any(${ids}::bigint[])) order by ${ord} limit ${o.topN}) t
+    select t.eid id, coalesce(ep.name_display, '(fără nume)') nm, ${ownCountySql(sql, o.dim, o.seat)} co, t.v, t.n${firms ? sql`, t.vj` : sql``}, sel.tv, sel.tn, sel.te
+    from (select eid, ${v} v, ${n} n${firms ? sql`, vj_full_plaf vj` : sql``} from ${martAs(sql, "agg_top_entities")} where role = ${o.dim} and not (eid = any(${ids}::bigint[])) order by ${ord} limit ${o.topN}) t
     left join marts.entity_profile ep on ep.entity_id = t.eid and ep.role = ${o.dim}
     cross join sel
-    order by ${o.measure === "count" ? sql`t.n_plaf desc, t.eid` : sql`t.v_plaf desc, t.eid`}
+    order by ${o.measure === "count" ? sql`t.n desc, t.eid` : sql`t.v desc, t.eid`}
   `) as unknown as RollupTableRow[];
 }
 
 /** case "table", dim county: the live county ranking on a rollup (every source has the buyer county). */
 export async function rollupCountyTable(sql: DbSql, plan: { source: RollupSource; filters: RollupFilters },
-  o: Omit<RollupTableOpts, "dim" | "seat">): Promise<{ rows: { c: string; v: string; n: string }[]; total: number | null }> {
+  o: Omit<RollupTableOpts, "dim" | "seat" | "joint">): Promise<{ rows: { c: string; v: string; n: string }[]; total: number | null }> {
   const { source, filters } = plan;
   const where = rollupWhere(sql, source, filters, "p");
   const limit = o.paged ? sql`limit ${o.pageSize} offset ${o.page * o.pageSize}` : sql`limit ${o.topN}`;
@@ -867,11 +951,15 @@ export async function rollupCountyTable(sql: DbSql, plan: { source: RollupSource
   const cnt = o.paged
     ? ((await sql`select count(distinct p.county) t from ${fromSource(sql, source, "p")} where ${where} and p.county is not null`) as unknown as { t: string }[])
     : null;
+  // A county's records count a contract once (RollupTableOpts.extra, by county).
   const rows = (await sql`
-    select p.county c, coalesce(sum(p.v), 0) v, sum(p.n) n
-    from ${fromSource(sql, source, "p")}
-    where ${where} and p.county is not null
-    group by 1
+    select g.c, g.v, g.n - coalesce(x.x, 0) n
+    from (
+      select p.county c, coalesce(sum(p.v), 0) v, sum(p.n) n
+      from ${fromSource(sql, source, "p")}
+      where ${where} and p.county is not null
+      group by 1
+    ) g ${o.extra ? sql`left join (${o.extra}) x on x.k = g.c` : sql`left join (select null::text k, 0::bigint x where false) x on false`}
     order by ${sortFrag} ${o.sort ? dir : sql`desc`}, c
     ${limit}
   `) as unknown as { c: string; v: string; n: string }[];
@@ -889,11 +977,17 @@ export async function rollupCountyTable(sql: DbSql, plan: { source: RollupSource
  * entity_profile, for the shown rows only (as live).
  */
 export function rollupTrendGrouped(sql: DbSql, plan: { source: RollupSource; filters: RollupFilters },
-  o: { dim: Role | "county"; yearA: number; yearB: number; days?: boolean }): { grouped: Fragment } | { reason: string } {
+  o: { dim: Role | "county"; yearA: number; yearB: number; days?: boolean; /** A trend of firms on a build with the firms' totals (jointRollupReady). */ own?: boolean }): { grouped: Fragment } | { reason: string } {
   const { source, filters } = plan;
   const where = rollupWhere(sql, source, filters, "p", { years: false });
   const a = String(o.yearA), b = String(o.yearB);
-  const va: Fragment = sql`coalesce(sum(p.v) filter (where p.y = ${a}), 0)`, vb: Fragment = sql`coalesce(sum(p.v) filter (where p.y = ${b}), 0)`;
+  // A firm's own total of a year: what it won alone plus the whole value of the contracts won with other winners
+  // (v - vj_part + vj_full); the sums of its shares go beside it (sa, sb), for what a group adds up (trend-partition.ts).
+  const own = o.own === true && o.dim === "supplier";
+  const total: Fragment = own ? sql`p.v - p.vj_part + p.vj_full` : sql`p.v`;
+  const va: Fragment = sql`coalesce(sum(${total}) filter (where p.y = ${a}), 0)`, vb: Fragment = sql`coalesce(sum(${total}) filter (where p.y = ${b}), 0)`;
+  const shares: Fragment = own ? sql`, coalesce(sum(p.v) filter (where p.y = ${a}), 0) sa, coalesce(sum(p.v) filter (where p.y = ${b}), 0) sb` : sql``;
+  const totalSrc: Fragment = own ? sql`p.v_src - p.vj_part_src + p.vj_full_src` : sql`p.v_src`;
   const key: Fragment | null = o.dim === "county" ? sql`p.county` : idColumn(sql, source, o.dim, "p");
   if (!key) return { reason: `the ${source.table} rollup has no ${o.dim} id` };
   // agg_cpv_year keeps the whole first and last date (d0, d1); the pair and entity rollups the day.
@@ -907,7 +1001,7 @@ export function rollupTrendGrouped(sql: DbSql, plan: { source: RollupSource; fil
     last: last ? sql`max(${last}) filter (where p.src = ${src})` : null,
   }));
   return { grouped: sql`
-    select ${key} id, ${va} va, ${vb} vb${adjusting() ? sql`, coalesce(sum(p.v_src) filter (where p.y = ${a}), 0) va_src` : sql``}, ${channels}
+    select ${key} id, ${va} va, ${vb} vb${shares}${adjusting() ? sql`, coalesce(sum(${totalSrc}) filter (where p.y = ${a}), 0) va_src` : sql``}, ${channels}
     from ${fromSource(sql, source, "p")}
     where ${where} and ${key} is not null and p.y in (${a}, ${b})
     group by ${key}
@@ -1076,6 +1170,16 @@ export interface CompareQueryParts {
   focalId: string;
   compareId: string;
 }
+/**
+ * Contracts with several winners in a comparison's sums (owner, 15 December 2026; lib/ask/joint.ts), as its case
+ * decides once for all its queries:
+ * - `value`: what a record adds to its entity's sum. Two firms: the contract's whole value (adjusted.ts wholeValue),
+ *   so every sum is the firm's own total; two institutions: the winner's share, as before.
+ * - `rows`: the test of a record of a contract with several winners (`d.n_winners > 1`; `false` on direct
+ *   acquisitions alone, which have no such column).
+ * Without it every query is, to the letter, the one of before.
+ */
+export interface CompareJoint { value: Fragment; rows: Fragment }
 const partnerColumns = (sql: DbSql, focalRole: Role) => focalRole === "authority"
   ? { party: sql`d.authority_id`, other: sql`d.supplier_id`, otherRole: "supplier" as const }
   : { party: sql`d.supplier_id`, other: sql`d.authority_id`, otherRole: "authority" as const };
@@ -1096,12 +1200,14 @@ export async function compareParties(sql: DbSql, c: CompareQueryParts): Promise<
  * institution, supplier and county, read twice (S4 review: the seats were a second pass over both institutions'
  * records, +21% buffers on Cluj-Napoca and Timișoara).
  */
-export async function compareInstitutionParties(sql: DbSql, c: CompareQueryParts, seat: { county: Fragment; foreign: Fragment }): Promise<{
+export async function compareInstitutionParties(sql: DbSql, c: CompareQueryParts, seat: { county: Fragment; foreign: Fragment }, joint: CompareJoint | null = null): Promise<{
   parties: { id: string; n: number }[]; seats: { id: string; cls: "same" | "other" | "abroad" | "unknown"; value: string }[];
+  /** With `joint`: the institutions whose values by firm include equal shares of contracts with several winners (an estimate, said as one). */
+  estimated: string[];
 }> {
   const rows = (await sql`
     with x as materialized (
-      select d.authority_id::text id, d.supplier_id other, d.county, sum(d.closing_value) v
+      select d.authority_id::text id, d.supplier_id other, d.county, sum(d.closing_value) v${joint ? sql`, bool_or(${joint.rows}) j` : sql``}
       from ${c.source} d where ${c.where} group by 1, 2, 3)
     select 'parties' k, x.id, null::text cls, count(distinct x.other)::text v from x where x.other is not null group by x.id
     union all
@@ -1109,11 +1215,14 @@ export async function compareInstitutionParties(sql: DbSql, c: CompareQueryParts
                                when ${seat.county} is null or x.county is null then 'unknown'
                                when ${seat.county} = x.county then 'same' else 'other' end, sum(x.v)::text
     from x left join marts.entity_profile ep on ep.entity_id = x.other and ep.role = 'supplier'
-    group by 2, 3
-  `) as unknown as { k: "parties" | "seats"; id: string; cls: string | null; v: string }[];
+    group by 2, 3${joint ? sql`
+    union all
+    select 'estimated', x.id, null::text, null::text from x where x.j group by x.id` : sql``}
+  `) as unknown as { k: "parties" | "seats" | "estimated"; id: string; cls: string | null; v: string }[];
   return {
     parties: rows.filter((r) => r.k === "parties").map((r) => ({ id: r.id, n: Number(r.v) })),
     seats: rows.filter((r) => r.k === "seats").map((r) => ({ id: r.id, cls: r.cls as "same" | "other" | "abroad" | "unknown", value: r.v })),
+    estimated: rows.filter((r) => r.k === "estimated").map((r) => r.id),
   };
 }
 
@@ -1161,38 +1270,45 @@ export async function compareSharedPartners(sql: DbSql, c: CompareQueryParts):
  *   with their suppliers' seats, compareInstitutionParties), the top four partners and the shared ones.
  */
 export interface CompareRecordRows {
-  streams: { id: string; src: string; value: string; n: number; single_bid: string | number; single_known: string | number; no_cpv: string }[];
-  years: { id: string; y: number; value: string; n: number }[];
-  domains: { id: string; g: string; value: string; groups: number }[];
+  /** `joint` (with `own`): of `value`, the whole value of the contracts won with other winners. */
+  streams: { id: string; src: string; value: string; n: number; single_bid: string | number; single_known: string | number; no_cpv: string; joint?: string }[];
+  years: { id: string; y: number; value: string; n: number; joint?: string }[];
+  domains: { id: string; g: string; value: string; groups: number; joint?: string }[];
 }
-export async function compareRecordPass(sql: DbSql, c: CompareQueryParts, o: { src: Fragment; singleBid: boolean; domains: number }): Promise<CompareRecordRows> {
+/**
+ * `own` (two firms; CompareJoint): every sum is the firm's own total, each contract at its whole value, with the part
+ * won with other winners beside the streams, the years and the domains. Without it the sums of shares, as before.
+ */
+export async function compareRecordPass(sql: DbSql, c: CompareQueryParts, o: { src: Fragment; singleBid: boolean; domains: number; own?: CompareJoint | null }): Promise<CompareRecordRows> {
   const { party } = partnerColumns(sql, c.focalRole);
+  const own = o.own ?? null;
   const rows = (await sql`
     with a as materialized (
       select ${party}::text id, ${o.src} src, substr(d.finalization_date, 1, 4) y, substr(d.cpv_code, 1, 5) g,
-             sum(d.closing_value) v, count(*) n,
+             sum(${own ? own.value : sql`d.closing_value`}) v, ${own ? sql`coalesce(sum(${own.value}) filter (where ${own.rows}), 0)` : sql`0::numeric`} j, count(*) n,
              ${o.singleBid ? sql`count(*) filter (where d.is_single_bidder)` : sql`0::bigint`} sb,
              ${o.singleBid ? sql`count(*) filter (where d.is_single_bidder is not null)` : sql`0::bigint`} sk
       from ${c.source} d where ${c.where} group by 1, 2, 3, 4)
     select 'streams' k, a.id, a.src x, sum(a.v)::text value, sum(a.n)::text n, sum(a.sb)::bigint::text sb, sum(a.sk)::bigint::text sk,
-           coalesce(sum(a.v) filter (where a.g is null), 0)::text no_cpv
+           coalesce(sum(a.v) filter (where a.g is null), 0)::text no_cpv, sum(a.j)::text joint
     from a group by a.id, a.src
     union all
-    select 'years', a.id, (a.y::int)::text, sum(a.v)::text, sum(a.n)::text, null, null, null
+    select 'years', a.id, (a.y::int)::text, sum(a.v)::text, sum(a.n)::text, null, null, null, sum(a.j)::text
     from a where a.y is not null group by a.id, a.y::int
     union all
-    select 'domains', x.id, x.g, x.value::text, x.groups::text, null, null, null from (
-      select a.id, a.g, sum(a.v) value, row_number() over (partition by a.id order by sum(a.v) desc, a.g) r, count(*) over (partition by a.id) groups
+    select 'domains', x.id, x.g, x.value::text, x.groups::text, null, null, null, x.joint::text from (
+      select a.id, a.g, sum(a.v) value, sum(a.j) joint, row_number() over (partition by a.id order by sum(a.v) desc, a.g) r, count(*) over (partition by a.id) groups
       from a where a.g is not null group by a.id, a.g) x
     where x.r <= ${o.domains}
-  `) as unknown as { k: "streams" | "years" | "domains"; id: string; x: string; value: string; n: string; sb: string | null; sk: string | null; no_cpv: string | null }[];
+  `) as unknown as { k: "streams" | "years" | "domains"; id: string; x: string; value: string; n: string; sb: string | null; sk: string | null; no_cpv: string | null; joint: string | null }[];
   // The types of the six queries of before: counts as numbers, a contract's single-bid counts as bigint text, a
   // direct acquisition's as the literal 0.
+  const jointOf = (r: { joint: string | null }): { joint?: string } => own ? { joint: r.joint ?? "0" } : {};
   return {
     streams: rows.filter((r) => r.k === "streams").map((r) => ({ id: r.id, src: r.x, value: r.value, n: Number(r.n),
-      single_bid: o.singleBid ? r.sb! : 0, single_known: o.singleBid ? r.sk! : 0, no_cpv: r.no_cpv! })),
-    years: rows.filter((r) => r.k === "years").map((r) => ({ id: r.id, y: Number(r.x), value: r.value, n: Number(r.n) })),
-    domains: rows.filter((r) => r.k === "domains").map((r) => ({ id: r.id, g: r.x, value: r.value, groups: Number(r.n) })),
+      single_bid: o.singleBid ? r.sb! : 0, single_known: o.singleBid ? r.sk! : 0, no_cpv: r.no_cpv!, ...jointOf(r) })),
+    years: rows.filter((r) => r.k === "years").map((r) => ({ id: r.id, y: Number(r.x), value: r.value, n: Number(r.n), ...jointOf(r) })),
+    domains: rows.filter((r) => r.k === "domains").map((r) => ({ id: r.id, g: r.x, value: r.value, groups: Number(r.n), ...jointOf(r) })),
   };
 }
 
@@ -1215,52 +1331,76 @@ export async function pairIndexReady(sql: DbSql): Promise<boolean> {
  * else null. The same groups as the records' (rollups.integration.test.ts): SELGROS and DEDEMAN on „Directe”, 927k
  * records, 0.79 s live (a hash that spills at 4 MB) against a few thousand entries of the pair rows' firm index.
  */
-export function comparePairRows(sql: DbSql, ctx: RollupCtx, c: Pick<CompareQueryParts, "focalRole" | "focalId" | "compareId">): Fragment | null {
+export function comparePairRows(sql: DbSql, ctx: RollupCtx, c: Pick<CompareQueryParts, "focalRole" | "focalId" | "compareId">, joint: "own" | "shares" | null = null): Fragment | null {
   if (ctx.shared) return null;
   const plan = planRollup({ ...ctx, comparison: null, authorityId: null, supplierId: null }, { by: "total" });
   if (!("source" in plan) || plan.source.table !== "cpv" || !byYearAndCounty(plan.filters)) return null;
   const r = rollupRows(sql, { source: { table: "pair" }, filters: plan.filters }, "p");
   const party = c.focalRole === "authority" ? sql`p.authority_id` : sql`p.supplier_id`, other = c.focalRole === "authority" ? sql`p.supplier_id` : sql`p.authority_id`;
+  // `joint` names the columns of contracts with several winners, so the caller asks only once they are there
+  // (jointRollupReady). "own", two firms: a pair's value is the firm's own total at the institution (what it won alone
+  // and the whole value of the contracts won with others), `vj` the second part. "shares", two institutions: the sums
+  // of shares as before, `nj` the rows that are such shares. Without it: the columns of before, the two as zeros.
+  const sums: Fragment = joint === "own" ? sql`sum(p.v - p.vj_part + p.vj_full) v, sum(p.n)::bigint n, sum(p.vj_full) vj, sum(p.nj)::bigint nj`
+    : joint === "shares" ? sql`sum(p.v) v, sum(p.n)::bigint n, 0::numeric vj, sum(p.nj)::bigint nj`
+    : sql`sum(p.v) v, sum(p.n)::bigint n, 0::numeric vj, 0::bigint nj`;
   return sql`
-    select ${party} party, ${other} other, sum(p.v) v, sum(p.n)::bigint n
+    select ${party} party, ${other} other, ${sums}
     from ${r.from} where ${r.where} and ${party} = any(${sql.array([c.focalId, c.compareId])}::bigint[]) and ${other} is not null
     group by 1, 2`;
 }
 
-export async function comparePartnerPass(sql: DbSql, c: CompareQueryParts, o: { parties: boolean; grouped?: Fragment | null }): Promise<{
-  parties: Awaited<ReturnType<typeof compareParties>>; top: Awaited<ReturnType<typeof compareTopPartners>>; shared: Awaited<ReturnType<typeof compareSharedPartners>>;
+/**
+ * `joint` (CompareJoint, with `own` for two firms): a pair's value is then the firm's own total at the institution and
+ * `joint` the part of it won with other winners; between two institutions the values stay sums of shares and `shares`
+ * marks a row that includes some. `grouped` must come from comparePairRows asked the same way.
+ */
+export interface CompareJointPair { /** Of the value, the whole value of the contracts won with other winners (two firms). */ joint: string; /** Rows of contracts with several winners. */ shares: number }
+export async function comparePartnerPass(sql: DbSql, c: CompareQueryParts, o: { parties: boolean; grouped?: Fragment | null; joint?: (CompareJoint & { own: boolean }) | null }): Promise<{
+  parties: Awaited<ReturnType<typeof compareParties>>;
+  top: (Awaited<ReturnType<typeof compareTopPartners>>[number] & Partial<CompareJointPair>)[];
+  shared: (Awaited<ReturnType<typeof compareSharedPartners>>[number] & { a?: CompareJointPair; b?: CompareJointPair })[];
 }> {
   const { party, other, otherRole } = partnerColumns(sql, c.focalRole);
+  const joint = o.joint ?? null;
+  const value: Fragment = joint?.own ? joint.value : sql`d.closing_value`;
+  const side = (id: string): Fragment => sql`coalesce(sum(x.vj) filter (where x.party = ${id}), 0)::text, coalesce(sum(x.nj) filter (where x.party = ${id}), 0)::int`;
   // The pairs' rows when comparePairRows answers the selection, else the records grouped.
   const rows = (await sql`
     with x as materialized (${o.grouped ?? sql`
-      select ${party} party, ${other} other, sum(d.closing_value) v, count(*) n
+      select ${party} party, ${other} other, sum(${value}) v, count(*) n,
+             ${joint?.own ? sql`coalesce(sum(${value}) filter (where ${joint.rows}), 0)` : sql`0::numeric`} vj, ${joint ? sql`count(*) filter (where ${joint.rows})` : sql`0::bigint`} nj
       from ${c.source} d where ${c.where} and ${other} is not null group by 1, 2`})
     select 'parties' k, 0::bigint o, x.party::text id, null::text other_id, null::text name, null::text value, count(*)::text n,
-           null::text value_a, null::int n_a, null::text value_b, null::int n_b, null::int total
+           null::text value_a, null::int n_a, null::text value_b, null::int n_b, null::int total,
+           null::text vj_a, null::int nj_a, null::text vj_b, null::int nj_b
     from x where ${o.parties} group by x.party
     union all
-    select 'top', row_number() over (order by t.party::text, t.r), t.party::text, t.other::text, ep.name_display, t.v::text, t.n::text, null, null, null, null, null
+    select 'top', row_number() over (order by t.party::text, t.r), t.party::text, t.other::text, ep.name_display, t.v::text, t.n::text, null, null, null, null, null,
+           t.vj::text, t.nj::int, null, null
     from (select x.*, row_number() over (partition by x.party order by x.v desc, x.other) r from x) t
     left join marts.entity_profile ep on ep.entity_id = t.other and ep.role = ${otherRole}
     where t.r <= 4
     union all
     select 'shared', row_number() over (order by s.sv desc, s.other), null, s.other::text, ep.name_display, null, null,
-           s.value_a, s.n_a, s.value_b, s.n_b, s.total
+           s.value_a, s.n_a, s.value_b, s.n_b, s.total, s.vj_a, s.nj_a, s.vj_b, s.nj_b
     from (
       select x.other, sum(x.v) sv,
              coalesce(sum(x.v) filter (where x.party = ${c.focalId}), 0)::text value_a, coalesce(sum(x.n) filter (where x.party = ${c.focalId}), 0)::int n_a,
              coalesce(sum(x.v) filter (where x.party = ${c.compareId}), 0)::text value_b, coalesce(sum(x.n) filter (where x.party = ${c.compareId}), 0)::int n_b,
-             count(*) over ()::int total
+             count(*) over ()::int total, ${side(c.focalId)}, ${side(c.compareId)}
       from x group by x.other having min(x.party) <> max(x.party)
-      order by sum(x.v) desc, x.other limit 30) s
+      order by sum(x.v) desc, x.other limit 30) s (other, sv, value_a, n_a, value_b, n_b, total, vj_a, nj_a, vj_b, nj_b)
     left join marts.entity_profile ep on ep.entity_id = s.other and ep.role = ${otherRole}
   `) as unknown as { k: "parties" | "top" | "shared"; o: string; id: string | null; other_id: string | null; name: string | null; value: string | null; n: string | null;
-    value_a: string | null; n_a: number | null; value_b: string | null; n_b: number | null; total: number | null }[];
+    value_a: string | null; n_a: number | null; value_b: string | null; n_b: number | null; total: number | null;
+    vj_a: string | null; nj_a: number | null; vj_b: string | null; nj_b: number | null }[];
   const of = (k: string) => rows.filter((r) => r.k === k).sort((a, b) => Number(a.o) - Number(b.o));
   return {
     parties: of("parties").map((r) => ({ id: r.id!, n: Number(r.n) })),
-    top: of("top").map((r) => ({ id: r.id!, other_id: r.other_id!, name: r.name, value: r.value!, n: Number(r.n) })),
-    shared: of("shared").map((r) => ({ other_id: r.other_id!, name: r.name, value_a: r.value_a!, n_a: r.n_a!, value_b: r.value_b!, n_b: r.n_b!, total: r.total! })),
+    // A top partner's two figures travel in the first side's columns.
+    top: of("top").map((r) => ({ id: r.id!, other_id: r.other_id!, name: r.name, value: r.value!, n: Number(r.n), ...(joint ? { joint: r.vj_a ?? "0", shares: r.nj_a ?? 0 } : {}) })),
+    shared: of("shared").map((r) => ({ other_id: r.other_id!, name: r.name, value_a: r.value_a!, n_a: r.n_a!, value_b: r.value_b!, n_b: r.n_b!, total: r.total!,
+      ...(joint ? { a: { joint: r.vj_a ?? "0", shares: r.nj_a ?? 0 }, b: { joint: r.vj_b ?? "0", shares: r.nj_b ?? 0 } } : {}) })),
   };
 }

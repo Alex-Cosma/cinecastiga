@@ -83,6 +83,10 @@
 .topic-answer-count{display:flex;align-items:center;min-height:36px;margin:0!important;font-size:14px;color:var(--ink2)}
 .topic-answer-count>a{display:inline-flex;align-items:center;gap:6px;margin-left:.3em;font-weight:600}
 .topic-answer-sub{margin:0!important;font-size:13px;color:var(--ink2)}
+/* One firm's own total: its two parts, a line each (owner, 15 December 2026); the second line's "?" keeps its 24 px
+   target without making the line taller than its text. */
+.topic-answer-own>span{display:block;white-space:nowrap}
+.topic-answer-own .term-tip{display:inline-block;margin:-4px 0;vertical-align:middle}
 .topic-answer>.topic-subject-note{margin-top:16px!important}
 /* the rows: rank, what, value */
 /* one grid for the whole list (subgrid rows), so every value and bar lines up with the others */
@@ -103,7 +107,12 @@
    archive holds in part is hatched, and says so in words */
 .topic-answer-bar{display:block;height:8px;border-radius:2px;background:var(--line)}
 .topic-answer-bar>span{display:block;height:100%;border-radius:2px;background:var(--bar)}
+/* A firm's own number in two parts (owner, 15 December 2026): what it won alone solid, the whole value of what it won
+   with other winners a lighter tint of the same colour inside the bar's outline. */
+.topic-answer-bar>.is-own{background:linear-gradient(90deg,var(--bar) 0 var(--a),color-mix(in srgb,var(--bar) 30%,var(--surface)) var(--a) 100%);box-shadow:inset 0 0 0 1px var(--bar)}
 .topic-answer-bar>.is-partial{background:repeating-linear-gradient(135deg,var(--bar) 0 3px,transparent 3px 6px);box-shadow:inset 0 0 0 1px var(--bar)}
+/* A partial year of a firm keeps both: the two parts under the same hatching (stripes of the track's colour over them). */
+.topic-answer-bar>.is-partial.is-own{background:repeating-linear-gradient(135deg,transparent 0 3px,var(--line) 3px 6px),linear-gradient(90deg,var(--bar) 0 var(--a),color-mix(in srgb,var(--bar) 30%,var(--surface)) var(--a) 100%)}
 /* the largest purchases: a title of at most two lines (three on phones) and its parties on one; the row keeps their
    full height below them, so nothing moves when they load and a short title has no gap under it */
 .topic-answer-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}

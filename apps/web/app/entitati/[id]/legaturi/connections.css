@@ -32,15 +32,27 @@
 .cx-root-bar{fill:var(--accent)}
 .cx-band{fill:var(--b);opacity:.55;cursor:pointer;transition:opacity var(--fast) var(--ease)}
 .cx-band.rest{opacity:.45}
+/* A firm's own number in two parts (owner, 15 December 2026): what it won alone is the band's solid shade; the whole
+   value of what it won with other winners is a lighter tint of the same shade inside its outline, so it reads as part
+   of the same sum, never as another category. The outline keeps the two apart without relying on the tint alone; it
+   is 1 px on the screen whatever the stage's stretch. The same pair on the nodes, a phone's strips, the lists' bars
+   and their key. */
+.cx-band.joint,.cx-band2.joint{fill:color-mix(in srgb,var(--b) 30%,var(--surface));stroke:var(--b);stroke-width:1;vector-effect:non-scaling-stroke;opacity:.9}
+.cx-node.joint,.cx-node2.joint{fill:color-mix(in srgb,var(--b) 30%,var(--surface));stroke:var(--b);stroke-width:1;vector-effect:non-scaling-stroke}
+.cx-node.on.joint{--b:var(--accent)}
 .cx-band:hover,.cx-band.hov{opacity:.8}.cx-band.on{opacity:.95}.cx-band.dim{opacity:.28}.cx-band.dim:hover,.cx-band.dim.hov{opacity:.6}
 .cx-node{fill:var(--b)}.cx-node.on{fill:var(--accent)}
 /* the chosen partner's partners fan out of its node, once, when it is chosen */
-.cx-band2{fill:var(--choro-2);opacity:.3;cursor:pointer;transition:opacity var(--fast) var(--ease);animation:cx-fan calc(var(--slow) * var(--chart-pace)) var(--ease) both}
+.cx-band2{--b:var(--choro-2);fill:var(--b);opacity:.3;cursor:pointer;transition:opacity var(--fast) var(--ease);animation:cx-fan calc(var(--slow) * var(--chart-pace)) var(--ease) both}
 @keyframes cx-fan{from{opacity:0}}
-.cx-band2:hover,.cx-band2.hov{opacity:.55}.cx-band2.on{opacity:.8;fill:var(--choro-3)}.cx-band2.dim{opacity:.18}
-.cx-band2.root{fill:var(--choro-4);opacity:.45;cursor:default}
-.cx-band2.rest{fill:var(--line2);opacity:.5}
-.cx-node2{fill:var(--choro-3)}.cx-node2.rest{fill:var(--line2)}.cx-node2.root{fill:var(--orange)}
+.cx-band2.joint{opacity:.7}
+.cx-band2:hover,.cx-band2.hov{opacity:.55}.cx-band2.on{opacity:.8;--b:var(--choro-3)}.cx-band2.dim{opacity:.18}
+.cx-band2.joint:hover,.cx-band2.joint.hov,.cx-band2.joint.on{opacity:1}.cx-band2.joint.dim{opacity:.4}
+.cx-band2.root{--b:var(--choro-4);opacity:.45;cursor:default}
+.cx-band2.root.joint{opacity:.8}
+.cx-band2.rest{--b:var(--line2);opacity:.5}
+.cx-node2{--b:var(--choro-3);fill:var(--b)}.cx-node2.rest{--b:var(--line2)}.cx-node2.root{--b:var(--orange)}
+.cx-node2.joint{fill:color-mix(in srgb,var(--b) 30%,var(--surface))}
 /* Charts in motion (owner, 6 November 2026): at the first drawing the partners' nodes and names come after the bands
    (.cx-after: --fast, from 260 ms). The names sit in one layer over the stage, so they can fade as a group; the layer
    lets the pointer through to the bands. */
@@ -99,6 +111,7 @@ button.cx-label:hover b,button.cx-label.hov b{color:var(--accent);text-decoratio
 .cx-strip-seg{display:block;min-width:4px;height:100%;padding:0;border:0;background:var(--b,var(--choro-2));opacity:.75}
 .cx-strips .c0{--b:var(--choro-4)}.cx-strips .c1{--b:var(--choro-3)}.cx-strips .c2{--b:var(--choro-2)}.cx-strips .c3{--b:var(--choro-1)}.cx-strips .c4{--b:var(--choro-0)}
 .cx-strip-seg.rest{--b:var(--choro-0);opacity:.6}.cx-strip-seg.root{--b:var(--orange);opacity:1}
+.cx-strip-seg.own{--bb:var(--b,var(--choro-2));background:linear-gradient(90deg,var(--bb) 0 var(--a),color-mix(in srgb,var(--bb) 30%,var(--surface)) var(--a) 100%);box-shadow:inset 0 0 0 1px var(--bb);opacity:1}
 .cx-strip-seg.on{opacity:1;box-shadow:inset 0 0 0 2px var(--accent)}
 .cx-strip-g{flex:1 1 0;min-width:4px;height:100%;border-radius:0}
 .cx-list-switch{display:none}
@@ -109,7 +122,8 @@ button.cx-label:hover b,button.cx-label.hov b{color:var(--accent);text-decoratio
 /* both heads one title line and one count line, so the two lists start level whatever the names */
 .cx-list-head{min-width:0}
 .cx-list-head h2{margin:0;overflow:hidden;font:700 19px/1.3 var(--display);letter-spacing:-.005em;text-overflow:ellipsis;white-space:nowrap}
-.cx-list-head span{display:block;min-height:1.5em;font-size:13px;color:var(--muted)}
+/* The line under a list's title only: it now holds a key and a "?" whose own parts keep their own display. */
+.cx-list-head>span{display:block;min-height:1.5em;font-size:13px;color:var(--muted)}
 .cx-search{width:100%;min-height:40px;margin:10px 0 4px;padding:8px 12px;border:1px solid var(--line2);border-radius:8px;background:var(--surface);color:var(--ink);font:400 14px var(--body);caret-color:var(--accent)}
 .cx-search::placeholder{color:var(--muted);opacity:1}
 .cx-rows{list-style:none;margin:0;padding:0}
@@ -121,9 +135,10 @@ button.cx-label:hover b,button.cx-label.hov b{color:var(--accent);text-decoratio
 .cx-row .t b a{pointer-events:auto;color:inherit;text-decoration:none}.cx-row .t b a:hover{color:var(--accent);text-decoration:underline}
 .cx-row .t small{display:block;font-size:12.5px;color:var(--muted)}
 .cx-row .v{font:500 13px var(--mono);color:var(--ink2);white-space:nowrap;text-align:right}.cx-row .v em{display:block;font-style:normal;color:var(--muted);font-size:12px}
-.cx-row .bar{grid-column:1/-1;height:5px;border-radius:3px;background:var(--sunk);overflow:hidden}.cx-row .bar i{display:block;height:100%;background:var(--choro-2)}
+.cx-row .bar{grid-column:1/-1;height:5px;border-radius:3px;background:var(--sunk);overflow:hidden}.cx-row .bar i{--bc:var(--choro-2);display:block;height:100%;background:var(--bc)}
+.cx-row .bar i.own{border-radius:3px;background:linear-gradient(90deg,var(--bc) 0 var(--a),color-mix(in srgb,var(--bc) 30%,var(--surface)) var(--a) 100%);box-shadow:inset 0 0 0 1px var(--bc)}
 .cx-row:hover{background:var(--accent-soft)}.cx-row:hover .t b{color:var(--accent)}
-.cx-row.on{background:var(--accent-soft)}.cx-row.on .t b{color:var(--accent)}.cx-row.on .bar i{background:var(--choro-4)}
+.cx-row.on{background:var(--accent-soft)}.cx-row.on .t b{color:var(--accent)}.cx-row.on .bar i{--bc:var(--choro-4)}
 .cx-pager{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:10px;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
 .cx-pager button{min-height:36px;padding:6px 12px;border:1px solid var(--line2);border-radius:8px;background:var(--surface);color:var(--accent);font-weight:600;font-size:13px}
 .cx-pager button:disabled{color:var(--muted);opacity:.55;cursor:default}
@@ -213,11 +228,15 @@ span.cx-search{display:block}
 .cx-roles a:not([aria-current]):hover{background:var(--accent-soft);color:var(--accent)}
 /* what each list's percentages are a share of: one line, whole on hover; two lines on a phone */
 .cx-list-head>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* The words may be cut short, their "?" never (owner, 15 December 2026): the line is the words and, after them, the mark. */
+.cx-list-head>span:has(>.cx-head-words){display:flex;align-items:center;gap:6px;overflow:visible}
+.cx-head-words{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (max-width:760px){
   .cx-roles{display:flex}
   .cx-roles a{flex:1;flex-direction:column;justify-content:center;min-height:48px;padding:5px 8px;line-height:1.25;white-space:normal;text-align:center}
   .cx-roles a .n{margin-left:0;font-size:12.5px}
   .cx-list-head>span{display:-webkit-box;white-space:normal;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+  .cx-head-words{display:-webkit-box;white-space:normal;-webkit-line-clamp:2;-webkit-box-orient:vertical}
   .cx-copy,.cx-note button{min-height:44px}
 }
 
@@ -232,3 +251,20 @@ span.cx-search{display:block}
   .cx-row .t b{display:block;white-space:nowrap}
   .cx-row .t small{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 }
+
+/* A firm's two parts, named once beside what is drawn in them (owner, 15 December 2026): the flow's column head, a
+   phone's strip and the lists' count line; the lede and the chosen pair say them in words. */
+.cx-key{display:inline-flex;flex-wrap:wrap;align-items:center;gap:0 10px;margin-left:6px;font-weight:400;color:var(--muted);vertical-align:baseline}
+.cx-key>span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.cx-sw{display:inline-block;flex:none;width:10px;height:10px;border-radius:2px;background:var(--choro-2)}
+.cx-sw.joint{background:color-mix(in srgb,var(--choro-2) 30%,var(--surface));box-shadow:inset 0 0 0 1px var(--choro-2)}
+.cx-list-head .cx-key{margin-left:0}
+.cx-flow-heads .cx-key,.cx-flow-heads .cx-key span{padding-right:0}
+.cx-flow-heads .cx-head-est{padding-right:0;font-weight:400;white-space:nowrap}
+.cx-keep{white-space:nowrap}
+.cx-lede-own{color:var(--ink2)}
+.cx-own{font-size:13.5px;color:var(--ink2)}
+/* On its own line under the pair's sum, so the dock is as tall in both readings of the sums (its figures change width). */
+.cx-dock-facts .cx-own{flex-basis:100%}
+/* Their "?" keeps its 24 px target without making its line taller than the text. */
+.cx-lede .term-tip,.cx-own .term-tip,.cx-list-head>span .term-tip{display:inline-block;flex:none;margin:-4px 0;vertical-align:middle}

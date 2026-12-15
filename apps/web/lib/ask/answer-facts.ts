@@ -1,5 +1,5 @@
 // An adjusted run reads the marts through their twins and conditions on the source's value (adjusted.ts).
-import { mart, martAs, sourceValueColumn } from "./adjusted";
+import { mart, martAs, sourceValueColumn, wholeValue } from "./adjusted";
 import { contractValueHeld, contractRonValue, type DbSql } from "@seap/db";
 import { ground } from "./ground";
 import { andAll, employeesCond, firmSeatCond, groupPredicates, procedureCond, purchaseKindCond, rowPredicates, seatCountyCond, type PredicateCtx } from "./predicates";
@@ -10,7 +10,7 @@ import {
 import { mixEmployeesReady, mixEmployeesWhere, mixRollupReady, mixWhere, monthsWhere } from "./series-rollups";
 import { PROCEDURE_ORDER, VALUE_RANGES } from "./purchase";
 import { questionKey, type QuestionSpec } from "./question-ui";
-import { ABOVE_CAP_ROWS, type AboveCapRow, type BarsResult, type MixResult, type MixRow, type PodiumResult } from "./facet-parts";
+import { ABOVE_CAP_ROWS, sumsHoldParts, type AboveCapRow, type BarsResult, type MixResult, type MixRow, type PodiumResult } from "./facet-parts";
 import { podiumFactsOf, type PodiumFactRows, type PodiumProfileRows } from "./entity-card";
 import { PODIUM_PLACES } from "./entity-card-shared";
 import { factsSource } from "./trend-partition";
@@ -19,7 +19,8 @@ import type { AskSpec } from "./spec";
 import { martColumns } from "./mart-columns";
 import { readPerCapitaPopulations } from "./per-capita";
 import { assembleMapFacts, DOMAIN_LIVE_ROWS, domainOnIndex, localAdminMap, mapFactsSql, mapRollupFilters, mapRollupReady, mapRows, type MapFacts, type MapFactsRow } from "./map-facts";
-import { cpvCoverReady, rollupsReady } from "./rollups";
+import { cpvCoverReady, jointRollupReady, rollupsReady } from "./rollups";
+import { jointRows, readsPerWinner } from "./joint";
 
 /*
  * Facts asked about an answer once it is on screen (F3), behind the same
@@ -112,7 +113,12 @@ export async function mixFacts(sql: DbSql, spec: AskSpec, opts: { signal?: Abort
   // Probed with the pool, before the transaction (rollups.ts).
   const cover = await rollupsReady(sql) && await cpvCoverReady(sql);
   const bands = (spec.filters.minEmployees !== undefined || spec.filters.maxEmployees !== undefined) && await mixEmployeesReady(sql);
+  // The total's own reading of contracts with several winners (compile.ts case "stat"; owner, 15 December 2026).
+  const jointReady = !readsPerWinner() && await jointRollupReady(sql);
   return await answerFact<MixResult>(sql, spec, "mix", opts.signal, async (tx, p, run, mixReady, checkpoint, started) => {
+    // One firm's total is its own (each contract whole), so its parts are too; any other total counts a contract once.
+    const firmOwn = jointReady && p.dataset !== "da" && p.ctx.supplierId !== null;
+    const countsContracts = !readsPerWinner() && p.dataset !== "da" && p.ctx.supplierId === null;
     // Firms of a size (the kit's bands) on agg_mix_employees, the same pass as agg_national_mix (S6 over-bar).
     const banded = mixReady && bands ? mixEmployeesWhere(tx, p.ctx, "p") : null;
     const table = banded && "where" in banded ? mart(tx, "agg_mix_employees") : mart(tx, "agg_national_mix");
@@ -145,9 +151,27 @@ export async function mixFacts(sql: DbSql, spec: AskSpec, opts: { signal?: Abort
         select ${kindOfCode(tx, tx`d.cpv_code`)} kind,
                (case when d.src = 'da' then 'da' else ${procedureOf(tx, tx`d.procedure_type`)} end) proc,
                ${sizeOf(tx, whole)} size, (case when d.src = 'contracts' then coalesce(d.is_single_bidder::text, 'unknown') end) offers,
-               d.closing_value v
+               ${firmOwn ? wholeValue(tx, true) : tx`d.closing_value`} v
         from ${source} d where ${where}
       )`, tx`count(*)`));
+    }
+    if (countsContracts) {
+      // Each tab's rows beyond one per contract (joint.ts), under the same keys: a contract's kind, procedure, size and
+      // offers are its own, the same on every winner's row.
+      const base = andAll(tx, rowPredicates(p.ctx));
+      const where = andAll(tx, [base, ...groupPredicates(p.ctx, mixSource(tx, p.dataset), base)]);
+      const beyond = await run<MixGrouped>(tx`
+        select grouping(kind) gk, grouping(proc) gp, grouping(size) gs, grouping(offers) go, kind, proc, size, offers,
+               0 v, (count(*) - count(distinct contract_id)) n
+        from (
+          select ${kindOfCode(tx, tx`d.cpv_code`)} kind, ${procedureOf(tx, tx`d.procedure_type`)} proc,
+                 ${sizeOf(tx, tx`coalesce(d.contract_value_full, d.closing_value)`)} size, coalesce(d.is_single_bidder::text, 'unknown') offers, d.contract_id
+          from ${jointRows(tx)} d where ${where}
+        ) x
+        group by grouping sets ((kind), (proc), (size), (offers))`);
+      const key = (r: MixGrouped) => [Number(r.gk), Number(r.gp), Number(r.gs), Number(r.go), r.kind, r.proc, r.size, r.offers].join("|");
+      const extra = new Map(beyond.map((r) => [key(r), Number(r.n)]));
+      rows = rows.map((r) => ({ ...r, n: String(Number(r.n) - (extra.get(key(r)) ?? 0)) }));
     }
     return { ...assembleMix(rows), checkpoint, tookMs: Date.now() - started };
   });
@@ -242,15 +266,19 @@ export async function barFacts(sql: DbSql, spec: AskSpec, opts: { signal?: Abort
     } else if (!nationalLive(p) || await domainBound(tx, p, cover)) {
       const source = mixSource(tx, p.dataset);
       const base = andAll(tx, rowPredicates(p.ctx));
+      // A record is the contract, at its whole value (owner, 15 December 2026), as agg_months keeps `mx`: the source
+      // carries contract_value_full, null on a direct acquisition, whose own value it is.
       largest = await run(tx`
-        select substr(d.finalization_date, 1, ${month ? 7 : 4}) k, d.src, max(d.closing_value) mx
+        select substr(d.finalization_date, 1, ${month ? 7 : 4}) k, d.src, max(${wholeValue(tx, true)}) mx
         from ${source} d where ${andAll(tx, [base, ...groupPredicates(p.ctx, source, base)])} group by 1, 2`);
     }
     const max: BarsResult["max"] = largest ? {} : null;
+    // Records kept by something of the firm: the bars add the kept winners' parts, the record is the whole contract.
+    const parts = sumsHoldParts(spec);
     for (const row of largest ?? []) {
       if (!row.k || row.mx === null) continue;
       const value = Number(row.mx), at = max![row.k];
-      if (!at || value > at.value) max![row.k] = { value, src: row.src };
+      if (!at || value > at.value) max![row.k] = { value, src: row.src, ...(parts ? { parts: true as const } : {}) };
     }
     const where = aboveCapWhere(tx, p.ctx);
     const above: BarsResult["above"] = where ? {} : null;
@@ -321,9 +349,11 @@ export async function mapFacts(sql: DbSql, spec: AskSpec, opts: { signal?: Abort
 }
 
 /**
- * The facts of the podium's places (F6c, final entity_card §3.9): of each place's value the part that comes from
- * contracts with several winners, its largest record in the selection, and the firm's latest filing (employees and
- * its year) and first activity. The records are the answer's own (the ranking's selection, a place's records only
+ * The facts of the podium's places (F6c, final entity_card §3.9): its largest record in the selection, at the
+ * contract's whole value (owner, 15 December 2026: a record is the contract, and a firm's own total holds it whole),
+ * and the firm's latest filing (employees and its year) and first activity. For a firm also its largest share and the
+ * sum of its shares in contracts with several winners: what a place that is a sum of shares (an answer stored before)
+ * is measured against. The records are the answer's own (the ranking's selection, a place's records only
  * through the id indexes), asked once the podium is drawn: they never delay it. `ids`: the places, at most three.
  */
 export async function podiumFacts(sql: DbSql, spec: AskSpec, ids: readonly string[], opts: { signal?: AbortSignal } = {}): Promise<PodiumResult | FacetFailure> {
@@ -340,7 +370,8 @@ export async function podiumFacts(sql: DbSql, spec: AskSpec, ids: readonly strin
     const base = andAll(tx, rowPredicates(selection));
     const where = andAll(tx, [base, ...groupPredicates(selection, source, base)]);
     const records = await run<PodiumFactRows>(tx`
-      select ${id}::text id, d.src collate "C" largest_src, max(d.closing_value)::text largest,
+      select ${id}::text id, d.src collate "C" largest_src, max(${wholeValue(tx, true)})::text largest,
+             ${role === "supplier" ? tx`max(d.closing_value)::text largest_share,` : tx``}
              coalesce(sum(d.closing_value) filter (where d.n_winners > 1), 0)::text joint
       from ${source} d
       where ${where} and ${id} = any(${tx.array(places)}::bigint[])

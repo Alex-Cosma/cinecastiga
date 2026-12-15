@@ -39,10 +39,12 @@ export interface SankeyPartner {
   count: number;
   /** Domains it has records in. */
   domains: number;
-  /** Value from contracts with several winners. */
+  /** Of `value`, what comes from contracts with several winners: their whole value around a firm (SankeyData.own), the estimated shares otherwise. */
   joint: number;
   /** The firms that won the same contracts with it, by name (at most 3), and how many more. */
   with?: string[];
+  /** Their ids, in the order of `with` (absent on an answer stored before: the names are then plain words). */
+  withIds?: string[];
   withMore?: number;
 }
 /** A domain of the flow: its value, records and partners; with one record, that record's channel (absent on an answer stored before). */
@@ -52,18 +54,30 @@ export interface SankeyDomain { code: string; name: string | null; value: number
 export interface SankeyData {
   block: "sankey";
   focal: { entityId: string; name: string; role: string };
+  /**
+   * A firm in the centre, read as its own numbers (owner, 15 December 2026): every value is of the firm's records at
+   * their contracts' whole value. Absent: sums of the estimated equal shares (an institution in the centre, an answer
+   * stored before, a build without the firms' totals).
+   */
+  own?: true;
   /** The first SANKEY_PARTNERS partners and their rest × the first SANKEY_DOMAINS domains and their rest. */
   flows: SankeyFlow[];
   /** The first SANKEY_PARTNERS partners, by value. */
   partners: SankeyPartner[];
   /** The first SANKEY_DOMAINS domains, by value. */
   domains: SankeyDomain[];
-  /** The whole selection: every partner and domain, not only those held. */
+  /** The whole selection: every partner and domain, not only those held. A contract with several winners is one record. */
   totals: { value: number; count: number; partners: number; domains: number };
   /** The length of the domains' codes (2 → 4 → 6 → 8, as the breakdown's), or 0 for the term's own prefixes. */
   stemLen: number;
-  /** The value from contracts with several winners, shared equally (the note under the flow). */
+  /** Of the total, what comes from contracts with several winners (as SankeyPartner.joint; the note under the flow). */
   joint: number;
+  /**
+   * Around an institution with such contracts: the records of the rest of the firms, and of each of its flows by
+   * domain code, when the first `shown` partners are drawn (a key per length that leaves a rest), each contract once.
+   * A firm's own count is its own contracts, so the rest is not the total minus the firms drawn. Absent: it is.
+   */
+  rest?: Record<number, { count: number; flows: Record<string, number> }>;
   /** Each channel in the same selection on every channel (the strip's shares); absent with a procedure or a single bidder. */
   streams?: Record<"da" | "contracts", { value: number; count: number }>;
 }

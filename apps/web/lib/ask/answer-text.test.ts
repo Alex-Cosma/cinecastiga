@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { breakdownLead, countWords, entityNoun, fileSlug, formatChange, formatDecimal, formatShare, isHumanError, rankingRest, rankingShare, shouldAutoRun, wholeShare } from "./answer-text";
+import { breakdownLead, countWords, entityNoun, fileSlug, formatChange, formatDecimal, formatShare, isHumanError, ownLines, ownParts, ownRows, ownWords, rankingRest, rankingShare, shouldAutoRun, wholeShare } from "./answer-text";
 
 describe("Romanian counts", () => {
   it("agrees in number and adds 'de' from 20 on", () => {
@@ -54,6 +54,24 @@ describe("the answer starts with its conclusion", () => {
     expect(rankingRest(rows, { value: 800, count: 9, entities: 4 })).toBeNull();
     expect(rankingShare(250, { value: 1000, count: 1, entities: 1 })).toBe(0.25);
     expect(rankingShare(250, undefined)).toBeNull();
+  });
+
+  it("reads a firm's own total in its two parts, and never computes a rest of such totals", () => {
+    expect(ownParts({ value: 26_966, joint: 20_888 })).toEqual({ alone: 6_078, joint: 20_888 });
+    expect(ownParts({ value: 100, joint: 0 })).toEqual({ alone: 100, joint: 0 });
+    // A sum of shares (an institution's row, an answer from before the rule) has no parts.
+    expect(ownParts({ value: 100 })).toBeNull();
+    // Never a negative part, whatever a rounding left.
+    expect(ownParts({ value: 100, joint: 100.004 })).toEqual({ alone: 0, joint: 100 });
+    expect(ownLines({ alone: 6_077_700_000, joint: 20_888_700_000 })).toBe("Singură: 6,1 mld. lei\nCu alți câștigători: 20,9 mld. lei");
+    expect(ownLines({ alone: 0, joint: 500 })).toBe("Cu alți câștigători: 500 lei");
+    expect(ownWords({ alone: 6_077_700_000, joint: 20_888_700_000 })).toBe("singură 6,1 mld. lei · cu alți câștigători 20,9 mld. lei");
+    const rows = [{ value: 600, count: 6, joint: 500 }, { value: 300, count: 3, joint: 0 }];
+    expect(ownRows(rows)).toBe(true);
+    const shares: { value: number; count: number; joint?: number }[] = [{ value: 600, count: 6 }];
+    expect(ownRows(shares)).toBe(false);
+    // The selection's value less the rows shown is not what the other firms won: a contract is whole in each winner.
+    expect(rankingRest(rows, { value: 1000, count: 12, entities: 5 })).toBeNull();
   });
 });
 

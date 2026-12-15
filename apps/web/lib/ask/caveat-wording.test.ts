@@ -75,7 +75,8 @@ describe("shown SQL", () => {
       const result = await runSpec(emptyDatabase(), { block, measure: "count", filters: {} } as AskSpec, {});
       return "displaySql" in result ? result.displaySql.split("\n")[0] : result.error;
     };
-    expect(await shown("breakdown")).toBe("select categoria_cpv, sum(closing_value), count(*)");
-    expect(await shown("stat")).toBe("select count(*)");
+    // A count of records counts a contract with several winners once (owner, 15 December 2026), said under the text.
+    expect(await shown("breakdown")).toBe("select categoria_cpv, sum(closing_value), count(distinct înregistrare)");
+    expect(await shown("stat")).toBe("select count(distinct înregistrare)");
   });
 });

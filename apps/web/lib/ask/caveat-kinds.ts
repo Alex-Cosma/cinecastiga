@@ -11,7 +11,14 @@
  *
  * A note this file does not know is "calc": shown where the details are, never dropped. The patterns are the openings
  * of the texts in compile.ts, filters/describe.ts and per-capita.ts; caveat-kinds.test.ts feeds the real texts through.
+ *
+ * One note is not the engine's (owner, 15 December 2026): where a figure on screen is a sum of estimated equal shares
+ * of contracts with several winners, „Cum am calculat” says so (estimatedPart, estimateNote below). The engine's old
+ * sentence on the split was part of a „Sursă:” note, a general rule the page did not show; the rule is now that a
+ * record and a firm's own total are whole, so the split is said only on the answers that still show it.
  */
+import { ESTIMATED_SHARES_TIP } from "../consortium";
+
 export type CaveatKind = "general" | "shown" | "calc";
 
 const GENERAL: readonly RegExp[] = [
@@ -90,4 +97,63 @@ export function splitCaveats(caveats: readonly string[]): { shown: string[]; cal
     if (line !== text) calc.push(text);
   }
   return { shown, calc };
+}
+
+/** A question and its answer, as far as the estimate's rule reads them (AskSpec, BlockData). */
+type Asked = { dataset?: string | undefined; dim?: string | undefined; filters: { [key: string]: unknown } };
+type Answer = {
+  block: string;
+  rows?: readonly { joint?: number | undefined }[]; group?: unknown;
+  stat?: { joint?: number | undefined };
+  series?: readonly { joint?: number | undefined }[];
+};
+
+/** The conditions that keep records by something of the firm: one firm, a person's firms, the firm's seat, size or age. */
+const FIRM_KEYS = ["supplierId", "supplierName", "adminPersonKey", "adminName", "firmSeat", "seatCounty", "minEmployees", "maxEmployees", "newSince", "mainClient"] as const;
+export function keepsByFirm(spec: Asked): boolean {
+  return FIRM_KEYS.some((key) => spec.filters[key] !== undefined && spec.filters[key] !== null && spec.filters[key] !== "");
+}
+
+/**
+ * The figure of an answer that is a sum of estimated equal shares, or null. A contract with several winners is whole
+ * on a record, in a firm's own total and on the institutions' side; it is split equally only where parts must add up
+ * by something of the firm:
+ *  - "band": a ranking of firms' own totals narrowed to a category (size, age): the category's total and its
+ *    percentage of the selection;
+ *  - "seat", "share": the map's lenses „Firme din județ” and „Cota firmei”;
+ *  - "sums": every sum of the answer: a selection kept by the firm's seat, size or age, a person's firms, or a list of
+ *    firms that does not carry their own totals (an answer from before the rule).
+ * One firm's own total, its years and what divides it („Din care”, lib/ask/answer-facts.ts) hold its contracts whole.
+ * Never on direct acquisitions alone: each has one winner. `lens`: the map's lens on screen.
+ */
+export type EstimatedPart = "band" | "seat" | "share" | "sums";
+export function estimatedPart(spec: Asked, data: Answer, lens?: string | null): EstimatedPart | null {
+  if (spec.dataset === "da") return null;
+  const own = (rows: Answer["rows"]) => rows?.some((row) => row.joint !== undefined) ?? false;
+  const oneFirm = Boolean(spec.filters["supplierId"]);
+  switch (data.block) {
+    case "table":
+      if (own(data.rows)) return data.group ? "band" : null;
+      return spec.dim === "supplier" || keepsByFirm(spec) ? "sums" : null;
+    case "map":
+      if (lens === "seat" || lens === "share") return lens;
+      return keepsByFirm(spec) && !oneFirm ? "sums" : null;
+    case "stat":
+      return data.stat?.joint === undefined && keepsByFirm(spec) ? "sums" : null;
+    case "timeseries":
+      return !own(data.series) && keepsByFirm(spec) ? "sums" : null;
+    case "breakdown":
+      return keepsByFirm(spec) && !oneFirm ? "sums" : null;
+    default:
+      return null;
+  }
+}
+
+/** The estimated figure by its name on screen; none where every sum of the answer is one. */
+const ESTIMATED_LABEL: Record<EstimatedPart, string | null> = { band: "Totalul categoriei", seat: "Firme din județ", share: "Cota firmei", sums: null };
+
+/** The line of „Cum am calculat”: the shared explanation of the estimate (lib/consortium.ts), after the figure's name (`named`: as the screen spells it, „Cota firmelor”). */
+export function estimateNote(part: EstimatedPart, named?: string): string {
+  const label = named ?? ESTIMATED_LABEL[part], text = ESTIMATED_SHARES_TIP.text;
+  return label ? `„${label}” ${text.charAt(0).toLocaleLowerCase("ro-RO")}${text.slice(1)}` : text;
 }

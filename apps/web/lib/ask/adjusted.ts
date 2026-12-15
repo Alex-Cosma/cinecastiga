@@ -28,18 +28,24 @@ export const adjusting = (): boolean => store.getStore() !== undefined;
 /** A suffix for the key of anything kept between requests, so the two readings never share an entry. */
 export const readingKey = (): string => (adjusting() ? "|lei-ajustati" : "");
 
+/**
+ * The value columns of the rollups that hold contracts with several winners apart (packages/db/src/joint-contracts.ts):
+ * the sum of shares, the part of it that is such shares and those contracts' whole value. The twin adjusts the columns
+ * a table has, so a rollup of a build before them is read as it was.
+ */
+const JOINT_VALUES = ["v", "vj_part", "vj_full"] as const;
 /** The relations whose sums are adjusted row by row: their year, as text, and their value columns. */
 const BY_YEAR = {
   da_transactions: { tx: true, values: ["closing_value"] },
   contract_transactions: { tx: true, values: ["closing_value"] },
   agg_years: { tx: false, values: ["v_plaf", "v_all"] },
-  agg_entity_year: { tx: false, values: ["v"] },
-  agg_entity_month: { tx: false, values: ["v"] },
-  agg_entity_kind_year: { tx: false, values: ["v"] },
-  agg_entity_kind_month: { tx: false, values: ["v"] },
+  agg_entity_year: { tx: false, values: JOINT_VALUES },
+  agg_entity_month: { tx: false, values: JOINT_VALUES },
+  agg_entity_kind_year: { tx: false, values: JOINT_VALUES },
+  agg_entity_kind_month: { tx: false, values: JOINT_VALUES },
   agg_county_month: { tx: false, values: ["v"] },
-  agg_pair_year: { tx: false, values: ["v"] },
-  agg_pair_kind_year: { tx: false, values: ["v"] },
+  agg_pair_year: { tx: false, values: JOINT_VALUES },
+  agg_pair_kind_year: { tx: false, values: JOINT_VALUES },
   agg_cpv_year: { tx: false, values: ["v"] },
   agg_national_mix: { tx: false, values: ["v"] },
   agg_mix_employees: { tx: false, values: ["v"] },
@@ -121,9 +127,15 @@ function twin(sql: DbSql, name: AdjustedMart, { columns, storedCurrent }: Store)
     const v: Fragment = sql`sum(v * ${priceFactorSql(sql, sql`y`)})`;
     return sql`(select src, ${v} v_plaf, sum(n) n_plaf, ${v} v_all, sum(n) n_all from marts.agg_national_mix group by src)`;
   }
+  // Whether the entities' years hold the columns of contracts with several winners (a build since 15 December 2026).
+  const joint = (columns.get("agg_entity_year") ?? []).includes("vj_full");
   if (name === "agg_top_entities") {
-    const v: Fragment = sql`sum(v * ${priceFactorSql(sql, sql`y`)})`;
-    return sql`(select role, eid, max(nm) nm, max(county) county, ${v} v_plaf, sum(n) n_plaf, ${v} v_all, sum(n) n_all from marts.agg_entity_year group by role, eid)`;
+    const factor: Fragment = priceFactorSql(sql, sql`y`);
+    const v: Fragment = sql`sum(v * ${factor})`;
+    // The same columns as the stored ranking, so a firm's own total (v - vj_part + vj_full) is adjusted part by part.
+    const jointColumns: Fragment = joint ? sql`, sum(vj_part * ${factor}) vj_part_plaf, sum(vj_full * ${factor}) vj_full_plaf, sum(nj) nj_plaf, sum(nc) nc_plaf,
+      sum(vj_part * ${factor}) vj_part_all, sum(vj_full * ${factor}) vj_full_all, sum(nj) nj_all, sum(nc) nc_all` : sql``;
+    return sql`(select role, eid, max(nm) nm, max(county) county, ${v} v_plaf, sum(n) n_plaf, ${v} v_all, sum(n) n_all${jointColumns} from marts.agg_entity_year group by role, eid)`;
   }
   if (name === "agg_map_county") {
     const v: Fragment = sql`sum(v * ${priceFactorSql(sql, sql`y`)})`;
@@ -140,9 +152,13 @@ function twin(sql: DbSql, name: AdjustedMart, { columns, storedCurrent }: Store)
   }
   if (name === "entity_profile") {
     // Each entity's total over its years (agg_entity_year adds up to the profile's total_ron_split to the leu).
-    const cols = own.map((c): Fragment => c === "total_ron_split" ? sql`coalesce(x.v, 0) as total_ron_split` : sql`t.${sql(c)}`);
+    // So are the two parts of a firm's contracts with several winners, where both the profile and the years hold them.
+    const factor: Fragment = priceFactorSql(sql, sql`y`);
+    const cols = own.map((c): Fragment => c === "total_ron_split" ? sql`coalesce(x.v, 0) as total_ron_split`
+      : joint && c === "joint_ron_part" ? sql`coalesce(x.vj_part, 0) as joint_ron_part`
+      : joint && c === "joint_ron_full" ? sql`coalesce(x.vj_full, 0) as joint_ron_full` : sql`t.${sql(c)}`);
     return sql`(select ${list(sql, cols)} from marts.entity_profile t left join (
-      select role, eid, sum(v * ${priceFactorSql(sql, sql`y`)}) v from marts.agg_entity_year group by role, eid
+      select role, eid, sum(v * ${factor}) v${joint ? sql`, sum(vj_part * ${factor}) vj_part, sum(vj_full * ${factor}) vj_full` : sql``} from marts.agg_entity_year group by role, eid
     ) x on x.eid = t.entity_id and x.role = t.role)`;
   }
   const spec = BY_YEAR[name as keyof typeof BY_YEAR];
@@ -151,6 +167,10 @@ function twin(sql: DbSql, name: AdjustedMart, { columns, storedCurrent }: Store)
   const cols = own.flatMap((c): Fragment[] => values.includes(c)
     ? [sql`t.${sql(c)} * ${factor} as ${sql(c)}`, sql`t.${sql(c)} as ${sql(`${c}_src`)}`]
     : [sql`t.${sql(c)}`]);
+  // A record's whole value at the base year's prices (wholeValue): contract_value_full itself stays as the source
+  // states it, because the conditions on a purchase's size read it.
+  if (spec.tx) cols.push(name === "contract_transactions"
+    ? sql`coalesce(t.contract_value_full, t.closing_value) * ${factor} as whole_value` : sql`t.closing_value * ${factor} as whole_value`);
   return sql`(select ${list(sql, cols)} from ${PLAIN[name](sql)} t)`;
 }
 
@@ -172,7 +192,9 @@ export function martAs(sql: DbSql, name: AdjustedMart): Fragment {
  * records): as the source states it in both readings, with the column the shared conditions read in an adjusted run.
  */
 export function sourceMart(sql: DbSql, name: "da_transactions" | "contract_transactions"): Fragment {
-  return adjusting() ? sql`(select t.*, t.closing_value as closing_value_src from ${PLAIN[name](sql)} t)` : PLAIN[name](sql);
+  if (!adjusting()) return PLAIN[name](sql);
+  const whole: Fragment = name === "contract_transactions" ? sql`coalesce(t.contract_value_full, t.closing_value)` : sql`t.closing_value`;
+  return sql`(select t.*, t.closing_value as closing_value_src, ${whole} as whole_value from ${PLAIN[name](sql)} t)`;
 }
 export function sourceMartAs(sql: DbSql, name: "da_transactions" | "contract_transactions"): Fragment {
   return adjusting() ? sql`${sourceMart(sql, name)} ${sql(name)}` : PLAIN[name](sql);
@@ -190,5 +212,17 @@ export function recordValue(sql: DbSql): Fragment {
  * beside the adjusted one, so the conditions above can read it. Nothing outside an adjusted run.
  */
 export function sourceValueColumn(sql: DbSql): Fragment {
-  return adjusting() ? sql`, closing_value_src` : sql``;
+  return adjusting() ? sql`, closing_value_src, whole_value` : sql``;
+}
+
+/**
+ * A record's whole value for a SUM (alias `d`): a contract's value, whoever else won it (owner, 15 December 2026: a
+ * firm's own total adds the whole value of the contracts it won with other winners), a direct acquisition's own.
+ * `full`: the rows carry contract_value_full (a mart of contracts, or a union asked for it); without it the rows are
+ * direct acquisitions. In an adjusted run the twins and the unions carry it at the base year's prices (whole_value).
+ * A condition on a record's size reads the source's value instead (purchaseValueConds).
+ */
+export function wholeValue(sql: DbSql, full: boolean): Fragment {
+  if (adjusting()) return sql`d.whole_value`;
+  return full ? sql`coalesce(d.contract_value_full, d.closing_value)` : sql`d.closing_value`;
 }

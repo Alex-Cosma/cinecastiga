@@ -233,8 +233,10 @@ async function entities(s:TopicScope,others:Others=null):Promise<TopicResult['en
  const where=q`${nameSql} and ${activity} and (${s.role}='' or ep.role=${s.role})`;
  const [count]=await q`select count(distinct e.id)::int total from core.entities e join marts.entity_profile ep on ep.entity_id=e.id where ${where}`;
  const limit=s.tab==='all'?3:PAGE_SIZE,offset=s.tab==='all'?0:(s.page-1)*PAGE_SIZE;
+ // Among equal matches the larger entity first: a firm by its own total (what it won alone plus the whole value of what
+ // it won with other winners), an institution by its total (on its row the two joint columns mean nothing).
  const rows=await q`select e.id::text id,e.name_display name,e.cui_canonical cui,e.county,array_agg(distinct ep.role) roles,max(${rank}) match_rank from core.entities e join marts.entity_profile ep on ep.entity_id=e.id
- where ${where} group by e.id order by ${order},max(ep.total_ron_full) desc nulls last,e.id limit ${limit} offset ${offset}`;
+ where ${where} group by e.id order by ${order},max(case when ep.role='supplier' then ep.total_ron_full-ep.joint_ron_part+ep.joint_ron_full else ep.total_ron_full end) desc nulls last,e.id limit ${limit} offset ${offset}`;
  return {total:Number(count!.total),rows};
  };
  let found=await search(name,q`max(${rank}) desc`),approximate=false;

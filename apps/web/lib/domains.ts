@@ -41,7 +41,9 @@ export async function readDomainAggregates(sql: DbSql, year: number): Promise<{ 
           and closing_value > 0 and closing_value <= 2000000 and cpv_code is not null
         group by cpv_code
         union all
-        select cpv_code code, count(*) n, sum(closing_value) v
+        -- A contract with several winners is one row per winner, each with its equal share: the shares add up to the
+        -- contract's value, and the contract is counted once (owner, 15 December 2026).
+        select cpv_code code, count(distinct contract_id) n, sum(closing_value) v
         from marts.contract_transactions
         where finalization_date >= ${String(year)} and finalization_date < ${String(year + 1)}
           and closing_value > 0 and cpv_code is not null
@@ -59,7 +61,7 @@ export async function readDomainCatalogue(sql: DbSql): Promise<DomainCatalogueEn
 
 const cachedYears = unstable_cache(() => readDomainYears(database()), ["domains-years-v1"], { revalidate: REVALIDATE_SECONDS, tags: ["domains"] });
 const cachedCatalogue = unstable_cache(() => readDomainCatalogue(database()), ["domains-catalogue-v1"], { revalidate: REVALIDATE_SECONDS, tags: ["domains"] });
-const cachedAggregates = unstable_cache((year: number) => readDomainAggregates(database(), year), ["domains-annual-aggregates-v1"], { revalidate: REVALIDATE_SECONDS, tags: ["domains"] });
+const cachedAggregates = unstable_cache((year: number) => readDomainAggregates(database(), year), ["domains-annual-aggregates-v2"], { revalidate: REVALIDATE_SECONDS, tags: ["domains"] });
 
 // Coalesce concurrent cold requests before they reach PostgreSQL. Completed
 // promises are discarded; Next owns expiry/revalidation and persistent storage.

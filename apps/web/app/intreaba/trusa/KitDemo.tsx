@@ -255,7 +255,7 @@ export default function KitDemo() {
     <Section n={8} title="Pastile: plaje, ani, semnale" classes=".qb-pills · .qb-pill (+ .qb-n, .qb-dot--signal) · .qb-field" note="Alegere scurtă dintr-un set mic. Plajele nu sunt praguri legale. Pastilele cu numere (Semnal) sunt o alegere unică, pe loc; punctul portocaliu leagă cipul de punctele din grafic.">
       <div className="kd-cells kd-cells-top">
         <Cell cap="plaje + interval: aleasă · hover">
-          <StaticPopover wide title="Cât de mare e fiecare achiziție?" tip={{ title: "Mărimea achiziției", text: "Valoarea întregului contract sau a achiziției directe, nu cota fiecărui câștigător. Plajele nu sunt praguri legale." }} foot={<><button type="button" className="qb-link">Scoate condiția</button><button type="button" className="qb-primary">Folosește</button></>}>
+          <StaticPopover wide title="Cât de mare e fiecare achiziție?" tip={{ title: "Mărimea achiziției", text: "Valoarea întregului contract sau a achiziției directe, oricâți câștigători are. Plajele nu sunt praguri legale." }} foot={<><button type="button" className="qb-link">Scoate condiția</button><button type="button" className="qb-primary">Folosește</button></>}>
             <Pills label="Plaje" value="gt1m" options={SIZES.map(option => option.value === "10k" ? { ...option, className: "is-hover" } : option)} />
             <RangeFields from="250.000" to="" />
           </StaticPopover>

@@ -1,5 +1,6 @@
 "use client";
 
+import { sumsHoldParts } from "../../lib/ask/facet-parts";
 import { useRiseOnMore } from "../../components/motion/rows";
 import { countyName } from "../../lib/counties";
 import Link from "next/link";
@@ -115,6 +116,8 @@ export function BreakdownBlock({
   const kinds = !spec.filters.purchaseKind && base && onKind ? breakdownKinds(base, byCount) : null;
   // UX audit Z3-33: one domain and nothing else is said by its row: no bar of 100%, no order, no tag of 100%.
   const single = shown.groups.length === 1 && amount(shown.rest) <= 0;
+  // A selection kept by something of the firm holds parts of a contract: its largest record is no share of a group (sumsHoldParts).
+  const holdsParts = sumsHoldParts(spec);
   const items = [
     ...shown.groups.map((s, i) => ({
       // The catalogue writes ş/ţ; the answer says ș/ț, as the sentence does (data and CSV keep the catalogue's).
@@ -123,7 +126,7 @@ export function BreakdownBlock({
       value: s.value,
       count: s.count,
       color: SEG_COLORS[i % SEG_COLORS.length]!,
-      tags: [seap ? largestTag(seap.groups.get(s.code) ?? { value: 0 }, seap.total, true) : largestTag(s, shown.total.value), generalTag(s.code, spec.filters.cpvTerm ? String(spec.filters.cpvTerm) : null)].filter((tag): tag is RowFact => tag !== null),
+      tags: [seap ? largestTag(seap.groups.get(s.code) ?? { value: 0 }, seap.total, true, holdsParts) : largestTag(s, shown.total.value, false, holdsParts), generalTag(s.code, spec.filters.cpvTerm ? String(spec.filters.cpvTerm) : null)].filter((tag): tag is RowFact => tag !== null),
     })),
     ...(amount(shown.rest) > 0
       ? [
@@ -193,7 +196,7 @@ export function BreakdownBlock({
         <span>{countWords(base.length, "domeniu", "domenii")}</span>
         <button type="button" className="qb-sort" aria-pressed={!byCount} onClick={() => onMeasure("value")}>Valoare{!byCount && <span aria-hidden="true"> ▾</span>}</button>
         <button type="button" className="qb-sort" aria-pressed={byCount} onClick={() => onMeasure("count")}>Înreg.{byCount && <span aria-hidden="true"> ▾</span>}</button>
-        <HelpTip tip={{ title: "Înregistrări", text: "Un contract cu mai mulți câștigători apare o dată pentru fiecare, mai des la lucrări." }} />
+        <HelpTip tip={{ title: "Înregistrări", text: "Achiziții directe și contracte. Un contract cu mai mulți câștigători se numără o dată." }} />
       </div>}
       {/* Z3-14: each row reads in one line: swatch · name · a thin bar of its share in its colour · value · its records. */}
       <div className="ask-complegend" ref={legend}>

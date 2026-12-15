@@ -13,7 +13,7 @@ import { askedLens, withLens, withoutFirm } from "../../lib/ask/map-lens";
 import { appliedAfterStrip } from "./answer-state";
 import { answerCsv } from "./answer-csv";
 import MapBlock from "./MapBlock";
-import { countyMetrics, FACTS_LOADING, FACTS_NONE, localNotes, mapLensOptions, nationalMetric, SEAT_ELSEWHERE_NOTE, SEAT_WAITS, shownLens } from "./map-answer";
+import { countyMetrics, FACTS_LOADING, FACTS_NONE, lensEstimated, localNotes, mapLensOptions, nationalMetric, recordShare, recordWords, SEAT_ELSEWHERE_NOTE, SEAT_WAITS, shownLens } from "./map-answer";
 
 /*
  * F5, the map's lens, local administrations and county card (plan §4.4, map
@@ -136,7 +136,11 @@ describe("the county's number and card (map final §3.9–§3.11)", () => {
     expect(countyMetrics({ counties: [{ county: "Ilfov", value: 9_800, count: 445 }] }, "seat", ilfov.value).get("Ilfov")!.muted).toBeNull();
     const share = countyMetrics({ counties: [{ county: "Giurgiu", value: 181, count: 2 }, { county: "Cluj", value: 1_000, count: 37 }] }, "share", read.value);
     expect(share.get("Giurgiu")!.muted).toMatch(/sub 3/);
-    expect(share.get("Cluj")).toEqual({ metric: 1_000 / 98_000, muted: null });
+    // The firm's part is the facts' own sum (its equal shares), never the answer's county value (its own total there,
+    // which counts the contracts won with others whole).
+    expect(share.get("Cluj")).toEqual({ metric: 9_800 / 98_000, muted: null });
+    expect(Math.round(nationalMetric({ counties, unknown: { value: 0, count: 0 } }, "share", read.value)! * 1e6)).toBe(Math.round((11_100 / 99_430) * 1e6));
+    expect([lensEstimated("seat", map(Y25)), lensEstimated("share", map(Y25)), lensEstimated("value", map(Y25)), lensEstimated("seat", { ...map(Y25), dataset: "da" })]).toEqual([true, true, false, false]);
     expect(Math.round(nationalMetric({ counties, unknown: { value: 0, count: 0 } }, "seat", read.value)! * 1000)).toBe(Math.round((2_310 / 11_100) * 1000));
   });
 
@@ -150,6 +154,26 @@ describe("the county's number and card (map final §3.9–§3.11)", () => {
     // Owner, 17 November 2026 (less small print): Ilfov's seat is in the (i) after the national figure, not a line.
     expect(html).toMatch(/Pe țară: 20,8% la firme din județ <span class="term term-tip[^"]*info-mark">[\s\S]*?<b class="term-def-t">Sediul firmei<\/b>București și Ilfov: firmele mari au sediul în capitală\./);
     expect(html.match(/București și Ilfov/g)).toHaveLength(1);
+  });
+
+  it("says the largest record at the contract's whole value, its share only while the county's value holds it", () => {
+    const data0 = { block: "map" as const, counties: [counties[0]!], unknown: { value: 0, count: 0 } };
+    expect(recordWords(858_437_469.2, 27_103_443_999, false)).toBe("Cea mai mare înregistrare: 858,4 mil. lei · 3,2%");
+    expect(recordWords(500, 500, false)).toBe("Cea mai mare înregistrare: 500 lei · 100,0%");
+    // Adjusted sums: the record keeps its SEAP value, without a share of the adjusted total.
+    expect(recordWords(858_437_469.2, 27_103_443_999, true)).toBe("Cea mai mare înregistrare: 858,4 mil. lei");
+    // A selection that keeps only some of a contract's winners: the contract can be larger than the county's sum.
+    expect(recordWords(858_437_469.2, 300_000_000, false)).toBe("Cea mai mare înregistrare: 858,4 mil. lei");
+    expect(recordShare(1_500, 1_300)).toBeNull();
+    // Firms kept by their seat: the county adds the kept winners' parts, so even a smaller contract has no share said.
+    expect(recordWords(858_437_469.2, 27_103_443_999, false, true)).toBe("Cea mai mare înregistrare: 858,4 mil. lei");
+    expect(answerCsv(data0, map({ ...Y25, firmSeat: "other" }), "Hartă", {}, { mapFacts: read.value }).text.split("\r\n")[1]!.endsWith(',"JUDETUL GIURGIU",0.428462,122,')).toBe(true);
+    expect(answerCsv(data0, map(Y25), "Hartă", {}, { mapFacts: read.value }).text.split("\r\n")[1]!.endsWith(',"JUDETUL GIURGIU",0.428462,122,0.093846')).toBe(true);
+    expect(recordShare(undefined, 1_300)).toBeNull();
+    const data = { block: "map" as const, counties: [counties[0]!], unknown: { value: 0, count: 0 } };
+    const over = facts({ Giurgiu: { ...read.value.counties.Giurgiu!, record: { value: 1_500, src: "contracts" } } });
+    const row = answerCsv(data, map(Y25), "Hartă", {}, { mapFacts: over.value }).text.split("\r\n")[1]!;
+    expect(row.endsWith(',"JUDETUL GIURGIU",0.428462,1500,')).toBe(true);
   });
 
   it("writes the card's and the lens' columns in the CSV, `inregistrari` for records", () => {

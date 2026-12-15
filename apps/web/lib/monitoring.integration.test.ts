@@ -89,10 +89,12 @@ describe.skipIf(!url)("immutable monitoring (isolated PostgreSQL)",()=>{
     expect(watch.spec.filters.authorityName).toBe("Monitoring Authority");expect(await getMonitoringWatch(other,watchId,sql)).toBeNull();
     baselineId=(await evaluateMonitoringWatch(watchId,checkpointId,sql))!;
     const baseline=await getMonitoringRun(uid,watchId,baselineId,sql);
-    expect(baseline?.run).toMatchObject({kind:"baseline",hasAlert:false,rowCount:23,totalExact:"200.01",counts:{added:0,removed:0,changed:0}});
+    // 20 direct acquisitions and one contract with three winners: a record, not three (owner, 15 December 2026).
+    expect(baseline?.run).toMatchObject({kind:"baseline",hasAlert:false,rowCount:21,totalExact:"200.01",counts:{added:0,removed:0,changed:0}});
     expect(await evaluateMonitoringWatch(watchId,checkpointId,sql)).toBe(baselineId);
     expect((await listMonitoringRuns(uid,{watchId},sql)).items).toHaveLength(1);
-    expect((await monitoringSourceRows(uid,watchId,baselineId,0,sql))?.items.filter(r=>r.record.src==="contracts").map(r=>r.record.valueExact)).toEqual(["0.0033","0.0033","0.0034"]);
+    const kept=(await monitoringSourceRows(uid,watchId,baselineId,0,sql))?.items.filter(r=>r.record.src==="contracts").map(r=>r.record as unknown as {valueExact:string;nWinners:number;winners:{name:string}[]});
+    expect(kept).toMatchObject([{valueExact:"0.01",nWinners:3,winners:[{name:"Monitoring Supplier"},{name:"Consortium B"},{name:"Consortium C"}]}]);
   });
   it("supports all 13 views including historical profiles without generating initial alerts",async()=>{
     const specs:AskSpec[]=[base,{...base,block:"table",dim:"supplier",topN:5},{...base,block:"timeseries"},{...base,block:"map"},{...base,block:"breakdown"},{...base,block:"network"},{...base,block:"sankey"},
@@ -115,7 +117,7 @@ describe.skipIf(!url)("immutable monitoring (isolated PostgreSQL)",()=>{
     await checkpoint();const second=(await evaluateMonitoringWatch(watch.id,checkpointId,sql))!;
     const detail=await getMonitoringRun(uid,watch.id,second,sql);
     expect(detail?.result).not.toEqual(detail?.previousResult);
-    expect(detail?.run).toMatchObject({previousRunId:first,kind:"unchanged",hasAlert:false,resultChanged:false,rowCount:1,totalExact:"0.0033",counts:{added:0,removed:0,changed:0}});
+    expect(detail?.run).toMatchObject({previousRunId:first,kind:"unchanged",hasAlert:false,resultChanged:false,rowCount:1,totalExact:"0.01",counts:{added:0,removed:0,changed:0}});
     await sql`update marts.da_transactions set closing_value=10 where sicap_da_id=889771001`;
   });
   it("freezes exact before/after deltas with truthful observation-date classes",async()=>{
@@ -136,6 +138,34 @@ describe.skipIf(!url)("immutable monitoring (isolated PostgreSQL)",()=>{
     expect(await monitoringDeltaRows(other,watchId,updateId,{},sql)).toBeNull();
     await reviewMonitoringRun(uid,watchId,updateId,true,sql);expect((await getMonitoringRun(uid,watchId,updateId,sql))?.run.reviewedAt).toBeTruthy();
     await reviewMonitoringRun(uid,watchId,updateId,false,sql);expect((await getMonitoringRun(uid,watchId,updateId,sql))?.run.reviewedAt).toBeNull();
+  });
+  // The first check after the rows changed basis (15 December 2026), through the whole engine: the stored check is put
+  // back as the old rows kept it (one row per winner, at the share), then the watch is checked again on unchanged data.
+  it("moves a watch stored per winner to rows per contract without an alert",async()=>{
+    const watch=await createMonitoringWatch(uid,{spec:base,title:"Stored per winner",preferences:{types:["added","removed","changed","recalculated","methodology"],minimumValueExact:"0",digest:false}},sql);
+    const first=(await evaluateMonitoringWatch(watch.id,checkpointId,sql))!;
+    // What the check holds on rows per contract: the stored state per winner must read as the same records and total.
+    const stored=(await getMonitoringRun(uid,watch.id,first,sql))!.run;
+    const [row]=await sql`select record,source_key from app.monitoring_run_rows where run_id=${first} and record->>'src'='contracts'`;
+    const record=row!.record as Record<string,unknown>&{winners:{name:string;identity:string}[];winnerIds:string[]};
+    await sql`delete from app.monitoring_run_rows where run_id=${first} and source_key=${String(row!.source_key)}`;
+    const shares=["0.0033","0.0033","0.0034"];
+    for(const [i,winner] of record.winners.entries()){
+      const {winners:_winners,winnerIds:_ids,...old}=record;
+      await sql`insert into app.monitoring_run_rows(run_id,source_key,row_no,record,value_exact)
+        values(${first},${String(row!.source_key)+":supplier:"+winner.identity},${1000+i},${JSON.stringify({...old,supplierId:record.winnerIds[i],supplier:winner.name,supplierIdentity:winner.identity,valueExact:shares[i]})}::jsonb,${shares[i]!})`;
+    }
+    await sql`update app.monitoring_runs set row_count=row_count+2,methodology=(methodology-'rowBasis'-'rows')||'{"version":"monitoring-1"}'::jsonb where id=${first}`;
+    await checkpoint();const second=(await evaluateMonitoringWatch(watch.id,checkpointId,sql))!;
+    const detail=await getMonitoringRun(uid,watch.id,second,sql);
+    expect(detail?.run).toMatchObject({previousRunId:first,hasAlert:false,methodologyChanged:true,rowCount:stored.rowCount,totalExact:stored.totalExact,previousTotalExact:stored.totalExact,
+      counts:{added:0,removed:0,changed:0},relevantCounts:{added:0,removed:0,changed:0}});
+    expect(Number(detail?.run.totalDifferenceExact)).toBe(0);
+    expect(detail?.run.notes.some(note=>note.includes("o singură înregistrare"))).toBe(true);
+    // The check after it compares rows per contract with rows per contract: nothing changed, nothing is said.
+    await checkpoint();const third=(await evaluateMonitoringWatch(watch.id,checkpointId,sql))!;
+    expect((await getMonitoringRun(uid,watch.id,third,sql))?.run).toMatchObject({kind:"unchanged",hasAlert:false,methodologyChanged:false,counts:{added:0,removed:0,changed:0}});
+    await sql`delete from app.monitoring_watches where id=${watch.id}`;
   });
   it("copies both original sides and a verification task to a case exactly once",async()=>{
     expect(await addMonitoringRunToCase(other,watchId,updateId,inv,true,sql)).toBeNull();

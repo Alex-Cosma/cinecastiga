@@ -289,7 +289,7 @@ export function AnswerSections() {
       <Cap>rând cu semnal și chihlimbar · „⋯” în focus · rând cu meniul deschis</Cap>
       <AnswerList label="Firmele (cadru static)">
         <AnswerRow name="URBAN SCOPE" place="București" value="51.111.529 lei" share="14%" records={{ label: recordsWords(58) }} facts={[{ text: "adunate, trec de plafon", tone: "signal" }, { text: "1 contract: 58%", tone: "caveat" }, { text: "bilanț 2021", tone: "caveat" }]} actions={SYSTRA_ACTIONS} menuClassName="is-focus" />
-        <AnswerRow name="SYSTRA" place="din străinătate" value="100.011.056 lei" share="6,5%" records={{ label: recordsWords(1) }} facts={[{ text: "prima dată aici: 02.10.2024" }, { text: "în asociere" }, { text: "client principal", tone: "accent" }]} actions={SYSTRA_ACTIONS} menuOpen />
+        <AnswerRow name="SYSTRA" place="din străinătate" value="100.011.056 lei" share="6,5%" records={{ label: recordsWords(1) }} facts={[{ text: "prima dată aici: 02.10.2024" }, { text: "client principal", tone: "accent" }]} actions={SYSTRA_ACTIONS} menuOpen />
       </AnswerList>
       <div className="kd-menu-room" />
       <TotalLine conditions={["fără SYSTRA", "doar firmele cu sediul în alt județ"]}>Din <span className="qb-num">1.550.554.366 lei</span>, câștigați de 412 firme</TotalLine>
@@ -297,7 +297,7 @@ export function AnswerSections() {
       <Live>
         <p className="kd-text">„⋯ › Scoate din calcul” scoate firma: totalul se schimbă și se anunță; de la 5 excluderi, acțiunea rămâne vizibilă, dezactivată. „Arată încă 10” duce focusul pe primul rând nou.</p>
         <AnswerList label="Firmele" listRef={list}>
-          {firms.slice(0, shown).map(firm => <AnswerRow key={firm.id} name={firm.name} value={formatRon(firm.value)} share={`${((firm.value / total) * 100).toLocaleString("ro-RO", { maximumFractionDigits: 1 })}%`} records={{ label: recordsWords(firm.records), onClick: () => setSaid(`Înregistrările firmei ${firm.name} s-ar deschide în sertarul de surse.`) }} facts={firm.id === "f2" ? [{ text: "în asociere" }] : firm.id === "f4" ? [{ text: "1 contract: 66%", tone: "caveat" }] : []} actions={[
+          {firms.slice(0, shown).map(firm => <AnswerRow key={firm.id} name={firm.name} value={formatRon(firm.value)} share={`${((firm.value / total) * 100).toLocaleString("ro-RO", { maximumFractionDigits: 1 })}%`} records={{ label: recordsWords(firm.records), onClick: () => setSaid(`Înregistrările firmei ${firm.name} s-ar deschide în sertarul de surse.`) }} facts={firm.id === "f4" ? [{ text: "1 contract: 66%", tone: "caveat" }] : []} actions={[
               { id: "rec", label: "Vezi înregistrările", glyph: "→", onSelect: () => setSaid(`Înregistrările firmei ${firm.name} s-ar deschide în sertarul de surse.`) },
               { id: "out", label: "Scoate din calcul", glyph: "−", ...(excluded.length >= MAX_EXCLUDED ? { disabled: "Cel mult 5 excluderi." } : {}), onSelect: () => setExcluded(ids => [...ids, firm.id]) },
               { id: "page", label: "Fișa firmei", glyph: "→", href: "#kd-sec-12" },

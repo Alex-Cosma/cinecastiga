@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { createDb, withMonitoringSnapshot, MonitoringRefreshUnavailableError, type DbSql } from "@seap/db";
 import { DA_PLAFOND_RON } from "./ask/compile";
 import { adjustedValueSql } from "./price-adjusted-sql";
-import { connectionPairSpec, type ConnectionEntity, type ConnectionInput, type ConnectionRole, type ConnectionTotals, type ConnectionsResult } from "./connections-shared";
+import { CONNECTION_UNION_MAX, connectionPairSpec, connectionUnion, type ConnectionEntity, type ConnectionInput, type ConnectionRole, type ConnectionTotals, type ConnectionUnionInput, type ConnectionUnionResult, type ConnectionUnionRow, type ConnectionsResult } from "./connections-shared";
 
 export class ConnectionError extends Error {
   constructor(message: string, public readonly status = 400) { super(message); this.name = "ConnectionError"; }
@@ -75,12 +75,13 @@ export function assertConnectionIdentity(entity: ConnectionEntity, expected?: st
 }
 
 function totals(row: Record<string, unknown>): ConnectionTotals {
-  return { totalExact: String(row.total_exact ?? "0"), daRows: Number(row.da_rows ?? 0), contractRows: Number(row.contract_rows ?? 0),
+  return { totalExact: String(row.total_exact ?? "0"), jointPartExact: String(row.joint_part_exact ?? "0"), jointFullExact: String(row.joint_full_exact ?? "0"), daRows: Number(row.da_rows ?? 0), contractRows: Number(row.contract_rows ?? 0),
     distinctContracts: Number(row.distinct_contracts ?? 0), firstDate: row.first_date == null ? null : String(row.first_date).slice(0, 10),
     lastDate: row.last_date == null ? null : String(row.last_date).slice(0, 10), undatedRows: Number(row.undated_rows ?? 0) };
 }
 function aggregate(q: DbSql) {
   return q`trim_scale(coalesce(sum(closing_value),0))::text total_exact,
+    trim_scale(coalesce(sum(joint_part),0))::text joint_part_exact, trim_scale(coalesce(sum(joint_full),0))::text joint_full_exact,
     count(*) filter(where src='da')::int da_rows, count(*) filter(where src='contracts')::int contract_rows,
     count(distinct contract_id)::int distinct_contracts,
     min(finalization_date) first_date, max(finalization_date) last_date,
@@ -107,11 +108,20 @@ export async function getConnections(input: ConnectionInput, sql = connectionDat
       // out its headline sum once for the two (owner, 10 December 2026: the page must not move when the reading turns).
       const seapValue = q`closing_value`, realValue = adjustedValueSql(q, q`closing_value`, q`substr(finalization_date,1,4)`);
       const value = input.sume === "ajustat" ? q`${realValue} closing_value, ${seapValue} other_value` : q`closing_value, ${realValue} other_value`;
+      // A contract with several winners (owner, 15 December 2026): beside its row's share (closing_value, as before),
+      // the share again as `joint_part` and the contract's whole value as `joint_full`, both in the two readings; 0 on
+      // every other row. A firm's own sums are read from them (connectionOwn); the shares keep adding up to a whole.
+      const share = q`closing_value`, whole = q`coalesce(contract_value_full,closing_value)`;
+      const joint = (column: typeof share, asked: boolean) => q`case when n_winners>1 then ${(input.sume === "ajustat") === asked
+        ? adjustedValueSql(q, column, q`substr(finalization_date,1,4)`) : column} else 0 end`;
       const da = q`select ${partnerColumn} partner_id, ${value}, nullif(finalization_date,'') finalization_date,
-          'da'::text src, null::bigint contract_id from marts.da_transactions
+          'da'::text src, null::bigint contract_id, 0::numeric joint_part, 0::numeric joint_full, 0::numeric other_joint_part, 0::numeric other_joint_full
+        from marts.da_transactions
         where ${focalColumn}=${input.entityId} and closing_value>0 and closing_value<=${DA_PLAFOND_RON} and ${bounds}`;
       const contracts = q`select ${partnerColumn} partner_id, ${value}, nullif(finalization_date,'') finalization_date,
-          'contracts'::text src, contract_id from marts.contract_transactions
+          'contracts'::text src, contract_id, ${joint(share, true)} joint_part, ${joint(whole, true)} joint_full,
+          ${joint(share, false)} other_joint_part, ${joint(whole, false)} other_joint_full
+        from marts.contract_transactions
         where ${focalColumn}=${input.entityId} and closing_value>0 and ${bounds}`;
       const source = input.dataset === "da" ? da : input.dataset === "contracts" ? contracts : q`${da} union all ${contracts}`;
       const search = input.search.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -122,21 +132,30 @@ export async function getConnections(input: ConnectionInput, sql = connectionDat
           and ${search ? q`(position(${search} in lower(unaccent(e.name_display)))>0 or position(${search} in lower(coalesce(e.cui_canonical,'')))>0)` : q`true`}
       )`;
       const [summaryRow] = await q`${population} select ${aggregate(q)},count(distinct partner_id)::int partner_count,
-        trim_scale(coalesce(sum(other_value),0))::text other_exact from eligible`;
-      const [excludedRow] = await q`with sources as (${source}) select count(*)::int row_count,trim_scale(coalesce(sum(s.closing_value),0))::text total_exact,
+        trim_scale(coalesce(sum(other_value),0))::text other_exact,
+        trim_scale(coalesce(sum(other_joint_part),0))::text other_joint_part, trim_scale(coalesce(sum(other_joint_full),0))::text other_joint_full from eligible`;
+      // An institution's records count a contract once, also when several of its winners are unidentified.
+      const [excludedRow] = await q`with sources as (${source}) select (count(*) filter(where s.src='da') + count(distinct s.contract_id))::int row_count,trim_scale(coalesce(sum(s.closing_value),0))::text total_exact,
           count(*) filter(where s.partner_id=${input.entityId})::int self_rows
         from sources s left join core.entities e on e.id=s.partner_id and e.id<=9007199254740991
         where e.id is null or s.partner_id=${input.entityId}`;
+      // An institution's firms by their part of its money; a firm's institutions by the firm's own number at each:
+      // what it won there alone plus the whole value of what it won there with other winners.
+      const rank = input.role === "supplier" ? q`sum(closing_value - joint_part + joint_full)` : q`sum(closing_value)`;
       const partners = await q`${population} select partner_id::text, ${aggregate(q)} from eligible group by partner_id
-        order by sum(closing_value) desc, partner_id asc limit ${CONNECTION_PAGE_SIZE} offset ${(input.page-1)*CONNECTION_PAGE_SIZE}`;
+        order by ${rank} desc, partner_id asc limit ${CONNECTION_PAGE_SIZE} offset ${(input.page-1)*CONNECTION_PAGE_SIZE}`;
       const identities = await readConnectionEntities(q, partners.map(row => String(row.partner_id)), partnerRole);
       const totalPartners = Number(summaryRow?.partner_count ?? 0);
       const { dataset, yearFrom, yearTo, search: searchText, page, excludeEntityId, partnerId } = input;
       const filters = { dataset, search: searchText, page, ...(yearFrom !== undefined ? { yearFrom } : {}),
         ...(yearTo !== undefined ? { yearTo } : {}), ...(excludeEntityId ? { excludeEntityId } : {}), ...(partnerId ? { partnerId } : {}) };
       const asked = String(summaryRow?.total_exact ?? "0"), other = String(summaryRow?.other_exact ?? asked);
+      const askedJoint = { part: String(summaryRow?.joint_part_exact ?? "0"), full: String(summaryRow?.joint_full_exact ?? "0") },
+        otherJoint = { part: String(summaryRow?.other_joint_part ?? askedJoint.part), full: String(summaryRow?.other_joint_full ?? askedJoint.full) };
+      const [seapJoint, realJoint] = input.sume === "ajustat" ? [otherJoint, askedJoint] : [askedJoint, otherJoint];
       return { entity, filters, summary: { ...totals(summaryRow ?? {}), partnerCount: totalPartners },
-        totals: input.sume === "ajustat" ? { seapExact: other, realExact: asked } : { seapExact: asked, realExact: other },
+        totals: { ...(input.sume === "ajustat" ? { seapExact: other, realExact: asked } : { seapExact: asked, realExact: other }),
+          seapJointPart: seapJoint.part, seapJointFull: seapJoint.full, realJointPart: realJoint.part, realJointFull: realJoint.full },
         excluded: { rowCount: Number(excludedRow?.row_count ?? 0), totalExact: String(excludedRow?.total_exact ?? "0"), selfRows: Number(excludedRow?.self_rows ?? 0) },
         items: partners.map(row => {
           const partner = identities.find(candidate => candidate.id === String(row.partner_id))!;
@@ -148,9 +167,71 @@ export async function getConnections(input: ConnectionInput, sql = connectionDat
         checkpoint: { id: checkpoint.id, version: checkpoint.version, validatedAt: checkpoint.completedAt, sourceCoverage: checkpoint.sourceCoverage } };
     }, input.checkpointId);
   } catch (error) {
-    if (error instanceof MonitoringRefreshUnavailableError) throw new ConnectionError(error.reason === "superseded"
-      ? "Datele s-au schimbat. Reia explorarea pentru a păstra toate legăturile pe aceeași versiune."
-      : "Datele sunt în curs de verificare. Reîncearcă după finalizarea actualizării.", error.reason === "superseded" ? 409 : 503);
+    if (error instanceof MonitoringRefreshUnavailableError) throw unavailable(error);
+    throw error;
+  }
+}
+
+const unavailable = (error: MonitoringRefreshUnavailableError) => new ConnectionError(error.reason === "superseded"
+  ? "Datele s-au schimbat. Reia explorarea pentru a păstra toate legăturile pe aceeași versiune."
+  : "Datele sunt în curs de verificare. Reîncearcă după finalizarea actualizării.", error.reason === "superseded" ? 409 : 503);
+
+/** `members` is `id.identity,id.identity`: the firms read together, each with the identity receipt the page holds. */
+export function parseConnectionUnionInput(params: URLSearchParams): ConnectionUnionInput {
+  const allowed = new Set(["entityId", "identity", "members", "dataset", "yearFrom", "yearTo", "checkpointId"]);
+  for (const [key] of params) if (!allowed.has(key) || params.getAll(key).length > 1) throw new ConnectionError("Filtru necunoscut sau repetat. Selecția nu a fost extinsă.");
+  const scope = new URLSearchParams(params); scope.delete("members"); scope.set("role", "authority");
+  const { entityId, dataset, yearFrom, yearTo, identity, checkpointId } = parseConnectionInput(scope);
+  const members = (params.get("members") ?? "").split(",").map((text) => {
+    const [id = "", receipt = "", ...more] = text.split(".");
+    if (more.length || !idIsValid(id) || !/^[a-f0-9]{64}$/.test(receipt)) throw new ConnectionError("Firmă invalidă. Alege din nou firmele.");
+    return { id, identity: receipt };
+  });
+  if (members.length < 2 || members.length > CONNECTION_UNION_MAX || new Set(members.map((m) => m.id)).size !== members.length || members.some((m) => m.id === entityId))
+    throw new ConnectionError("Alege între două și șase firme diferite.");
+  return { entityId, dataset, members, ...(yearFrom !== undefined ? { yearFrom } : {}), ...(yearTo !== undefined ? { yearTo } : {}),
+    ...(identity !== undefined ? { identity } : {}), ...(checkpointId !== undefined ? { checkpointId } : {}) };
+}
+
+/**
+ * The records several firms won at one institution, each contract once at its whole value (connectionUnion), in the
+ * scope the page applies to each pair: the same channels, years and limit on direct acquisitions as getConnections.
+ * Read live for the firms picked: a rollup per pair cannot tell which contracts two firms share. Both readings come
+ * at once, so the page lays the sum out once for the two.
+ */
+export async function getConnectionUnion(input: ConnectionUnionInput, sql = connectionDatabase()): Promise<ConnectionUnionResult> {
+  // Internal callers receive the same strict checks as the public endpoint.
+  input = parseConnectionUnionInput(new URLSearchParams(Object.entries({ ...input, members: input.members.map((m) => `${m.id}.${m.identity}`).join(",") })
+    .filter(([, value]) => value !== undefined).map(([key, value]) => [key, String(value)])));
+  try {
+    return await withMonitoringSnapshot(sql, async (q, checkpoint) => {
+      await q`set local statement_timeout = '20s'`;
+      const selection = await canonicalConnectionSelection(q, { ...input, role: "authority" as const });
+      assertConnectionIdentity(await readConnectionEntity(q, selection.entityId, "authority"), selection.identity);
+      const firms = await readConnectionEntities(q, selection.members.map((m) => m.id), "supplier");
+      for (const member of selection.members) {
+        const firm = firms.find((candidate) => candidate.id === member.id);
+        if (!firm) throw new ConnectionError("Entitatea nu mai este disponibilă. Caută din nou instituția sau firma.", 404);
+        assertConnectionIdentity(firm, member.identity);
+      }
+      const ids = selection.members.map((m) => m.id), year = q`substr(finalization_date,1,4)`;
+      const mine = q`authority_id=${selection.entityId} and supplier_id=any(${ids}::bigint[]) and closing_value>0
+        and ${input.yearFrom !== undefined ? q`${year} >= ${String(input.yearFrom)}` : q`true`}
+        and ${input.yearTo !== undefined ? q`${year} <= ${String(input.yearTo)}` : q`true`}`;
+      const sums = (value: ReturnType<DbSql>) => q`trim_scale(coalesce(sum(${value}),0))::text "seapExact", trim_scale(coalesce(sum(${adjustedValueSql(q, value, year)}),0))::text "realExact"`;
+      const whole = q`coalesce(contract_value_full,closing_value)`;
+      const da = q`select 'da'::text src, null::text "contractId", count(*)::int "rows", ${sums(q`closing_value`)}
+        from marts.da_transactions where ${mine} and closing_value<=${DA_PLAFOND_RON}`;
+      // A contract with one winner is one firm's alone; one with several winners comes once per winner among the firms.
+      const contracts = q`select 'contracts'::text src, null::text "contractId", count(*)::int "rows", ${sums(q`closing_value`)}
+        from marts.contract_transactions where ${mine} and n_winners<=1
+        union all select 'contracts'::text, contract_id::text, 1, trim_scale(${whole})::text, trim_scale(${adjustedValueSql(q, whole, year)})::text
+        from marts.contract_transactions where ${mine} and n_winners>1`;
+      const rows = await (input.dataset === "da" ? q`${da}` : input.dataset === "contracts" ? q`${contracts}` : q`${da} union all ${contracts}`);
+      return { ...connectionUnion(rows as unknown as ConnectionUnionRow[]), checkpoint: { id: checkpoint.id } };
+    }, input.checkpointId);
+  } catch (error) {
+    if (error instanceof MonitoringRefreshUnavailableError) throw unavailable(error);
     throw error;
   }
 }

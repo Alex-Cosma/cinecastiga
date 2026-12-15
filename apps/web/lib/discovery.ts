@@ -11,6 +11,7 @@ export interface DiscoveryCounty {
 
 export interface DiscoverySummary {
   directRecords: number;
+  /** Contracts from procedures, each once, also when it has several winners. */
   contractRecords: number;
   totalRecords: number;
   totalRon: number;
@@ -24,14 +25,17 @@ export interface DiscoverySummary {
 const globalDb = globalThis as unknown as { __seapSql?: DbSql };
 
 /** The discovery links use Ask's positive-value transaction population.
- * These marts apply the same accepted-DA/2-million ceiling and allocate
- * consortium contracts across their suppliers. Entity profiles and
- * partner totals use that same population. Counts here are allocation rows.
+ * These marts apply the same accepted-DA/2-million ceiling and hold a contract
+ * with several winners once per winner, each with its equal share, so the sums
+ * are the contracts' values. The number of contracts counts each once (owner,
+ * 15 December 2026): the institutions' distinct contracts, added up (a contract
+ * has one institution), the number Ask's count answers with. A country without
+ * profiles yet keeps the marts' count of rows.
  */
 export async function getDiscoverySummary(database?: DbSql): Promise<DiscoverySummary> {
   const sql = database ?? (globalDb.__seapSql ??= createDb().sql);
   const factor = priceFactorSql(sql, sql`y`);
-  const [national, counties, coverage, realYears, realCounties] = await Promise.all([
+  const [national, counties, coverage, realYears, realCounties, contracts] = await Promise.all([
     sql`select src, v_plaf, n_plaf from marts.agg_national order by src`,
     sql`select county, v_plaf, n_plaf from marts.agg_map_county order by v_plaf desc`,
     sql`select min(y) year_from, max(y) year_to from marts.agg_years
@@ -39,13 +43,15 @@ export async function getDiscoverySummary(database?: DbSql): Promise<DiscoverySu
     // The same sums at the base year's prices (owner, 9–10 December 2026): each year by its factor.
     sql`select coalesce(sum(v_plaf), 0)::text nominal, coalesce(sum(v_plaf * ${factor}), 0)::text real from marts.agg_years`,
     sql`select county, sum(v * ${factor})::text real from marts.agg_map_year group by county`,
+    sql`select coalesce(sum(n_contracts), 0)::text n from marts.entity_profile where role = 'authority'`,
   ]);
+  const contractsOnce = Number(contracts[0]?.n ?? 0);
   const totalRon = national.reduce((total, row) => total + Number(row.v_plaf), 0);
   const realByCounty = new Map(realCounties.map((row) => [String(row.county), Number(row.real)]));
   const streams = new Map(national.map((row) => [String(row.src), row]));
   return {
     directRecords: Number(streams.get("da")?.n_plaf ?? 0),
-    contractRecords: Number(streams.get("contracts")?.n_plaf ?? 0),
+    contractRecords: contractsOnce > 0 ? contractsOnce : Number(streams.get("contracts")?.n_plaf ?? 0),
     totalRecords: national.reduce((total, row) => total + Number(row.n_plaf), 0),
     totalRon,
     // What the years' table does not hold (records without a year) is added as it is.

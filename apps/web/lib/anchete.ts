@@ -8,6 +8,7 @@ import { captureSummary, queueCapture } from "./evidence-captures";
 import { sharedRepresentativePairs, type MemberRepRow } from "./shared-representatives";
 import { moneyUnit, savedName } from "./evidence-clip";
 import { itemName } from "./clip-subject";
+import { firmOwnTotals, FIRM_TOTALS_BASIS } from "./firm-own-totals";
 
 /**
  * Data access for watchdog investigations ("anchete"). Server-only.
@@ -235,12 +236,17 @@ async function snapEntity(
     if (ent.length === 0) return null;
     return { name: ent[0]!.name_display, county: ent[0]!.county, roles: {} };
   }
+  // A firm's own totals (owner, 15 December 2026): what it won alone, the whole value of what it won with other
+  // winners, and their sum, the headline of its page. `totalRon` stays the sum of shares the profile holds: items
+  // saved before have only that, and are compared on it (entityTotalsDrift).
+  const own = prof.some((p) => p.role === "supplier") ? await firmOwnTotals(sql, Number(refId)) : null;
   const roles: Record<string, unknown> = {};
   for (const p of prof) {
     roles[p.role] = {
       nDas: Number(p.n_das),
       nContracts: Number(p.n_contracts),
       totalRon: p.total_ron_full ?? "0",
+      ...(p.role === "supplier" && own ? { ...own, totalsBasis: FIRM_TOTALS_BASIS } : {}),
     };
   }
   const f = flags[0];
@@ -258,12 +264,17 @@ async function snapContract(
   refId: string,
 ): Promise<Record<string, unknown> | null> {
   const sql = db();
+  // The contract with all its winners, by name (owner, 15 December 2026): never one of them picked at random, and no
+  // share, which the source does not publish.
   const rows = (await sql`
     select c.ca_notice_contract_id nat_id, c.title, ${contractRonValue(sql)} contract_value, c.contract_date,
-           c.cpv_code, t.authority_name, t.supplier_name, t.closing_value, t.finalization_date
+           c.cpv_code, max(t.authority_name) authority_name, max(t.finalization_date) finalization_date,
+           coalesce(array_agg(t.supplier_name order by t.supplier_name, t.supplier_id) filter (where t.supplier_name is not null), '{}') suppliers,
+           count(t.supplier_id)::int n_winners
     from core.contracts c
     left join marts.contract_transactions t on t.contract_id = c.id
     where c.ca_notice_contract_id = ${Number(refId)}
+    group by c.id
     limit 1
   `) as unknown as {
     nat_id: string;
@@ -272,8 +283,8 @@ async function snapContract(
     contract_date: string | null;
     cpv_code: string | null;
     authority_name: string | null;
-    supplier_name: string | null;
-    closing_value: string | null;
+    suppliers: string[];
+    n_winners: number;
     finalization_date: string | null;
   }[];
   const r = rows[0];
@@ -281,10 +292,11 @@ async function snapContract(
   return {
     title: r.title,
     authority: r.authority_name,
-    supplier: r.supplier_name,
+    supplier: r.suppliers[0] ?? null,
+    suppliers: r.suppliers,
+    nWinners: r.n_winners,
     valueRon: r.contract_value,
     valueExact: r.contract_value,
-    supplierShareExact: r.closing_value,
     valueBasis: "full_contract",
     date:
       r.finalization_date ??
@@ -486,17 +498,25 @@ export function entityRiskDrift(
 
 /** Entity totals drift nightly by design; only count a role total as drifted
  *  when it moved by more than 0.5% — the journalist cares about revisions,
- *  not the daily trickle. */
-function entityTotalsDrift(
+ *  not the daily trickle.
+ *
+ *  A total is compared on the basis the saved item was written on (owner, 15
+ *  December 2026), so a change of the site's rule is never read as a change of
+ *  the data: a firm saved with its own totals (`totalsBasis`, from that day)
+ *  against today's own total; an item saved before, which holds the sum of
+ *  shares, against today's sum of shares. */
+export function entityTotalsDrift(
   snap: Record<string, unknown>,
   live: Record<string, unknown>,
 ): string[] {
+  type RoleTotals = { totalRon?: number | string; ownTotalRon?: number | string; totalsBasis?: string };
   const out: string[] = [];
-  const sr = (snap["roles"] ?? {}) as Record<string, { totalRon?: number }>;
-  const lr = (live["roles"] ?? {}) as Record<string, { totalRon?: number }>;
+  const sr = (snap["roles"] ?? {}) as Record<string, RoleTotals>;
+  const lr = (live["roles"] ?? {}) as Record<string, RoleTotals>;
   for (const role of new Set([...Object.keys(sr), ...Object.keys(lr)])) {
-    const a = Number(sr[role]?.totalRon ?? 0);
-    const b = Number(lr[role]?.totalRon ?? 0);
+    const own = sr[role]?.totalsBasis === FIRM_TOTALS_BASIS && lr[role]?.totalsBasis === FIRM_TOTALS_BASIS;
+    const a = Number((own ? sr[role]?.ownTotalRon : sr[role]?.totalRon) ?? 0);
+    const b = Number((own ? lr[role]?.ownTotalRon : lr[role]?.totalRon) ?? 0);
     if (Math.abs(a - b) > Math.max(1000, a * 0.005))
       out.push(`total (${role})`);
   }
@@ -517,6 +537,8 @@ export interface CastRelation {
   /** The exact sum of the pair's records (the relation's own text). */
   valueExact?: string;
   count?: number;
+  /** A pair's contracts: of `valueExact`, the whole value of those the firm won with other winners. */
+  jointExact?: string;
 }
 
 async function castRelations(clipRows: ClipRow[]): Promise<{
@@ -586,13 +608,16 @@ async function castRelations(clipRows: ClipRow[]): Promise<{
         count: Number(p.n),
       });
     }
+    // What the firm won from the institution (owner, 15 December 2026): each contract at its whole value, the ones
+    // won with other winners said apart (`j`). The count is contracts already: one row per pair and contract.
     const ctPairs = (await sql`
-      select authority_id a, supplier_id b, count(*) n, coalesce(sum(closing_value), 0) v
+      select authority_id a, supplier_id b, count(*) n, coalesce(sum(coalesce(contract_value_full, closing_value)), 0) v,
+        coalesce(sum(contract_value_full) filter (where n_winners > 1), 0) j
       from marts.contract_transactions
       where authority_id = any(${sql.array(entityIds)}::bigint[])
         and supplier_id = any(${sql.array(entityIds)}::bigint[])
       group by 1, 2
-    `) as unknown as { a: string; b: string; n: string; v: string }[];
+    `) as unknown as { a: string; b: string; n: string; v: string; j: string }[];
     for (const p of ctPairs) {
       relations.push({
         a: String(p.a),
@@ -602,6 +627,7 @@ async function castRelations(clipRows: ClipRow[]): Promise<{
         valueRon: Number(p.v),
         valueExact: String(p.v),
         count: Number(p.n),
+        ...(Number(p.j) > 0 ? { jointExact: String(p.j) } : {}),
       });
     }
     // shared administrators between entity members (matched via CUI), solid
@@ -704,18 +730,25 @@ export async function dossierRecords(q: DbSql, id: string): Promise<DossierRecor
     where investigation_id = ${id} and status = 'complete' order by clip_id, version desc) l`;
   const savedRows = Number(size?.n ?? 0);
   if (savedRows > DOSSIER_SUMMARY_CAP) return { count: 0, totalExact: null, unknownValues: 0, dateFrom: null, dateTo: null, savedRows, capped: true };
-  // One row per direct acquisition (its id alone: a supplier's identity may differ between versions) and per supplier
-  // share of a contract (an unidentified winner by name, else that row).
+  // One row per direct acquisition (its id alone: a supplier's identity may differ between versions) and per contract.
+  // A contract kept from 15 December 2026 is one row at its whole value (`valueBasis`); one kept before is a row per
+  // winner at the winner's share (an unidentified winner by name, else that row), and stays so unless a later
+  // capture holds the same contract whole: then that one row stands for it.
   const [row] = await q`
     with latest as (
       select distinct on (clip_id) id, completed_at from app.evidence_captures
       where investigation_id = ${id} and status = 'complete' order by clip_id, version desc
+    ), whole as (
+      select distinct r.record->>'refId' ref from app.evidence_capture_rows r join latest l on l.id = r.capture_id
+      where r.record->>'valueBasis' = 'contract' and r.record->>'refId' is not null
     ), distinct_rows as (
       select distinct on (k.src, k.ref, k.party)
         left(r.record->>'date', 10) d, r.value_exact v
       from app.evidence_capture_rows r join latest l on l.id = r.capture_id
       cross join lateral (select r.record->>'src' src, coalesce(r.record->>'refId', r.capture_id::text || ':' || r.row_no::text) ref,
-        case when r.record->>'src' = 'da' then '' else coalesce(r.record->>'supplierId', 'n:' || (r.record->>'supplier'), r.capture_id::text || ':' || r.row_no::text) end party) k
+        case when r.record->>'src' = 'da' or r.record->>'valueBasis' = 'contract' then ''
+          else coalesce(r.record->>'supplierId', 'n:' || (r.record->>'supplier'), r.capture_id::text || ':' || r.row_no::text) end party) k
+      where k.party = '' or k.ref not in (select ref from whole)
       order by k.src, k.ref, k.party, l.completed_at desc
     )
     select count(*)::int n, trim_scale(sum(v))::text total, count(*) filter (where v is null)::int unknown,
@@ -750,7 +783,10 @@ export function recordParties(records: readonly Record<string, unknown>[]): Clip
   const first = records[0];
   if (!first) return null;
   const text = (value: unknown) => typeof value === "string" && value ? value : null;
-  const suppliers = [...new Map(records.map((r) => [String(r.supplierId ?? r.supplier ?? ""), { id: text(r.supplierId), name: text(r.supplier) }])).values()];
+  // A contract kept once carries all its winners on its row; rows kept per winner are the winners themselves.
+  const winners = (r: Record<string, unknown>): { id: string | null; name: string | null }[] => Array.isArray(r.winners) && r.winners.length
+    ? (r.winners as Record<string, unknown>[]).map((w) => ({ id: text(w.id), name: text(w.name) })) : [{ id: text(r.supplierId), name: text(r.supplier) }];
+  const suppliers = [...new Map(records.flatMap(winners).map((w) => [String(w.id ?? w.name ?? ""), w])).values()];
   return { authorityId: text(first.authorityId), authority: text(first.authority), suppliers };
 }
 

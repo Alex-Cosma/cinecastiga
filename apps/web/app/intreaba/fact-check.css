@@ -15,6 +15,16 @@
 .fc-verdict-text{flex:1 1 220px;min-width:0;display:grid;gap:2px;font-size:14px;color:var(--ink)}
 .fc-num{font-family:var(--mono);font-weight:500}
 .fc-meta{color:var(--muted);font-size:12px}
+/* The total's two parts, once, under it (owner, 15 December 2026): „singură X · cu alți câștigători Y”. A quiet line
+   of the verdict's text; the second part opens those contracts and carries the one (?). Each part keeps to one line. */
+.fc-parts{display:flex;flex-wrap:wrap;align-items:center;gap:0 .45em;line-height:1.35}
+.fc-parts>span{display:inline-flex;align-items:center;gap:0 4px;white-space:nowrap}
+.fc-parts>span+span::before{content:"·";margin-right:calc(.45em - 4px)}
+.fc-parts .fc-lk{min-height:0;padding:0;font-size:inherit;color:inherit;gap:4px}
+.fc-parts .term-tip>.term-trigger{margin-block:-4px}
+/* „estimat”: a figure that includes equal shares of contracts with several winners (the entity page's tag, entity.css .cons-tag). */
+.fc-est{display:inline-flex;flex:none;padding:0 7px;border:1px solid var(--accent-line);border-radius:999px;background:var(--accent-soft);color:var(--accent-ink);
+  font:500 11.5px/1.6 var(--body);white-space:nowrap;cursor:help;vertical-align:1px}
 .fc-src{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:42px;padding:9px 13px;border:1px solid var(--line2);border-radius:8px;
   background:var(--surface);color:var(--accent);font:inherit;font-size:12.5px;font-weight:500;text-decoration:none;cursor:pointer;flex:none}
 .fc-src:hover{border-color:var(--accent)}
@@ -28,6 +38,9 @@
   border:1px solid var(--line);font-size:12.5px;color:var(--ink2)}
 .fc-whole{display:flex;align-items:center;justify-content:space-between;gap:10px 12px;flex-wrap:wrap;border:1px solid var(--line2);background:var(--accent-soft);
   border-radius:10px;padding:10px 12px;font-size:13px;color:var(--ink)}
+/* The band's (?) (the total's two parts) keeps its target without making the band's line taller. */
+.fc .fc-whole .term-tip{vertical-align:middle}
+.fc .fc-whole .term-tip>.term-trigger{margin-block:-4px}
 .fc-twin{border:1px dashed var(--line2);border-radius:10px;padding:10px 12px;font-size:12.5px;color:var(--ink2)}
 .fc-twin b{font-weight:500;color:var(--ink)}
 .fc-ctx{display:flex;flex-direction:column;align-items:flex-start;gap:2px}
@@ -70,7 +83,16 @@ button.fc-yb:hover i{background:var(--accent)}
 .fc-recs li{display:grid;grid-template-columns:86px minmax(0,1fr) auto;gap:2px 12px;padding:9px 0;border-bottom:1px solid var(--line);font-size:12.5px;align-items:start}
 .fc-recs li:last-child{border-bottom:0}
 .fc-d{color:var(--muted);font-family:var(--mono);font-size:11.5px;padding-top:1px}
-.fc-w{min-width:0;display:grid;gap:2px;color:var(--ink)}
+.fc-w{min-width:0;display:grid;grid-template-columns:minmax(0,1fr);gap:2px;color:var(--ink)}
+/* The other winners of a record's contract (owner, 15 December 2026): „cu Y și Z” in one line under what was bought,
+   as the records table writes it (entity.css .tx-with). It never wraps, so a row is as tall whatever the names: a long
+   name is cut with „…”, and „cu”, „și încă 3” and the "?" always stay. */
+.fc-with{display:flex;align-items:baseline;gap:0 .3em;min-width:0;font:400 12px/1.4 var(--body);color:var(--muted);white-space:nowrap}
+.fc-with>*{flex:none}
+.fc-with>.fc-with-name{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:inherit;text-decoration:none}
+.fc-with>a.fc-with-name:hover{color:var(--accent);text-decoration:underline}
+/* The "?" keeps its 24 px target without making the line taller than its text. */
+.fc-with>.fc-with-tip{align-self:center;margin:-4px 0 -4px -2px}
 .fc-w a{color:var(--ink);overflow-wrap:anywhere}
 .fc-w a:hover{color:var(--accent)}
 .fc-v{font-family:var(--mono);text-align:right;white-space:nowrap;color:var(--ink)}
@@ -97,12 +119,23 @@ button.fc-yb:hover i{background:var(--accent)}
   .fc-ident{flex-direction:column;gap:0}
   .fc-yb i{max-width:44px}
   .fc-ctx .fc-textlink{min-height:44px}
+  /* The two parts take a line each whatever the figures: the block is as tall in both readings of the sums. */
+  .fc-parts{flex-direction:column;align-items:flex-start;gap:0}
+  .fc-parts>span+span::before{content:none}
+  .fc-parts .fc-lk{min-height:44px}
+  .fc-est{font-size:12px}
+  .fc .fc-whole .term-tip>.term-trigger{margin-block:-14px}
+  /* A co-winner's name is a 44 px target in its one line (as in the sources drawer): the line itself is 44 px tall, so
+     its words stay on one baseline. */
+  .fc-with{line-height:44px}
+  .fc .fc-with>a.fc-with-name{display:block;min-height:0}
   /* In a line that wraps beside 44 px source links, the (?) keeps its whole target in its own line box: no overlap. */
   .fc .fc-comp .term-tip>.term-trigger,.fc .fc-notes .term-tip>.term-trigger{margin-block:0}
   .fc-recs li{grid-template-columns:minmax(0,1fr) auto}
+  /* The value sits on the date's line; what was bought and the other winners take the card's whole width under them. */
   .fc-d{grid-column:1}
-  .fc-w{grid-column:1}
-  .fc-v{grid-column:2;grid-row:1 / span 2}
+  .fc-w{grid-column:1 / -1}
+  .fc-v{grid-column:2;grid-row:1}
 }
 .fc-comp{font-size:13px;color:var(--ink2);display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px}
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  buyerForm, jointShare, leadOverSecond, LEADER_MIN_DAS, levelWords, oneRecordShare, placeShare, podiumPlaceIds, podiumRest, riskBandWord, riskPlaces, signalsWords,
+  buyerForm, jointShare, leadOverSecond, LEADER_MIN_DAS, levelWords, oneRecordShare, ownTotals, placeLargest, placeParts, placeShare, podiumPlaceIds, podiumRest, riskBandWord, riskPlaces, signalsWords,
   tiesNotDistinct, type Podium, type PodiumPlace,
 } from "./entity-card-shared";
 import { bareNational, podiumFactsOf, podiumOf } from "./entity-card";
@@ -42,6 +42,29 @@ describe("the podium", () => {
     expect(podiumRest({ places: podium.places, total: null })).toBeNull();
   });
 
+  it("keeps a firm's own total with its second part: no share of the total, no rest, the lead between two own totals", () => {
+    // What each firm won alone plus the whole value of the contracts won with other winners; the totals stay sums of shares.
+    const own = (n: number, value: number, joint: number): PodiumPlace => ({ ...place(n, value), joint });
+    const podium = podiumOf([own(1, 600, 570), own(2, 590, 570), own(3, 570, 570), own(4, 10, 0)], total, undefined);
+    expect(podium.places.map((p) => p.joint)).toEqual([570, 570, 570]);
+    expect(podium.total).toEqual(total);
+    expect(ownTotals(podium)).toBe(true);
+    expect(placeParts(podium.places[0]!)).toEqual({ alone: 30, joint: 570 });
+    expect(placeParts(podium.places[2]!)).toEqual({ alone: 0, joint: 570 });
+    // The three add up to more than the selection: they are not parts of it.
+    expect(placeShare(podium.places[0]!, podium.total)).toBeNull();
+    expect(podiumRest(podium)).toBeNull();
+    expect(leadOverSecond(podium)).toBe(10);
+    // A place without the second part (an institution's, an answer stored before) is a sum of shares, read as before.
+    const shares = podiumOf([place(1, 500), place(2, 300)], total, undefined);
+    expect("joint" in shares.places[0]!).toBe(false);
+    expect(ownTotals(shares)).toBe(false);
+    expect(placeParts(shares.places[0]!)).toBeNull();
+    expect(placeShare(shares.places[0]!, shares.total)).toBe(0.5);
+    // A second part past the value (two sums rounded apart) never leaves a negative first part.
+    expect(placeParts({ value: 100, joint: 100.004 })).toEqual({ alone: 0, joint: 100 });
+  });
+
   it("ranks the risk axis with the profiles the engine counts", () => {
     expect(LEADER_MIN_DAS).toBe(ENTITY_CARD_MIN_DAS);
   });
@@ -72,6 +95,19 @@ describe("the facts of the places", () => {
     expect(oneRecordShare({ value: 1000, count: 1 }, { largest: { value: 1000, src: "contracts" } })).toEqual({ share: 1, src: "contracts" });
   });
 
+  it("measure the largest record as the place's value is measured: the whole contract, or a firm's share of it", () => {
+    const fact = { largest: { value: 900, src: "contracts" as const }, largestShare: { value: 300, src: "contracts" as const } };
+    // A firm's own total holds the contract whole.
+    expect(placeLargest({ joint: 900 }, fact)).toEqual(fact.largest);
+    expect(oneRecordShare({ value: 1200, count: 4, joint: 900 }, fact)).toEqual({ share: 0.75, src: "contracts" });
+    // A firm's sum of shares holds its share of it.
+    expect(placeLargest({}, fact)).toEqual(fact.largestShare);
+    expect(oneRecordShare({ value: 1200, count: 4 }, fact)).toBeNull();
+    // An institution's facts have no share: its records are whole contracts.
+    expect(placeLargest({}, { largest: fact.largest })).toEqual(fact.largest);
+    expect(placeLargest({}, undefined)).toBeNull();
+  });
+
   it("names the podium's places as what a records drawer may narrow to, place 1 alone for an older answer", () => {
     const place = (entityId: string) => ({ entityId, name: entityId, county: null, value: 1, count: 1 });
     expect(podiumPlaceIds({ card: { entityId: "1" }, podium: { places: [place("1"), place("2"), place("3")] } })).toEqual(["1", "2", "3"]);
@@ -91,6 +127,12 @@ describe("the facts of the places", () => {
     expect(facts[0]).toEqual({ entityId: "1", joint: 300.5, largest: { value: 950, src: "da" }, employees: 12, employeesYear: 2024, firstActivity: "2019-05-02" });
     expect(facts[1]).toMatchObject({ entityId: "2", joint: 10, largest: null, employees: null, employeesYear: null, firstActivity: null });
     expect(facts[2]).toMatchObject({ entityId: "3", joint: 0, largest: null });
+    // A firm's rows carry its largest share too: the whole contract may be the largest record while a direct acquisition is the largest share.
+    const firm = podiumFactsOf(
+      [{ id: "1", joint: "300", largest: "1800", largest_share: "600", largest_src: "contracts" }, { id: "1", joint: "0", largest: "950", largest_share: "950", largest_src: "da" }],
+      [], ["1"],
+    );
+    expect(firm[0]).toMatchObject({ largest: { value: 1800, src: "contracts" }, largestShare: { value: 950, src: "da" } });
   });
 });
 

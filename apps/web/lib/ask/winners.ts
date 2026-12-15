@@ -202,6 +202,8 @@ export interface FirmFacts {
 /** An institution's largest firm in the selection (final table §3.7: on every row, with or without the condition). */
 export interface InstitutionFacts {
   top: { id: string; name: string; value: number; count: number; share: number } | null;
+  /** The selection holds contracts of this institution with several winners: the firm's part of it is on equal shares. */
+  estimated?: true;
 }
 export type WinnerFacts = FirmFacts | InstitutionFacts;
 
@@ -217,6 +219,18 @@ async function jointOf(sql: DbSql, ctx: PredicateCtx, ids: readonly string[]): P
     group by 1
   `) as unknown as { id: string; joint: string }[];
   return new Map(rows.map((r) => [r.id, Number(r.joint)]));
+}
+
+/** The institutions shown that have, in the selection, a contract with more than one winner (their largest firm's part is an estimate). */
+async function jointBuyers(sql: DbSql, ctx: PredicateCtx, ids: readonly string[]): Promise<Set<string>> {
+  const source = factsSource(sql, "contracts", false, true);
+  const base = andAll(sql, rowPredicates(ctx));
+  const where = andAll(sql, [base, ...groupPredicates(ctx, source, base)]);
+  const rows = (await sql`
+    select a.id::text id from unnest(${sql.array([...ids])}::bigint[]) a(id)
+    where exists (select 1 from ${source} d where ${where} and d.authority_id = a.id and d.n_winners > 1)
+  `) as unknown as { id: string }[];
+  return new Set(rows.map((r) => r.id));
 }
 
 /**
@@ -266,6 +280,11 @@ export async function rankedFacts(sql: DbSql, ctx: PredicateCtx, o: {
   for (const r of rows) {
     if (!r.sid || !(Number(r.t) > 0)) continue;
     facts[r.id] = { top: { id: r.sid, name: r.nm, value: Number(r.v), count: Number(r.n), share: Number(r.v) / Number(r.t) } };
+  }
+  // The largest firm's percentage divides contracts with several winners equally: the row says „estimat” (brief rule 3).
+  if (o.dataset !== "da" && Object.values(facts).some((f) => "top" in f && f.top)) {
+    const joint = await jointBuyers(sql, withoutWinners(ctx), o.ids);
+    for (const [id, f] of Object.entries(facts)) if ("top" in f && f.top && joint.has(id)) facts[id] = { ...f, estimated: true };
   }
   return facts;
 }

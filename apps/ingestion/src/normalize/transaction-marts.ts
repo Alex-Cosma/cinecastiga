@@ -1,5 +1,6 @@
 import {buildAskRollups,buildEntityPackages,buildMapCpvRollup,createTransactionMartBuildIndexes,dropTransactionMartBuildIndexes,ensureTransactionMartIndexes,goodsPurchase,packagePurchases,type DbSql} from '@seap/db';
 import {buildAggMapCounty} from './agg-map-county.js';
+import {buildAggTopEntities} from './agg-top-entities.js';
 type TransactionSql=Parameters<Parameters<DbSql['begin']>[1]>[0];
 
 /** Daily procurement read models; uses the retained flags without recomputing CRI. */
@@ -86,8 +87,7 @@ export async function buildTransactionMarts(q:TransactionSql){
     // Runs here (not in normalize/marts) because da_transactions is final
     // only after this stage.
     await q`
-      drop table if exists marts.agg_map_county, marts.agg_top_entities,
-                          marts.agg_national, marts.agg_years
+      drop table if exists marts.agg_map_county, marts.agg_national, marts.agg_years
     `;
     // Per buyer county, with the split by the winning firm's seat. Timed: the
     // seat split is the part of this stage that reads the seats the marts
@@ -125,41 +125,8 @@ export async function buildTransactionMarts(q:TransactionSql){
       ) x where y is not null group by y
     `;
     await q`alter table marts.agg_years add primary key (y)`;
-    // County is the entity's own (entity_profile, as the live table path
-    // shows it), never derived from the transactions: their county is the
-    // buying authority's, so max() over a supplier's rows picked whichever
-    // buyer county sorts last (audit F16: Alliance Healthcare 2128212 shown
-    // as Vrancea instead of Bucuresti).
-    await q`
-      create table marts.agg_top_entities as
-      with base as (
-        select authority_id eid, 'authority'::text role, authority_name nm,
-               closing_value cv, (closing_value <= 2000000) plaf
-        from marts.da_transactions where closing_value > 0
-        union all
-        select authority_id, 'authority', authority_name, closing_value, true
-        from marts.contract_transactions where closing_value > 0
-        union all
-        select supplier_id, 'supplier', supplier_name, closing_value, (closing_value <= 2000000)
-        from marts.da_transactions where closing_value > 0
-        union all
-        select supplier_id, 'supplier', supplier_name, closing_value, true
-        from marts.contract_transactions where closing_value > 0
-      ), g as (
-        select role, eid, max(nm) nm,
-               coalesce(sum(cv) filter (where plaf), 0) v_plaf, count(*) filter (where plaf) n_plaf,
-               coalesce(sum(cv), 0) v_all, count(*) n_all
-        from base where eid is not null group by role, eid
-      )
-      select r.role, r.eid, r.nm, ep.county, r.v_plaf, r.n_plaf, r.v_all, r.n_all from (
-        select g.*, row_number() over (partition by role order by v_plaf desc, eid) rv,
-                    row_number() over (partition by role order by n_all desc, eid) rn
-        from g
-      ) r
-      left join marts.entity_profile ep on ep.entity_id = r.eid and ep.role = r.role
-      where r.rv <= 2000 or r.rn <= 2000
-    `;
-    await q`alter table marts.agg_top_entities add primary key (role, eid)`;
+    // The national rankings per role, with what contracts with several winners add (agg-top-entities.ts).
+    await buildAggTopEntities(q);
     // Rollups for the filtered national questions (same population, exact sums).
     const rollups=await buildAskRollups(q);
     // /harta (owner, 6 November 2026): every institution's rows by year, channel and CPV division; after the rollups,

@@ -133,6 +133,11 @@
 .coverage-summary ul{gap:3px}
 /* The "?" stays on the line of its last word. */
 .d-footer-keep{white-space:nowrap}
+/* The footer's note on contracts with several winners follows the rule of the page above it (owner, 15 December 2026):
+   an entity's page marks its role on its header, and the note for that role takes the site-wide one's place. */
+.d-footer-joint[data-for]{display:none}
+body:has(.ehead[data-entity-role="supplier"]) .d-footer-joint[data-for="supplier"],body:has(.ehead[data-entity-role="authority"]) .d-footer-joint[data-for="authority"]{display:inline}
+body:has(.ehead[data-entity-role]) .d-footer-joint:not([data-for]){display:none}
 .coverage-summary dd>.term{line-height:1}
 @media(max-width:380px){.coverage-summary dl>div{grid-template-columns:minmax(0,1fr)}.coverage-summary dl{gap:8px}}
 .coverage-data>p{max-width:85ch;line-height:1.7}

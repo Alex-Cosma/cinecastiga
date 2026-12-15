@@ -229,7 +229,7 @@ describe("the changes the plan fixes", () => {
     const d = describeConditions(relation);
     expect(d.byId.population?.origin?.origin).toBe("relation");
     expect(d.pills).toContain("Selecția relației: 2 firme");
-    expect(d.caveats).toEqual(["Selecția relației: 2 firme. Valorile se referă la cota alocată fiecărui furnizor."]);
+    expect(d.caveats).toEqual(["Selecția relației: 2 firme."]);
     expect(d.byId.population?.note).toBe("Selecția relației: 2 firme.");
     expect(d.summary).toContain("Selecția relației: 2 firme");
     expect(d.scope).toContainEqual({ label: "Selecția relației", value: "2 firme" });
@@ -266,7 +266,7 @@ describe("the changes the plan fixes", () => {
     expect(counted.byId.population?.note).toBe("Selecție precisă aplicată: (doar 1 instituție ȘI doar CPV 45, 71, 33) SAU (doar 3 firme SAU doar județul Buzău).");
     // The server looks the names up with the other groundings (ground.ts): every one it knows, not only two as a chip.
     const grounding: Grounding = { entities: { "2146445": "Municipiul Cluj-Napoca", "2124387": "DEDEMAN S.R.L.", "2115381": "SELGROS CASH&CARRY SRL", "9": "ALFA SRL" } };
-    expect(describeConditions(old, { grounding }).caveats[0]).toBe("Selecție precisă aplicată: (doar instituția Municipiul Cluj-Napoca ȘI doar CPV 45, 71, 33) SAU (doar firmele DEDEMAN S.R.L., SELGROS CASH&CARRY SRL, ALFA SRL SAU doar județul Buzău). Datele și limitele sunt inclusive; valorile se referă la cota alocată fiecărui furnizor.");
+    expect(describeConditions(old, { grounding }).caveats[0]).toBe("Selecție precisă aplicată: (doar instituția Municipiul Cluj-Napoca ȘI doar CPV 45, 71, 33) SAU (doar firmele DEDEMAN S.R.L., SELGROS CASH&CARRY SRL, ALFA SRL SAU doar județul Buzău). Datele și limitele sunt inclusive; o limită de valoare se aplică achiziției întregi.");
     // The chip's (?) names at most two, the builder's lookup asks only for those; the server's, for every list.
     expect(unnamedEntityIds(old.population)).toEqual(["2146445"]);
     expect(unnamedEntityIds(old.population, true)).toEqual(["2146445", "2124387", "2115381", "9"]);
@@ -281,13 +281,13 @@ describe("the changes the plan fixes", () => {
     expect(d.scope).toContainEqual({ label: "Scoase din calcul", value: "Fără SYSTRA SA (202)" });
     expect(d.receipt?.groups).toEqual([{ title: "Grupul 1 · toate condițiile", items: ["Valoare de cel puțin 1.000 lei"] }]);
     // The tail is every condition under the sentence (G7, R11): here "Selecție avansată" holds the rest of the precise selection.
-    expect(d.tail).toBe("fără SYSTRA SA, valoarea pe câștigător ≥ 1.000 lei");
-    expect(d.totalLine).toBe("fără SYSTRA SA, valoarea pe câștigător ≥ 1.000 lei");
-    expect(questionTitle(spec)).toBe("Ce firme câștigă achizițiile făcute de instituțiile publice din toată țara, în toți anii, fără SYSTRA SA, valoarea pe câștigător ≥ 1.000 lei?");
+    expect(d.tail).toBe("fără SYSTRA SA, valoarea achiziției ≥ 1.000 lei");
+    expect(d.totalLine).toBe("fără SYSTRA SA, valoarea achiziției ≥ 1.000 lei");
+    expect(questionTitle(spec)).toBe("Ce firme câștigă achizițiile făcute de instituțiile publice din toată țara, în toți anii, fără SYSTRA SA, valoarea achiziției ≥ 1.000 lei?");
     // F4: "Scoate din calcul" in its own words, never "Selecție precisă" (kit §4); the rest of the precise selection keeps its own.
     expect(d.pills).toEqual(expect.arrayContaining(["fără SYSTRA SA", "Selecție precisă · 1 condiție în 1 grup"]));
-    expect(d.byId.population?.note).toBe("Selecție precisă aplicată: valoarea pe câștigător ≥ 1.000 lei. Scoase din calcul: firma SYSTRA SA.");
-    expect(d.caveats).toEqual(["Selecție precisă aplicată: valoarea pe câștigător ≥ 1.000 lei. Datele și limitele sunt inclusive; valorile se referă la cota alocată fiecărui furnizor. Scoase din calcul: firma SYSTRA SA."]);
+    expect(d.byId.population?.note).toBe("Selecție precisă aplicată: valoarea achiziției ≥ 1.000 lei. Scoase din calcul: firma SYSTRA SA.");
+    expect(d.caveats).toEqual(["Selecție precisă aplicată: valoarea achiziției ≥ 1.000 lei. Datele și limitele sunt inclusive; o limită de valoare se aplică achiziției întregi. Scoase din calcul: firma SYSTRA SA."]);
     const only = describeConditions({ ...spec, population: { operator: "and", groups: [spec.population!.groups[0]!] } });
     expect([only.pills.filter((p) => /fără|Selecție/.test(p)), only.caveats, only.byId.population?.note])
       .toEqual([["fără SYSTRA SA"], ["Scoase din calcul: firma SYSTRA SA."], "Scoase din calcul: firma SYSTRA SA."]);
@@ -373,8 +373,8 @@ describe("the words of every condition", () => {
 
   it("say a precise selection's one or two conditions, else how many, with every group in the detail (kit P9)", () => {
     const value: AskSpec = { block: "stat", measure: "value", filters: { yearFrom: 2025, yearTo: 2025 }, population: { operator: "and", groups: [{ operator: "and", conditions: [{ field: "value", op: "gte", value: "100000" }] }] } };
-    expect(describeConditions(value).tail).toBe("valoarea pe câștigător ≥ 100.000 lei");
-    expect(questionTitle(value)).toBe("Cât valorează achizițiile făcute de instituțiile publice din toată țara, în 2025, valoarea pe câștigător ≥ 100.000 lei?");
+    expect(describeConditions(value).tail).toBe("valoarea achiziției ≥ 100.000 lei");
+    expect(questionTitle(value)).toBe("Cât valorează achizițiile făcute de instituțiile publice din toată țara, în 2025, valoarea achiziției ≥ 100.000 lei?");
     const two: AskSpec = { ...value, population: { operator: "or", groups: [
       { operator: "and", conditions: [{ field: "county", op: "in", values: ["Cluj"] }] },
       { operator: "and", conditions: [{ field: "date", op: "lte", value: "2025-06-30" }] },
@@ -419,7 +419,7 @@ describe("F3's common selection, in every place's words (kit §4)", () => {
     const size = describeConditions({ ...stat, filters: { purchaseValueMin: 10_000, purchaseValueMax: 100_000 } });
     expect(size.byId.purchaseValue).toMatchObject({ chip: "Doar cele între 10.000 și 100.000 lei", pills: ["doar achizițiile între 10.000 și 100.000 lei"], summary: "Între 10.000 și 100.000 lei" });
     // The size is the whole purchase's: the answer's caveat and the sources' note say it.
-    expect(size.caveats).toEqual(["Mărimea e valoarea întregului contract sau a achiziției directe, nu cota fiecărui câștigător; sumele rămân pe cote."]);
+    expect(size.caveats).toEqual(["Mărimea e valoarea întregului contract sau a achiziției directe, oricâți câștigători are."]);
     expect(questionTitle({ ...stat, filters: { purchaseValueMin: 1_000_000, purchaseKind: "lucrari" } }))
       .toBe("Cât valorează achizițiile de lucrări făcute de instituțiile publice din toată țara, în toți anii, doar cele de peste 1 mil. lei?");
   });

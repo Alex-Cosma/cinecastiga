@@ -120,6 +120,11 @@ const str = (v: unknown): string | null => (v == null ? null : String(v));
  * One PairContext per supplier (input order, duplicates and non-numeric ids dropped): its dependence on the
  * institution (marts.supplier_dependency), its size in `year` or the latest year before it (MF balance sheets, a
  * corroborated CUI only), and the pair's other records without the one on the page (`exclude`).
+ *
+ * Two kinds of numbers (owner, 15 December 2026). The other records are records: each contract at its whole value,
+ * also when it has several winners, so their sum is the sum of the list the line opens. The dependence is a ratio of
+ * shares on both sides (the firm's part of each contract over the sum of its parts), and says when it includes
+ * estimated ones.
  */
 export async function getPairContexts(
   authorityId: string,
@@ -134,13 +139,16 @@ export async function getPairContexts(
   const contractIds = (exclude.contractIds ?? []).filter((s) => ID.test(s));
   const daId = exclude.daId && ID.test(exclude.daId) ? exclude.daId : "0";
   const finYear = year != null && Number.isInteger(year) ? year : null;
-  type Dep = { sid: string; v_all: string | null; v_total: string | null; n_here: number; n_da_here: number; n_auth: number | null; y0: number | null; y1: number | null };
+  type Dep = { sid: string; v_all: string | null; v_total: string | null; n_here: number; n_da_here: number; n_auth: number | null; y0: number | null; y1: number | null; joint_part: string | null };
   type Fin = { sid: string; year: number; employees: number | null; turnover: string | null };
   type Hist = { sid: string; n_da: number; n_ct: number; total: string; total_real: string };
   const [deps, fins, hist] = await Promise.all([
     settle("supplier_dependency", q<Dep[]>`
-      select supplier_id::text sid, v_all::text, v_total::text, n_here::int, n_da_here::int, n_auth::int, y0, y1
-      from marts.supplier_dependency
+      select supplier_id::text sid, v_all::text, v_total::text, n_here::int, n_da_here::int, n_auth::int, y0, y1,
+        -- The part of the firm's total that is estimated shares of contracts with several winners. Read through
+        -- to_jsonb: every run creates the table again, and one built before 15 December 2026 has no such column.
+        to_jsonb(sd) ->> 'v_total_joint_part' joint_part
+      from marts.supplier_dependency sd
       where authority_id = ${authorityId} and supplier_id = any(${q.array(ids)}::bigint[])`, [] as Dep[]),
     settle("company_financials", q<Fin[]>`
       select e.id::text sid, f.year, f.employees, f.net_turnover::text turnover
@@ -161,7 +169,7 @@ export async function getPairContexts(
         where authority_id = ${authorityId} and supplier_id = any(${q.array(ids)}::bigint[])
           and closing_value > 0 and closing_value <= ${DA_LIMIT_RON} and sicap_da_id <> ${daId}
         union all
-        select supplier_id, 'ct', closing_value, left(finalization_date, 4) from marts.contract_transactions
+        select supplier_id, 'ct', coalesce(contract_value_full, closing_value), left(finalization_date, 4) from marts.contract_transactions
         where authority_id = ${authorityId} and supplier_id = any(${q.array(ids)}::bigint[])
           and closing_value > 0 and contract_id <> all(${q.array(contractIds.length ? contractIds : ["0"])}::bigint[])
       ) u group by supplier_id`, [] as Hist[]),
@@ -177,6 +185,7 @@ export async function getPairContexts(
       supplierId: sid,
       dependence: d ? {
         share: all != null && total != null && total > 0 ? Math.min(1, all / total) : null,
+        estimated: Number(d.joint_part ?? 0) > 0,
         nHere: Number(d.n_here ?? 0) + Number(d.n_da_here ?? 0),
         nContractsHere: Number(d.n_here ?? 0),
         nDaHere: Number(d.n_da_here ?? 0),

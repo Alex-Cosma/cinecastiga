@@ -1,75 +1,75 @@
 import { describe, expect, it } from "vitest";
-import {
-  consortiumExplanation, consortiumFraction, consortiumMembersLabel, consortiumPhrase, consortiumPhraseParts,
-  consortiumRankingNote, consortiumShareLabel, consortiumShareLines, consortiumShareParts, isConsortium,
-} from "./consortium";
+import { coWinnerParts, coWinnersMore, coWinnersText, ESTIMATED_SHARES, ESTIMATED_SHARES_TIP, isConsortium, JOINT_FOOTNOTE, jointRecordTip, WITH_OTHERS, WITH_OTHERS_TIP } from "./consortium";
 import { roCount } from "./ro-count";
 
-describe("consortium share labels", () => {
-  it("labels the Buzău contract 108758 share as a third of the whole amount", () => {
-    // contract 607956: 381.909.792,16 lei, 3 winners, 127.303.264,05/,06 lei each
-    expect(consortiumShareLabel(3, "381.909.792 lei")).toBe("⅓ din 381.909.792 lei · consorțiu de 3");
+describe("a contract with several winners, as a record words it", () => {
+  const m = (name: string) => ({ id: name.toLowerCase(), name });
+
+  it("names one or two other winners, and from three the first and how many more", () => {
+    expect(coWinnersText(["BOG'ART S.R.L."], 2)).toBe("cu BOG'ART S.R.L.");
+    expect(coWinnersText(["CONCELEX", "Concelex Engineering S.R.L"], 3)).toBe("cu CONCELEX și Concelex Engineering S.R.L");
+    expect(coWinnersText(["A", "B", "C", "D"], 5)).toBe("cu A și încă 3");
+    expect(coWinnersText(["A", "B", "C"], 4)).toBe("cu A și încă 2");
+    expect(coWinnersText(["A", "B"], 15)).toBe("cu A și încă 13");
   });
-  it("uses exact fractions only for small consortia", () => {
-    expect(consortiumFraction(2)).toBe("½");
-    expect(consortiumFraction(4)).toBe("¼");
-    expect(consortiumFraction(6)).toBe("⅙");
-    expect(consortiumFraction(7)).toBeNull();
-    expect(consortiumShareLabel(8, "1.000 lei")).toBe("parte egală din 1.000 lei · consorțiu de 8");
+
+  it("counts a winner without a name, never invents one", () => {
+    // Three winners, one other named: the second is counted.
+    expect(coWinnersText(["A"], 3)).toBe("cu A și încă 1");
+    expect(coWinnersText(["", "B"], 3)).toBe("cu B și încă 1");
+    expect(coWinnersText([], 2)).toBe("cu încă un câștigător");
+    expect(coWinnersText([], 4)).toBe("cu încă 3 câștigători");
+    expect(coWinnersMore(21, false)).toBe("încă 21 de câștigători");
+    // More names than the published count allows are not shown.
+    expect(coWinnersText(["A", "B", "C"], 2)).toBe("cu A");
   });
-  it("says nothing for a single winner and still explains a share without the full amount", () => {
-    expect(consortiumShareLabel(1, "1.000 lei")).toBeNull();
-    expect(consortiumShareLabel(null, "1.000 lei")).toBeNull();
-    expect(consortiumShareLabel(3, null)).toBe("⅓ din contract · consorțiu de 3");
-    expect(consortiumShareLabel(9, null)).toBe("parte egală din contract · consorțiu de 9");
-    // the narrow column's two lines: neither breaks inside itself (polish H3)
-    expect(consortiumShareParts(4, "9.059.483.352 lei")).toEqual(["¼ din 9.059.483.352\u00a0lei", "consorțiu\u00a0de\u00a04"]);
-    expect(consortiumShareParts(1, "1.000 lei")).toBeNull();
-  });
-  it("writes the narrow column's share in two lines that never break: the whole contract short, then the consortium", () => {
-    const nb = (text: string) => text.replace(/ /g, "\u00a0");
-    // Cluj-Napoca's metro: 4.729.755.332 lei among three; the column is 140 px wide (owner, 10 December 2026, variant A).
-    expect(consortiumShareLines(3, "4,7 mld. lei")).toEqual([nb("⅓ din 4,7 mld. lei"), nb("consorțiu de 3")]);
-    expect(consortiumShareLines(2, "200 mil. lei")).toEqual([nb("½ din 200 mil. lei"), nb("consorțiu de 2")]);
-    expect(consortiumShareLines(4, "812.400 lei")).toEqual([nb("¼ din 812.400 lei"), nb("consorțiu de 4")]);
-    // No glyph for a large consortium: a plain fraction, short enough for the column.
-    expect(consortiumShareLines(8, "473,9 mil. lei")).toEqual([nb("1/8 din 473,9 mil. lei"), nb("consorțiu de 8")]);
-    expect(consortiumShareLines(3, null)).toEqual([nb("⅓ din contract"), nb("consorțiu de 3")]);
-    expect(consortiumShareLines(1, "1.000 lei")).toBeNull();
-    for (const line of consortiumShareLines(3, "4,7 mld. lei")!) expect(line).not.toContain(" ");
-    // The exact sum moves to the explanation, on a first line of its own.
-    expect(consortiumExplanation(3, "4.729.755.332 lei")).toMatch(/^Contractul întreg: 4\.729\.755\.332 lei\.\nContractul are 3 câștigători în consorțiu\./);
-    expect(consortiumExplanation(3)).toMatch(/^Contractul are 3 câștigători/);
+
+  it("says nothing for a single winner", () => {
+    expect(coWinnersText(["A"], 1)).toBeNull();
+    expect(coWinnersText(["A"], null)).toBeNull();
+    expect(coWinnerParts([m("A")], 1)).toBeNull();
     expect(isConsortium(2)).toBe(true);
     expect(isConsortium(1.5)).toBe(false);
   });
-  it("names the other members without inventing missing ones", () => {
-    expect(consortiumMembersLabel(["CONCELEX", "Concelex Engineering S.R.L"], 3)).toBe("cu CONCELEX și Concelex Engineering S.R.L");
-    expect(consortiumMembersLabel(["BOG'ART S.R.L."], 2)).toBe("cu BOG'ART S.R.L.");
-    expect(consortiumMembersLabel(["A", "B", "C", "D"], 5)).toBe("cu A, B și încă 2 membri");
-    expect(consortiumMembersLabel(["A"], 3)).toBe("cu A și încă un membru");
-    expect(consortiumMembersLabel(["A", "B"], 22)).toBe("cu A, B și încă 19 membri");
-    expect(consortiumMembersLabel(["A", "B"], 23)).toBe("cu A, B și încă 20 de membri");
-    expect(consortiumMembersLabel([], 3)).toBeNull();
-    expect(consortiumMembersLabel(["A"], 1)).toBeNull();
-    expect(consortiumPhrase(["A"], 2)).toBe("consorțiu cu A");
-    expect(consortiumPhrase([], 2)).toBe("contract în consorțiu");
+
+  it("gives the named winners back as they came, so each can link to its page", () => {
+    expect(coWinnerParts([m("A"), m("B")], 3)).toEqual({ named: [m("A"), m("B")], more: 0 });
+    expect(coWinnerParts([m("A"), m("B"), m("C")], 4)).toEqual({ named: [m("A")], more: 2 });
+    expect(coWinnerParts([], 3)).toEqual({ named: [], more: 2 });
   });
-  it("splits the phrase so each named member can link to its page, reading the same", () => {
-    const m = (name: string) => ({ id: name.toLowerCase(), name });
-    const read = (parts: (string | { name: string })[]) => parts.map((p) => typeof p === "string" ? p : p.name).join("");
-    for (const [names, n] of [[["A"], 2], [["A", "B"], 3], [["A", "B", "C", "D"], 5], [["A"], 3], [["A", "B"], 23], [[], 3], [["", "B"], 3]] as const) {
-      expect(read(consortiumPhraseParts(names.map(m), n))).toBe(consortiumPhrase(names, n));
-    }
-    expect(consortiumPhraseParts([m("A"), m("B")], 3).filter((p) => typeof p !== "string")).toEqual([m("A"), m("B")]);
-    expect(consortiumPhraseParts([m("A")], 1)).toEqual([]);
+
+  it("names the same winner first whatever order a query listed them in", () => {
+    const byId = [{ id: "7", name: "Concelex Engineering S.R.L" }, { id: "9", name: "Terra Gaz Construct" }, { id: "12", name: "Concelex" }, { id: "15", name: "12345678 Bog'Art S.R.L." }];
+    const first = (list: typeof byId) => coWinnerParts(list, 5)!.named.map((m) => m.id);
+    expect(first(byId)).toEqual(["15"]);
+    expect(first([...byId].reverse())).toEqual(["15"]);
+    expect(coWinnerParts(byId.slice(0, 2).reverse(), 3)!.named.map((m) => m.name)).toEqual(["Concelex Engineering S.R.L", "Terra Gaz Construct"]);
+    expect(coWinnersText(["Terra Gaz Construct", "Concelex", "Concelex Engineering S.R.L"], 4)).toBe("cu Concelex și încă 2");
   });
-  it("explains that the amount was not awarded several times", () => {
-    expect(consortiumExplanation(3)).toContain("nu a fost atribuită de 3 ori");
-    expect(consortiumExplanation(3)).toContain("împărțim valoarea egal");
-    expect(consortiumRankingNote(1)).toContain("dintr-un contract în consorțiu");
-    expect(consortiumRankingNote(2)).toContain("din 2 contracte în consorțiu");
-    expect(consortiumRankingNote(30)).toContain("din 30 de contracte în consorțiu");
+
+  it("explains once whose the value is, without a share, and lists every winner whole", () => {
+    expect(jointRecordTip(3)).toEqual({ title: "Contract cu 3 câștigători", text: "SEAP nu publică partea fiecăruia; valoarea e a contractului întreg." });
+    expect(jointRecordTip(2, ["Bog'Art S.R.L."]).text).toBe("SEAP nu publică partea fiecăruia; valoarea e a contractului întreg.\nCeilalți câștigători: Bog'Art S.R.L.");
+    expect(jointRecordTip(3, ["A", "B", "C"], "all").text).toMatch(/\nCâștigători: A, B, C$/);
+    expect(jointRecordTip(22).title).toBe("Contract cu 22 de câștigători");
+    for (const text of [jointRecordTip(3, ["A"]).text, jointRecordTip(3).title, coWinnersText(["A", "B"], 3)!]) expect(text).not.toMatch(/consor|asocier|cot[aăe]|parte egală|½|⅓/i);
+  });
+
+  it("says what a firm won with other winners, and marks a breakdown's shares as an estimate, in the owner's words", () => {
+    expect(WITH_OTHERS_TIP.text).toBe("Valoarea întreagă a contractelor câștigate cu alți câștigători. SEAP nu publică partea fiecăruia.");
+    expect(ESTIMATED_SHARES_TIP.text).toBe("Include părți estimate din contracte cu mai mulți câștigători: SEAP nu publică partea fiecăruia, așa că valoarea e împărțită egal.");
+    // The source does not say the winners tendered together.
+    for (const text of [WITH_OTHERS, WITH_OTHERS_TIP.title, WITH_OTHERS_TIP.text, ESTIMATED_SHARES, ESTIMATED_SHARES_TIP.title, ESTIMATED_SHARES_TIP.text]) expect(text).not.toMatch(/consor|asocier/i);
+  });
+
+  it("gives the footer of an entity's page the rule of its role, no longer than the site-wide note", () => {
+    const line = (role: "supplier" | "authority") => `${JOINT_FOOTNOTE[role].words} ${JOINT_FOOTNOTE[role].last}`;
+    expect([line("supplier"), line("authority")]).toEqual(["Cu alții: contract întreg", "Între firme: estimare"]);
+    // A longer note takes a third line on a phone (measured at 360 px, 15 December 2026).
+    for (const role of ["supplier", "authority"] as const) expect(line(role).length).toBeLessThanOrEqual(25);
+    expect(JOINT_FOOTNOTE.supplier.text).toContain("valoarea întreagă a contractului");
+    expect(JOINT_FOOTNOTE.authority.text).toContain("împărțită egal: o estimare");
+    for (const role of ["supplier", "authority"] as const) expect(`${line(role)} ${JOINT_FOOTNOTE[role].title} ${JOINT_FOOTNOTE[role].text}`).not.toMatch(/consor|asocier/i);
   });
 });
 

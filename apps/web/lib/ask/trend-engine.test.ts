@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { DbSql } from "@seap/db";
 import { DATA_CHANGED, runRows, runSpec, useSnapshotCoverage } from "./compile";
-import { forgetRollupsReady } from "./rollups";
+import { forgetJointRollup, forgetRollupsReady } from "./rollups";
 import { forgetTrendGroups, trendGroupStats } from "./group-ids";
 import { autoMonthsUnresolved } from "./months-window";
 import { buildPills } from "./pills";
-import { trendProfiles } from "./trend-partition";
+import { noteTrendOwnTotals, trendProfiles } from "./trend-partition";
 import { validateSpec, type AskSpec } from "./spec";
 
 // F2 (plan §2.8, §4.7): the trend's lenses in the engine, without a database. A
@@ -177,6 +177,50 @@ describe("the trend's answer with its lenses", () => {
     expect(percent.values).toContain("sum:eligible");
   });
 
+  it("reads a trend of firms on each firm's own total once the build holds it, a group's sums staying the sums of the shares", async () => {
+    // The harness answers the probe of the rollups' columns with `rollups` (jointRollupReady reads the same catalog).
+    const answer = async (dim: "supplier" | "authority", rollups: boolean) => {
+      forgetJointRollup(); forgetRollupsReady();
+      const db = database(PROD, { rollups, days: true,
+        partition: [{ part: "up", id: "11", va: "100", vb: "400", n: null }, { part: "sum:all", id: null, va: "90", vb: "250", n: "1" }, { part: "sum:up", id: null, va: "90", vb: "250", n: "1" }],
+        facts: [{ id: "11", y: "2025", v: "400", joint: "300", largest: "300", largest_src: "contracts", partner: "7", partner_v: "360", partner_joint: true }],
+        profiles: [{ role: dim, id: "11", name_display: "Unu", county: "Cluj", country_code: "RO", is_foreign: false, first_activity: "2019-03-01", last_activity: "2026-02-01", cui_valid: true }] });
+      const result = await runSpec(db.sql, { ...trend({ change: "up" }, { yearFrom: 2024, yearTo: 2025 }), dim }, {});
+      if ("error" in result || result.data.block !== "trend") throw new Error("trend expected");
+      return { data: result.data, partition: db.statements.find((s) => s.text.includes("with k as materialized"))!.text, facts: db.statements.find((s) => s.text.includes("with x as materialized"))!.text };
+    };
+    try {
+      const firms = await answer("supplier", true);
+      // Each firm's two years: alone plus the whole value of the contracts won with other winners; its shares beside them.
+      expect(firms.partition).toContain("coalesce(sum(p.v - p.vj_part + p.vj_full) filter (where p.y = ?), 0) va");
+      expect(firms.partition).toContain("coalesce(sum(p.v) filter (where p.y = ?), 0) sa");
+      // The groups and their order read the own totals; the composition adds up the shares.
+      expect(firms.partition).toContain("from k where k.va > 0 and k.vb > k.va order by k.vb - k.va desc, k.id");
+      expect(firms.partition).toContain("coalesce(sum(k.sa), 0)::text, coalesce(sum(k.sb), 0)::text");
+      expect(firms.partition).not.toContain("sum(k.va)");
+      expect(firms.data.composition?.up).toEqual({ count: 1, valueA: 90, valueB: 250 });
+      expect(firms.data.rowsTrend).toMatchObject([{ entityId: "11", valueA: 100, valueB: 400 }]);
+      // The row's facts are its own numbers too: every sum of whole contracts, the largest record its contract's value.
+      expect(firms.facts).toContain("sum(coalesce(d.contract_value_full, d.closing_value)) v, max(coalesce(d.contract_value_full, d.closing_value)) mx");
+      expect(firms.data.rowFacts!["11"]).toMatchObject({ own: true, value: 400, joint: 300, partner: { entityId: "7", value: 360 } });
+      expect(firms.data.rowFacts!["11"]!.partner).not.toHaveProperty("estimated");
+      // Institutions: their sums as they were; the largest record at its contract's value; their main firm an estimate.
+      const buyers = await answer("authority", true);
+      expect(buyers.partition).toContain("coalesce(sum(p.v) filter (where p.y = ?), 0) va");
+      expect(buyers.partition).not.toContain("vj_full");
+      expect(buyers.partition).toContain("coalesce(sum(k.va), 0)::text, coalesce(sum(k.vb), 0)::text");
+      expect(buyers.facts).toContain("sum(d.closing_value) v, max(coalesce(d.contract_value_full, d.closing_value)) mx");
+      expect(buyers.data.rowFacts!["11"]).toMatchObject({ value: 400, partner: { entityId: "7", value: 360, estimated: true } });
+      expect(buyers.data.rowFacts!["11"]).not.toHaveProperty("own");
+      // Before the first build with the columns: every sum as it was.
+      const before = await answer("supplier", false);
+      expect(before.partition).toContain("coalesce(sum(d.closing_value) filter (where substr(d.finalization_date,1,4) = ?), 0) va");
+      expect(before.partition).not.toContain("contract_value_full");
+      expect(before.facts).toContain("sum(d.closing_value) v, max(d.closing_value) mx");
+      expect(before.data.rowFacts!["11"]).not.toHaveProperty("own");
+    } finally { forgetJointRollup(); forgetRollupsReady(); noteTrendOwnTotals(false); }
+  });
+
   it("answers the chosen list with the entity's own name and county, every list, the composition and the facts of every shown row", async () => {
     const db = database(PROD, {
       partition: [
@@ -285,6 +329,9 @@ describe("the trend's answer with its lenses", () => {
   });
 });
 
+/** The drawer's statement that counts its records per state: over the rows, or (a list that can hold contracts: one record per contract) over a subquery of them. */
+const countsRecords = (text: string): boolean => /group by [dq]\.state/.test(text);
+
 describe("the trend's sources", () => {
   it("answer 409 when the answer's months are no longer the data's, before any query of the records", async () => {
     const db = database(PROD);
@@ -303,7 +350,7 @@ describe("the trend's sources", () => {
       const result = await runRows(db.sql, trend({ months: "auto" }), {}, 0, months ? { months } : {});
       if ("error" in result) throw new Error(result.error);
       expect(result.scopeNotes).toContain("Ambii ani se compară pe aceleași luni: ian.–mai; sursele includ numai aceste luni.");
-      const totals = db.statements.find((s) => s.text.includes("group by d.state"))!;
+      const totals = db.statements.find((s) => countsRecords(s.text))!;
       expect(totals.text).toContain("substr(d.finalization_date,6,2) between ? and ?");
       // A trend's sources run without JIT, as its answer; another block's keep the server's setting.
       expect(db.statements.map((s) => s.text)).toContain("set local jit = off");
@@ -335,7 +382,7 @@ describe("the trend's sources", () => {
     expect(partition.text).toContain("string_agg(k.id::text, chr(31) order by k.id) from k where k.va > 0 and k.vb = 0");
     expect(partition.values).toContain("sum:gone");
     // The totals and the period come from it: no totals query of the records.
-    expect(db.statements.some((s) => s.text.includes("group by d.state"))).toBe(false);
+    expect(db.statements.some((s) => countsRecords(s.text))).toBe(false);
     expect(result).toMatchObject({ sourceTotal: 4, sourceValue: "500.00", total: 4, value: "500.00", dateFrom: "2024-01-05", dateTo: "2024-12-20",
       accepted: { count: 3, value: "400.50" }, group: { part: "gone", members: 2, selection: { count: 6, value: "1400.00" } } });
     expect(result.statuses).toEqual([{ state: "Oferta acceptata", count: 3, value: "400.50" }, { state: null, count: 1, value: "99.5" }]);
@@ -355,7 +402,7 @@ describe("the trend's sources", () => {
     expect([da.sourceTotal, da.total, da.value]).toEqual([4, 3, "400.50"]);
     const search = database(PROD, { partition: GONE() });
     await runRows(search.sql, gone, {}, 0, { search: "spital" });
-    expect(search.statements.find((s) => s.text.includes("group by d.state"))!.text).toContain("d.supplier_id = any(?array::bigint[])");
+    expect(search.statements.find((s) => countsRecords(s.text))!.text).toContain("d.supplier_id = any(?array::bigint[])");
   });
 
   it("keep the answer's members: its drawers group nothing again, until the marts are rebuilt", async () => {
@@ -368,7 +415,7 @@ describe("the trend's sources", () => {
       const drawer = database(PROD, { stamp: "41" });
       const rows = await runRows(drawer.sql, spec, {}, 0);
       if ("error" in rows) throw new Error(rows.error);
-      expect(drawer.statements.some((s) => s.text.includes("with k as materialized") || s.text.includes("group by d.state"))).toBe(false);
+      expect(drawer.statements.some((s) => s.text.includes("with k as materialized") || countsRecords(s.text))).toBe(false);
       expect(records(drawer).length).toBe(1);
     }
     // A row of the group: its membership in memory, its own records then (a firm outside the group has none to list).
@@ -376,7 +423,7 @@ describe("the trend's sources", () => {
     const own = await runRows(row.sql, gone, {}, 0, { scope: { entityIds: ["12", "14"], role: "supplier" } });
     if ("error" in own) throw new Error(own.error);
     expect(row.statements.some((s) => /::text m from/.test(s.text) || s.text.includes("with k as materialized"))).toBe(false);
-    expect(row.statements.find((s) => s.text.includes("group by d.state"))!.values).toContainEqual(["12"]);
+    expect(row.statements.find((s) => countsRecords(s.text))!.values).toContainEqual(["12"]);
     expect(own.group).toBeUndefined();
     // Another build (other file nodes): grouped again.
     const rebuilt = database(PROD, { stamp: "42", partition: GONE() });
@@ -395,7 +442,7 @@ describe("the trend's sources", () => {
     const undated = database(PROD, { partition: GONE(false) });
     const result = await runRows(undated.sql, gone, {}, 0);
     if ("error" in result) throw new Error(result.error);
-    const totals = undated.statements.find((s) => s.text.includes("group by d.state"))!;
+    const totals = undated.statements.find((s) => countsRecords(s.text))!;
     expect(totals.text).toContain("d.supplier_id = any(?array::bigint[]) and d.finalization_date >= ?");
     const large = GONE().map((r) => r.part === "sum:gone" ? { ...r, x: { da: { n: 300_000, v: "1", first: "2024-01-01", last: "2024-12-31" }, contracts: { n: 0, v: "0", first: null, last: null } } } : r);
     const big = database(PROD, { partition: large });
@@ -434,7 +481,7 @@ describe("the trend's sources", () => {
 
   it("total „Toate” from the answer's partition (sources.all), kept or grouped once on the rollups, instead of counting the two years (F2-merge-fixes)", async () => {
     const all = trend({ change: "all", months: "whole" }, { yearFrom: 2024, yearTo: 2025 });
-    const counted = (db: ReturnType<typeof database>) => db.statements.some((s) => s.text.includes("group by d.state"));
+    const counted = (db: ReturnType<typeof database>) => db.statements.some((s) => countsRecords(s.text));
     const grouping = (db: ReturnType<typeof database>) => db.statements.some((s) => s.text.includes("with k as materialized"));
     // Kept by the answer: no grouping and no totals query (4.9M records nationally, ~1.9 s); the selection's own totals.
     const answer = database(PROD, { stamp: "51", partition: GONE() });
@@ -493,7 +540,7 @@ describe("the trend's sources", () => {
     expect(result.scopeNotes).toContain("Sursele grupei „Creșteri”: 2 județe, cu înregistrările lor din cei doi ani, nu doar cele afișate.");
     const scoped = database(PROD);
     await runRows(scoped.sql, { ...trend(undefined, { yearFrom: 2024, yearTo: 2025 }), dim: "county" }, {}, 0, { scope: { counties: ["Cluj", "Bistrița-Năsăud"] } });
-    const totals = scoped.statements.find((s) => s.text.includes("group by d.state"))!;
+    const totals = scoped.statements.find((s) => countsRecords(s.text))!;
     expect(totals.text).toContain("lower(unaccent(d.county)) = any(?array::text[])");
     expect(totals.values).toContainEqual(["cluj", "bistrita-nasaud"]);
   });
@@ -510,7 +557,7 @@ describe("the trend's sources", () => {
     expect(members.text).toContain("lower(unaccent(d.county)) = any(?array::text[])");
     expect(members.values).toContainEqual(["cluj"]);
     expect(db.statements.some((s) => s.text.includes("with k as materialized"))).toBe(false);
-    expect(db.statements.find((s) => s.text.includes("group by d.state"))!.values).toContainEqual(["Cluj"]);
+    expect(db.statements.find((s) => countsRecords(s.text))!.values).toContainEqual(["Cluj"]);
     // Kept by the answer: the row's county among the group's names.
     const partition = [{ part: "sum:down", id: null, va: "9", vb: "5", n: "2", x: { da: { n: 2, v: "3", first: "2024-02-02", last: "2025-02-02" }, contracts: { n: 0, v: "0", first: null, last: null } }, ids: "Cluj\u001fIasi" }];
     await runSpec(database(PROD, { stamp: "51", partition }).sql, down, {});
@@ -519,6 +566,6 @@ describe("the trend's sources", () => {
     if ("error" in kept) throw new Error(kept.error);
     expect(kept.group).toBeUndefined();
     expect(row.statements.some((s) => /::text m from/.test(s.text) || s.text.includes("with k as materialized"))).toBe(false);
-    expect(row.statements.find((s) => s.text.includes("group by d.state"))!.values).toContainEqual(["Iasi"]);
+    expect(row.statements.find((s) => countsRecords(s.text))!.values).toContainEqual(["Iasi"]);
   });
 });

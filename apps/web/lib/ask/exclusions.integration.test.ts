@@ -106,12 +106,14 @@ describe.runIf(Boolean(connection))("F4: „Scoate din calcul” (dedicated roll
       expect(await rollupsReady(q)).toBe(false);
       const cases: [string, AskSpec, string, number, number][] = [
         // name, spec, the id left out, the records and the value of what is left
-        ["the first firm", out(firms, "supplier", 10, "Alfa SRL"), "10", 7, 20100.25],
+        // The records count the contract of two firms (202) once (owner, 15 December 2026); with one of its two
+        // winners left out, the other still holds it, at its share in the sum.
+        ["the first firm", out(firms, "supplier", 10, "Alfa SRL"), "10", 6, 20100.25],
         ["two firms", out(out(firms, "supplier", 10, "Alfa SRL"), "supplier", 12, "Gama SRL"), "12", 5, 11100.25],
-        ["a firm outside the precomputed ranking", out(firms, "supplier", 14, "Epsilon SRL"), "14", 8, 51900.5],
+        ["a firm outside the precomputed ranking", out(firms, "supplier", 14, "Epsilon SRL"), "14", 7, 51900.5],
         ["by records", { ...out(firms, "supplier", 11, "Beta SRL"), measure: "count" }, "11", 8, 42100.75],
-        ["an institution", out(institutions, "authority", 2, "Spital Doi"), "2", 8, 25160.75],
-        ["an id with no records", out(firms, "supplier", 77, "Nimeni"), "77", 10, 52100.75],
+        ["an institution", out(institutions, "authority", 2, "Spital Doi"), "2", 7, 25160.75],
+        ["an id with no records", out(firms, "supplier", 77, "Nimeni"), "77", 9, 52100.75],
       ];
       for (const [name, spec, id, count, value] of cases) {
         const fast = data(await runSpec(q, spec, {}));
@@ -122,9 +124,13 @@ describe.runIf(Boolean(connection))("F4: „Scoate din calcul” (dedicated roll
         expect([name, fast.rows.some((r) => r.entityId === id)]).toEqual([name, false]);
         expect([name, fast.totals?.count, fast.totals?.value]).toEqual([name, count, value]);
         // Its sources: the same records and value, each listed, and the CSV one line each.
+        // A contract is listed once, whole (owner, 15 December 2026): where one of its two winners is left out, the
+        // list's sum holds it whole while the answer adds the other winner's share, which the list says beside (shareValue).
         const rows = await drawer(q, spec);
-        expect([name, rows.sourceTotal, Number(rows.sourceValue)]).toEqual([name, count, value]);
-        expect([name, Number(sumDecimalStrings(rows.rows.map((r) => r.valueExact)))]).toEqual([name, value]);
+        const half = name === "two firms" || name === "by records";
+        expect([name, rows.sourceTotal, Number(rows.shareValue ?? rows.sourceValue)]).toEqual([name, count, value]);
+        expect([name, rows.shareValue !== undefined, Number(rows.sourceValue)]).toEqual([name, half, half ? value + 6000 : value]);
+        expect([name, Number(sumDecimalStrings(rows.rows.map((r) => r.valueExact)))]).toEqual([name, Number(rows.sourceValue)]);
         expect([name, rows.rows.some((r) => String(r[spec.dim === "supplier" ? "supplierId" : "authorityId"]) === id)]).toEqual([name, false]);
         expect(evidenceCsv(rows.rows).trim().split("\n")).toHaveLength(count + 1);
         expect(rows.scopeNotes.join(" ")).toMatch(/Scoase din calcul: /);
@@ -137,7 +143,10 @@ describe.runIf(Boolean(connection))("F4: „Scoate din calcul” (dedicated roll
       if (before.block !== "entity_card" || after.block !== "entity_card") throw new Error("entity_card expected");
       expect([before.card.entityId, after.card.entityId, after.card.value, after.card.count]).toEqual(["10", "11", 10000, 2]);
       const crowned = await drawer(q, out(leader, "supplier", 10, "Alfa SRL"));
-      expect([crowned.total, Number(crowned.sourceValue), crowned.rows.every((r) => r.supplierId === "11")]).toEqual([2, 10000, true]);
+      // Its two records, the contract it won with another firm whole (4,000 + 12,000): the firm's own total, which the
+      // card shows too once a build has written the rollups' columns (here, before any rollup, the card is the sum of its shares).
+      expect([crowned.total, Number(crowned.sourceValue), crowned.rows.every((r) => r.supplierId === "11")]).toEqual([2, 16000, true]);
+      expect(crowned.rows.find((r) => r.refId === "202")).toMatchObject({ value: 12000, nWinners: 2, coWinners: [{ id: "12", name: "Gama SRL" }] });
 
       // A trend and a map lose that entity's records.
       const trend: AskSpec = { block: "trend", measure: "value", dim: "supplier", topN: 10, filters: { yearFrom: 2024, yearTo: 2025 }, trend: { change: "all", months: "whole" } };
@@ -147,7 +156,7 @@ describe.runIf(Boolean(connection))("F4: „Scoate din calcul” (dedicated roll
       expect(t.composition?.all).toEqual({ count: 4, valueA: 15080, valueB: 5020.25 });
       const map = data(await runSpec(q, out({ block: "map", measure: "value", filters: {} }, "authority", 2, "Spital Doi"), {}));
       if (map.block !== "map") throw new Error("map expected");
-      expect(map.counties).toEqual([{ county: "Cluj", value: 25160.75, count: 8 }]);
+      expect(map.counties).toEqual([{ county: "Cluj", value: 25160.75, count: 7 }]);
 
       // The rollups built: the ranking's sources read their totals from agg_entity_year, the same as live.
       const liveDrawers = await Promise.all([out(firms, "supplier", 10, "Alfa SRL"), out(institutions, "authority", 2, "Spital Doi")].map((spec) => drawer(q, spec)));

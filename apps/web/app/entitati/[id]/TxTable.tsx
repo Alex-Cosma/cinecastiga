@@ -2,11 +2,11 @@
 
 import { useChangedMark } from "../../../components/motion/changed";
 import { useSortedColumn } from "../../../components/motion/rows";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ENTITY_TABLE_EVENT, ENTITY_YEAR_EVENT } from "./entity-top";
-import { formatRon, formatRonFull, formatExactDecimal, formatCalendarDate, cleanName } from "@/lib/format";
+import { formatRonFull, formatExactDecimal, formatCalendarDate, cleanName } from "@/lib/format";
 import { recordRealWords } from "@/components/record/record-real";
 import RecordReal from "@/components/record/RecordReal";
 import { useSumMode } from "@/components/sums/sum-engine";
@@ -15,7 +15,7 @@ import { FLAG_META, flagRecordLabel } from "@/lib/flags";
 import { daUrl, awardUrl } from "@/lib/elicitatie";
 import { useTip } from "../../intreaba/use-tip";
 import type { DaTx } from "@/lib/marts";
-import { txColumns } from "@/lib/entity-tx-columns";
+import { txColumns, WINNERS, WINNERS_HOST } from "@/lib/entity-tx-columns";
 import { filterParams, readFilters, writeFilters } from "@/lib/table-filters/codec";
 import { chipsOf } from "@/lib/table-filters/describe";
 import type { ColumnDef, FilterState, FilterValue } from "@/lib/table-filters/types";
@@ -23,9 +23,9 @@ import ColumnFilter from "@/components/table-filters/ColumnFilter";
 import FilterBand from "@/components/table-filters/FilterBand";
 import { useTableFilters } from "@/components/table-filters/useTableFilters";
 import { useEntityTable } from "./useEntityTable";
-import { consortiumGroups, contractKindLabel, republishedContractKeys, txRowKey } from "./tx-rows";
+import { contractKindLabel, recordValue, recordValueExact, republishedContractKeys, txRowKey } from "./tx-rows";
 import { emptyState, statusLine } from "./tx-filters";
-import { consortiumExplanation, consortiumPhrase, consortiumPhraseParts, consortiumShareLines, isConsortium } from "@/lib/consortium";
+import { coWinnerParts, coWinnersMore, jointRecordTip } from "@/lib/consortium";
 import EntityName from "@/components/EntityName";
 import ValueHeldMark from "@/components/ValueHeldMark";
 import Term from "@/components/Term";
@@ -49,14 +49,17 @@ const SINGLE_BID_TIP = "Sursa raportează o singură ofertă pentru acest contra
  * Loading (owner, 6 November 2026): page 1 comes with the server's page (`first`), so the table is there at the first
  * paint and the page never grows under the reader. A sort, a filter or another page keeps the old rows in place, dimmed,
  * with a floating status; ghost rows only when there is nothing to show (no server page, a retry after an error).
+ *
+ * A contract with several winners (owner, 15 December 2026): its row shows the contract's whole value, on a firm's
+ * table as on an institution's, and names the other winners in one line under the row's partner; an institution's
+ * table lists the contract once. No share of the value is shown or sorted by.
  */
 
 interface Resp {
   ok: boolean;
   rows?: DaTx[];
+  /** The table's rows (an institution's contract with several winners is one). */
   total?: number;
-  /** The table's rows (a consortium contract is one row on an institution's table). */
-  groups?: number;
   error?: string;
 }
 
@@ -76,7 +79,7 @@ export default function TxTable({
   /** The filters the page's address carries (lib/entity-tx-columns.ts). */
   initial?: FilterState;
   /** Page 1 under those filters, sorted by value, as the server rendered it: shown without fetching it again. */
-  first?: { rows: DaTx[]; total: number; groups?: number } | null | undefined;
+  first?: { rows: DaTx[]; total: number } | null | undefined;
   /** The entity's records in this role (the "Achiziții" tab's count): how many ghost rows a page without filters has. */
   count?: number | undefined;
   /** The page the address asks for (`?p=`; UX audit Z5-29), the one `first` holds. */
@@ -147,7 +150,7 @@ export default function TxTable({
   const url = `/api/entity-tx?${p.toString()}`;
   // The server's first page serves only the selection it was read for (after Back the address may ask another).
   const [seed] = useState(() => (first && start.page === initialPage && writeFilters(columns, "", start.filters) === writeFilters(columns, "", initial)
-    ? { url, data: { ok: true, rows: first.rows, total: first.total, groups: first.groups ?? first.total } satisfies Resp } : undefined));
+    ? { url, data: { ok: true, rows: first.rows, total: first.total } satisfies Resp } : undefined));
   const { data, loading, error, retry } = useEntityTable<Resp>(url, seed);
 
   const sortBy = (key: "value" | "date") => {
@@ -159,9 +162,7 @@ export default function TxTable({
     setPage(1);
   };
   const total = data?.total ?? 0;
-  // 10 rows a page, a consortium contract one row (owner, 20 November 2026): the pages count rows, not records.
-  const groups = data?.groups ?? total;
-  const pages = Math.max(1, Math.ceil(groups / 10));
+  const pages = Math.max(1, Math.ceil(total / 10));
   const rows = data?.rows ?? [];
   // A new order is seen in its column once its rows are here (M-16); the rows take it at once.
   const table = useRef<HTMLTableElement>(null);
@@ -172,7 +173,7 @@ export default function TxTable({
   const stale = loading && rows.length > 0;
   // The status line keeps the shown rows' words while others load (the floating status says it is loading), so it
   // neither changes length nor is read out twice.
-  const line = loading ? null : error ? "Înregistrările nu au putut fi încărcate." : statusLine(total, filters.state, groups);
+  const line = loading ? null : error ? "Înregistrările nu au putut fi încărcate." : statusLine(total, filters.state);
   // A year or a filter that changes how many records there are marks the line once (M-05); a page turn does not.
   useChangedMark(status, loading || error ? null : total, entityId);
   const [shownLine, setShownLine] = useState(line);
@@ -193,6 +194,8 @@ export default function TxTable({
   };
 
   const column = (key: string): ColumnDef => columns.find((c) => c.key === key)!;
+  // A firm's table: „singură” / „cu alți câștigători” are a second group in the type's funnel (no header of their own).
+  const winners = columns.find((c) => c.key === WINNERS);
   const funnel = (key: string, align: "start" | "end" = "start") => (
     <ColumnFilter
       column={column(key)}
@@ -201,6 +204,9 @@ export default function TxTable({
       facetUrl={(term) => facetUrl(key, filters.state, term)}
       onFacet={(facet) => filters.learn(key, facet)}
       align={align}
+      also={key === WINNERS_HOST && winners ? {
+        column: winners, value: filters.state[WINNERS], onChange: setColumn(WINNERS), facetUrl: () => facetUrl(WINNERS, filters.state),
+      } : undefined}
     />
   );
   const sortState = (key: "value" | "date") => (sort === key ? (dir === "desc" ? "descending" : "ascending") : "none");
@@ -273,17 +279,15 @@ export default function TxTable({
                 </td>
               </tr>
             )}
-            {!error && (isAuth ? consortiumGroups(rows) : rows.map((t) => [t])).map((group) => {
-              const t = group[0]!, i = rows.indexOf(t);
+            {!error && rows.map((t) => {
+              // The record's value: a contract's whole value, never one winner's share of it.
+              const value = recordValue(t), stored = recordValueExact(t);
               // The table rounds to the leu (owner, 2 November 2026); the exact value, to the ban, on hover.
-              const exact = t.closingValueExact && /\.\d*[1-9]/.test(t.closingValueExact) ? `${formatExactDecimal(t.closingValueExact)} lei` : undefined;
+              const exact = stored && /\.\d*[1-9]/.test(stored) ? `${formatExactDecimal(stored)} lei` : undefined;
               const flagged = t.daFlags.length > 0 || t.singleBidder === true;
-              const realWords = t.valueHeld ? null : recordRealWords(t.closingValue, t.finalizationDate);
-              // A consortium contract's member records on one row, every member named (UX audit Z5-11); a lone member
-              // record keeps „consorțiu cu …”.
-              const members = group.length > 1 ? group : null;
+              const realWords = t.valueHeld ? null : recordRealWords(value, t.finalizationDate);
               return (
-              <tr key={txRowKey(t, i)}>
+              <tr key={txRowKey(t)}>
                 <td className="c-date" title={t.src === "contract" ? "Data semnării" : "Data finalizării"}>{t.src === "contract" && !t.finalizationDate ? "Dată sursă improbabilă" : formatCalendarDate(t.finalizationDate)}</td>
                 <td className="c-src">
                   {/* Every mark of a row explains itself on hover or a tap (owner, 15 November 2026), never by a native title. */}
@@ -291,31 +295,14 @@ export default function TxTable({
                     {t.src === "contract" ? "contract" : "directă"}
                   </Term>
                 </td>
-                {members ? (
-                <td className="clip c-party" {...tip.bindClip(members.map((m) => titleName(m.partnerName)).join(" · "))}>
-                  <span className="tx-members">
-                    {members.map((m, k) => <span key={m.partnerId ?? k}>{m.partnerId
-                      ? <EntityName id={m.partnerId} role="supplier">{cleanName(m.partnerName)}</EntityName>
-                      : (m.partnerName ?? "—")}</span>)}
-                  </span>
-                </td>
-                ) : (
                 <td className="clip c-party" {...tip.bindClip(titleName(t.partnerName))}>
                   {t.partnerId ? (
-                    <Link prefetch={false} href={`/entitati/${t.partnerId}`}>{titleName(t.partnerName)}</Link>
+                    <EntityName id={t.partnerId} role={isAuth ? "supplier" : "authority"}>{cleanName(t.partnerName)}</EntityName>
                   ) : (
                     (t.partnerName ?? "—")
                   )}
-                  {isConsortium(t.nWinners) && (
-                    <span className="cons-line">
-                      {t.consortiumMembers
-                        ? consortiumPhraseParts(t.consortiumMembers.map((m) => ({ ...m, name: cleanName(m.name) })), t.nWinners).map((part, k) =>
-                            typeof part === "string" ? part : <EntityName key={k} id={part.id} role="supplier">{part.name}</EntityName>)
-                        : consortiumPhrase(t.consortiumOthers.map(titleName), t.nWinners)}
-                    </span>
-                  )}
+                  <CoWinners row={t} isAuth={isAuth} />
                 </td>
-                )}
                 <td className="clip c-cpv" {...tip.bindClip(t.cpvName ?? t.cpvCode)}>
                   {t.cpvName ?? t.cpvCode ?? "—"}
                   {/* What was bought, as SICAP publishes it (UX audit Z5-06): one line, whole on hover. */}
@@ -324,7 +311,7 @@ export default function TxTable({
                   {t.package && <Term tip hold="box" id="pachet-fara-detalii" className="package-tag sm">pachet</Term>}
                 </td>
                 {/* Struck through only when the value stays out of the totals (zero, or over 2 million lei); a suspect value that still counts is not. */}
-                <td className={`num c-val${t.valueSuspect ? " val-suspect" : ""}${t.valueSuspect && !(t.closingValue != null && t.closingValue > 0 && t.closingValue <= 2000000) ? " val-out" : ""}`}>
+                <td className={`num c-val${t.valueSuspect ? " val-suspect" : ""}${t.valueSuspect && !(value != null && value > 0 && value <= 2000000) ? " val-out" : ""}`}>
                   {/* The value and its warning together: on a phone's card they sit at the right of its first line (Z5-24). */}
                   <span className="c-val-main">
                   {/* A contract held out of the totals (owner, 26 November 2026): the icon, and the source's value struck through. */}
@@ -334,26 +321,20 @@ export default function TxTable({
                       it has bani (owner, 10 December 2026: one way everywhere, lib/sum-mode.ts). A value with a warning
                       of its own says it in that warning's explanation instead: never two triggers on one figure. */}
                   {realWords && !t.valueSuspect
-                    ? <RecordReal value={t.closingValue} date={t.finalizationDate} seap={<span title={exact}>{formatRonFull(t.closingValue)}</span>} shown={formatRonFull(t.closingValue)} exact={exact ?? null} />
-                    : <span title={exact} className={t.valueHeld ? "value-held-figure" : undefined}>{formatRonFull(t.closingValue)}</span>}
+                    ? <RecordReal value={value} date={t.finalizationDate} seap={<span title={exact}>{formatRonFull(value)}</span>} shown={formatRonFull(value)} exact={exact ?? null} />
+                    : <span title={exact} className={t.valueHeld ? "value-held-figure" : undefined}>{formatRonFull(value)}</span>}
                   {t.valueSuspect && (
                     <>{" "}<Term
                       tip
                       hold="box"
                       className="val-warn"
                       title="Valoare de verificat"
-                      text={`${t.estimatedValueRon ? `Estimat: ${formatRonFull(t.estimatedValueRon)}. ` : ""}${t.closingValue != null && t.closingValue > 2000000
+                      text={`${t.estimatedValueRon ? `Estimat: ${formatRonFull(t.estimatedValueRon)}. ` : ""}${value != null && value > 2000000
                         ? "Depășește plafonul analitic de 2 milioane lei și este exclusă din total. Verifică valoarea și unitatea de măsură în sursă."
                         : "Valoarea diferă de estimare de cel puțin 100 de ori. Dacă este pozitivă și de cel mult 2 milioane lei, rămâne inclusă în total. Verifică valoarea și unitatea de măsură în sursă."}${sumOn && realWords ? ` Ajustat la inflație: ${realWords}.` : ""}`}
                     ><span aria-hidden="true">⚠</span><span className="d-sr-only">valoare de verificat</span></Term></>
                   )}
                   </span>
-                  {isConsortium(t.nWinners) && (
-                    <Term tip hold="line" className="cons-line" title="Consorțiu" text={consortiumExplanation(t.nWinners, t.contractValueFull != null ? formatRonFull(t.contractValueFull) : null)}>
-                      {/* two lines in the narrow value column, never broken inside a piece (polish H3) */}
-                      {consortiumShareLines(t.nWinners, t.contractValueFull != null ? formatRon(t.contractValueFull) : null)?.map((piece) => <span key={piece} className="cons-piece">{piece}</span>)}
-                    </Term>
-                  )}
                   {(() => {
                     const kind = contractKindLabel(t.financialKind);
                     return kind ? <Term tip hold="line" className="cons-line kind-line" title={kind.text[0]!.toUpperCase() + kind.text.slice(1)} text={kind.title}>{kind.text}</Term> : null;
@@ -372,7 +353,7 @@ export default function TxTable({
                 <td className="c-links">
                   {/* The contract's number in the source is not shown here (owner, 19 November 2026; it was Complet's from 18
                       November): the row leads to the contract's page, which has it. */}
-                  {group.some((m) => republished.has(txRowKey(m, rows.indexOf(m)))) ? (
+                  {republished.has(txRowKey(t)) ? (
                     <Term tip hold="line" className="c-no c-dup" title="Apare și sub alt anunț" text="Același număr, aceeași dată, aceeași valoare și același partener apar și sub alt anunț de atribuire. Deschide detaliile ca să compari anunțurile.">
                       apare și sub alt anunț
                     </Term>
@@ -407,6 +388,34 @@ export default function TxTable({
       {stale && <FloatStatus>Se încarcă înregistrările…</FloatStatus>}
       <Pager page={page} pages={pages} busy={loading} onPage={goPage} label="Paginile înregistrărilor" />
     </div>
+  );
+}
+
+/**
+ * The other winners of a contract, in one line under the row's partner: „cu Y”, „cu Y și Z”, „cu Y și încă 3”, each
+ * name a link to its page, then the row's one explanation of whose the value is. The line never wraps, so a row's
+ * height does not depend on the names: a long name is cut with „…” (the count and the "?" always stay; entity.css),
+ * and the explanation lists every winner whole.
+ */
+function CoWinners({ row, isAuth }: { row: DaTx; isAuth: boolean }) {
+  const parts = coWinnerParts(row.coWinners.map((m) => ({ id: m.id, name: cleanName(m.name) })), row.nWinners);
+  if (!parts || row.nWinners == null) return null;
+  const others = row.coWinners.map((m) => titleName(m.name));
+  // An institution's row is the contract: all its winners. A firm's row names the others.
+  const explained = jointRecordTip(row.nWinners, isAuth ? [titleName(row.partnerName), ...others] : others, isAuth ? "all" : "others");
+  return (
+    <span className="tx-with">
+      {/* The pieces are spaced by the line's gap; the spaces between them are for a screen reader and a copy. */}
+      <span>cu</span>{" "}
+      {parts.named.map((m, k) => (
+        <Fragment key={m.id}>
+          {k > 0 && <><span>și</span>{" "}</>}
+          <EntityName id={m.id} role="supplier" className="tx-with-name">{m.name}</EntityName>{" "}
+        </Fragment>
+      ))}
+      {parts.more > 0 && <><span>{parts.named.length > 0 ? "și " : ""}{coWinnersMore(parts.more, parts.named.length > 0)}</span>{" "}</>}
+      <Term tip className="tx-with-tip" title={explained.title} text={explained.text} />
+    </span>
   );
 }
 

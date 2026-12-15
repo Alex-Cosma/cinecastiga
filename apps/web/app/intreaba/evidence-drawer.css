@@ -117,3 +117,24 @@
 
 /* Polish 20 Nov (H4): an explanation's trigger (Term) is underlined text, not one of the drawer's boxed buttons. */
 .evidence-drawer .term-trigger{border:0;border-radius:0;background:none}
+
+/* The other winners of a contract (owner, 15 December 2026): „cu Y și Z” in one line under the row's firm, as an
+   entity's records say them (entity.css .tx-with). It never wraps, so a row's height does not depend on the names:
+   a long name is cut with „…”, two names give way together, and „cu”, „și încă 3” and the "?" always stay. */
+.evidence-drawer .ev-with{display:flex;align-items:baseline;gap:0 .3em;min-width:0;margin-top:2px;font-size:12px;line-height:1.4;color:var(--ev-muted);white-space:nowrap}
+.evidence-drawer .ev-with>*{flex:none}
+.evidence-drawer .ev-with>.ev-with-name{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;text-decoration:none}
+.evidence-drawer .ev-with>a.ev-with-name:hover{text-decoration:underline}
+/* The "?" keeps its 24 px target without making the line taller than its text. */
+.evidence-drawer .ev-with>.ev-with-tip{align-self:center;margin:-4px 0 -4px -2px}
+@media(max-width:760px){.evidence-drawer .ev-with{font-size:13px;margin-top:0}}
+/* On a phone a name is a 44 px target, as the row's firm above it. */
+@media(max-width:600px){.evidence-drawer .ev-with{min-height:44px}.evidence-drawer .ev-with>a.ev-with-name{padding-block:13px}}
+.evidence-drawer .ev-with-tip>.term-trigger{padding:0}
+/* The selected firms' part beside the sum (drawer-text.ts selectionShare): it may wrap, its figure and its mark not;
+   the mark is dotted words, not one of the drawer's boxed buttons. */
+.evidence-drawer .ev-summary-line>span>.ev-summary-share{white-space:normal;color:var(--ink2)}
+.evidence-drawer .ev-summary-share>strong,.evidence-drawer .ev-summary-share>.term{white-space:nowrap}
+.evidence-drawer .ev-summary-share .term-trigger{padding:0;font:inherit;color:inherit}
+/* The line's spans are inline at the line's size (above): the mark's "?" keeps its own round box. */
+.evidence-drawer .ev-source-summary .ev-summary-share .term-mark{display:inline-grid;margin-left:.35em;font-size:.78em}

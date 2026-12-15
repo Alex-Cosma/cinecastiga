@@ -68,7 +68,7 @@ function headOf(data: RadiografieSourcesData): Head {
   if (data.pattern) {
     const p = data.pattern;
     const members = joinWords(p.members.map((m) => <EntityName key={m.id} id={m.id} role="supplier">{cleanName(m.name)}</EntityName>));
-    const who = p.kind === "consortiu" ? <>a contractat de fiecare dată cu asocierea {members}</>
+    const who = p.kind === "consortiu" ? <>a contractat de fiecare dată cu {members}, împreună</>
       : p.kind === "maturare" ? <>· câștigătorul: {members}</>
       : p.kind === "impartire" ? <>· loturile, câștigate de {members}</>
       : <>· câștigătorii: {members}</>;

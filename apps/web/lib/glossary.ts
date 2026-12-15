@@ -30,7 +30,7 @@ export const GLOSSARY = {
   },
   "valoare-inregistrata": {
     title: "Valoare înregistrată, nu plată",
-    text: "Arătăm valori calculate pornind de la suma din sursă a contractului sau a ofertei acceptate, de exemplu convertite în lei sau împărțite egal între membrii unui consorțiu. O ofertă acceptată sau un contract semnat nu dovedește că banii au fost plătiți.",
+    text: "Arătăm valori calculate pornind de la suma din sursă a contractului sau a ofertei acceptate, de exemplu convertite în lei. O ofertă acceptată sau un contract semnat nu dovedește că banii au fost plătiți.",
   },
   semnal: {
     title: "Semnal",
@@ -40,22 +40,26 @@ export const GLOSSARY = {
     title: "Subiect (cod CPV)",
     text: "Categoria oficială a ce s-a cumpărat, din nomenclatorul european CPV, de exemplu „Iluminat stradal” (34993000). Codul îl alege instituția, așa că uneori e prea general sau nepotrivit.",
   },
+  // Contracts with several winners (owner, 15 December 2026; lib/consortium.ts has the short forms, /metodologie
+  // #mai-multi-castigatori the rule). The source says neither each winner's part nor whether they tendered together,
+  // so the site says „cu alți câștigători”, never a word for an association. The three ids below („consortiu”,
+  // „in-asociere”, „inregistrari-consortiu”) are older than this wording and are kept because other files refer to them.
   consortiu: {
-    title: "Consorțiu",
-    text: "Mai multe firme care câștigă împreună același contract. În lipsa cotelor reale, valoarea unui consorțiu este împărțită egal între membri. Cotele însumate refac valoarea contractului; nu dovedesc venitul încasat de fiecare firmă.",
+    title: "Contract cu mai mulți câștigători",
+    text: "O înregistrare arată valoarea întreagă a contractului și pe ceilalți câștigători: SEAP nu publică partea fiecăruia. Când o sumă se împarte între firme, se împarte egal: o estimare, marcată „estimat”. Mai mulți câștigători nu înseamnă mereu o asociere.",
   },
-  // Întreabă says it in the kit's words (kit §4 "Asocieri"); the rest of the site keeps "consorțiu".
+  // A firm's own total: its two parts and why firms' totals are not added up.
   "in-asociere": {
-    title: "În asociere",
-    text: "Mai multe firme care câștigă împreună același contract. În lipsa cotelor reale, valoarea contractului este împărțită egal între ele. Cotele însumate refac valoarea contractului; nu dovedesc venitul încasat de fiecare firmă.",
+    title: "Cu alți câștigători",
+    text: "Totalul unei firme are două părți: ce a câștigat singură (achiziții directe și contracte cu un singur câștigător) și ce a câștigat cu alți câștigători, la valoarea întreagă a contractelor. SEAP nu publică partea fiecăruia. Totalurile firmelor nu se adună între ele: același contract apare la fiecare câștigător al lui.",
   },
   "inregistrare-contract-furnizor": {
     title: "Înregistrare contract–furnizor",
-    text: "Un rând pentru fiecare firmă câștigătoare a unui contract. Un contract cu 3 câștigători apare pe 3 rânduri, cu valoarea împărțită între ei, așa că numărul de rânduri poate fi mai mare decât numărul de contracte.",
+    text: "Un rând pentru fiecare firmă câștigătoare a unui contract. Un contract cu 3 câștigători apare pe 3 rânduri, așa că rândurile pot fi mai multe decât contractele; în totalul țării, valoarea lui intră o singură dată.",
   },
   "selectie-precisa": {
     title: "Selecție precisă",
-    text: "Condițiile de aici se adaugă celor de mai sus, iar răspunsul, sursele și exportul folosesc aceeași selecție. O excludere păstrează înregistrările cu identitate sau categorie necunoscută. La un contract cu mai mulți câștigători, valoarea este cota alocată fiecărui furnizor, nu valoarea integrală.",
+    text: "Condițiile de aici se adaugă celor de mai sus, iar răspunsul, sursele și exportul folosesc aceeași selecție. O excludere păstrează înregistrările cu identitate sau categorie necunoscută.",
   },
   "sediul-institutiei": {
     title: "Județul de pe hartă",
@@ -95,7 +99,7 @@ export const GLOSSARY = {
   },
   "ted-tari": {
     title: "Țara câștigătorului",
-    text: "Numărul de rezultate cu cel puțin un câștigător din țara indicată. Consorțiile multinaționale apar la fiecare țară relevantă; țările nu se însumează.",
+    text: "Numărul de rezultate cu cel puțin un câștigător din țara indicată. Un rezultat cu câștigători din mai multe țări apare la fiecare dintre ele; țările nu se însumează.",
   },
   "ted-fara-potrivire": {
     title: "Fără potrivire SEAP",
@@ -135,7 +139,7 @@ export const GLOSSARY = {
   },
   "valoare-minima-alerta": {
     title: "Valoarea minimă",
-    text: "0 include toate valorile. La corecții folosim valoarea mai mare dintre cele două versiuni. Schimbările de metodologie rămân separate.",
+    text: "0 include toate valorile; la un contract cu mai mulți câștigători se aplică valorii întregi. La corecții folosim valoarea mai mare dintre cele două versiuni. Schimbările de metodologie rămân separate.",
   },
   // Detail pages: entity, contract, award notice, direct acquisition, documents, radiografie, comparisons.
   "semnale-numarare": {
@@ -176,7 +180,7 @@ export const GLOSSARY = {
   },
   "dependenta-firma": {
     title: "Partea instituției",
-    text: "Cât din valoarea contractelor publice înregistrate ale firmei (achiziții directe și cote din contracte) vine de la această instituție. Nu e venitul firmei: clienții privați lipsesc, iar plafoanele acordurilor-cadru nu intră.",
+    text: "Cât din valoarea achizițiilor publice înregistrate ale firmei (achiziții directe și contracte din proceduri) e de la această instituție. Nu e venitul firmei: clienții privați lipsesc, iar plafoanele acordurilor-cadru nu intră.",
   },
   "estimare-ted": {
     title: "Estimarea din TED",
@@ -204,7 +208,7 @@ export const GLOSSARY = {
   },
   "grafic-dependenta": {
     title: "Graficul relației",
-    text: "Procentul de pe axa verticală arată cât din tot ce a câștigat firma, contracte și achiziții directe, vine de la această autoritate; un procent mare nu exclude clienți privați. Mărimea cercului arată valoarea alocată. Ctrl/⌘ + scroll mărește graficul, tragerea îl deplasează, un clic deschide detaliile.",
+    text: "Procentul de pe axa verticală arată cât din tot ce a câștigat firma, contracte și achiziții directe, vine de la această autoritate; un procent mare nu exclude clienți privați. Mărimea cercului arată valoarea firmei la această autoritate, cu părți estimate la contractele cu mai mulți câștigători. Ctrl/⌘ + scroll mărește graficul, tragerea îl deplasează, un clic deschide detaliile.",
   },
   "interval-detectat": {
     title: "Banda aurie",
@@ -326,7 +330,7 @@ export const GLOSSARY = {
   // F3's common selection (plan §8; S4 review: their (?) texts lived inline in „Din care”, the windows and the breakdown).
   "marimea-achizitiei": {
     title: "Mărimea achiziției",
-    text: "Valoarea întregului contract sau a achiziției directe, nu cota fiecărui câștigător. Limita de jos intră în plajă, cea de sus nu. Plajele nu sunt praguri legale.",
+    text: "Valoarea întregului contract sau a achiziției directe, oricâți câștigători are. Limita de jos intră în plajă, cea de sus nu. Plajele nu sunt praguri legale.",
   },
   procedura: {
     title: "Procedura",
@@ -350,8 +354,8 @@ export const GLOSSARY = {
     text: "Instituția a trecut în SEAP un singur „pachet”. Nu se vede ce produse conține și la ce preț. Lista se poate cere instituției, prin Legea 544/2001.",
   },
   "inregistrari-consortiu": {
-    title: "În asociere",
-    text: "La un contract cu mai mulți câștigători, câte o înregistrare pe câștigător, cu cota lui egală. De aceea înregistrările pot fi mai multe decât contractele.",
+    title: "Mai mulți câștigători",
+    text: "Un contract cu mai mulți câștigători are câte o înregistrare pentru fiecare dintre ei. De aceea înregistrările pot fi mai multe decât contractele.",
   },
   // Ask's ranking (F5, final table §3.3, §3.6, §3.7; kit §4): the ranked winners' chips, each a lead, never a signal.
   "firme-noi": {
@@ -377,7 +381,7 @@ export const GLOSSARY = {
   },
   "diferenta-locul-doi": {
     title: "Diferența față de locul 2",
-    text: "O parte din valoare vine din contracte în asociere, împărțite în cote egale; diferența depinde de această convenție. Valoarea e înregistrată, nu plătită.",
+    text: "O parte din valoare vine din contracte câștigate cu alți câștigători, socotite la valoarea lor întreagă; același contract poate apărea și la locul 2. Valoarea e înregistrată, nu plătită.",
   },
   "cumparator-societate": {
     title: "Nume de societate sau asociație",

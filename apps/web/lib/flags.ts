@@ -174,7 +174,7 @@ export const FLAG_META: Record<string, FlagMeta> = {
     rationale:
       "O singură ofertă primită justifică verificarea accesului la procedură, a cerințelor și a pieței furnizorilor; nu identifică singură cauza concurenței reduse.",
     caveat:
-      `Numărul de oferte nu este numărul membrilor unui consorțiu. Un lot cu o ofertă nu descrie toate loturile anunțului. Valoarea afișată este a anunțului sau, când aceasta lipsește, a contractelor citate; contractele citate pot însuma mai mult decât valoarea anunțului. Numerele lipsă, contradictorii și asocierile ambigue rămân necunoscute. Piețele de nișă pot avea legitim o singură ofertă. ${AWARD_COUNTING_CAVEAT}`,
+      `Numărul de oferte nu este numărul firmelor câștigătoare. Un lot cu o ofertă nu descrie toate loturile anunțului. Valoarea afișată este a anunțului sau, când aceasta lipsește, a contractelor citate; contractele citate pot însuma mai mult decât valoarea anunțului. Numerele lipsă, contradictorii și asocierile ambigue rămân necunoscute. Piețele de nișă pot avea legitim o singură ofertă. ${AWARD_COUNTING_CAVEAT}`,
   },
   award_calloffs_over_ceiling: {
     code: "award_calloffs_over_ceiling",
@@ -199,7 +199,7 @@ export const FLAG_META: Record<string, FlagMeta> = {
     rationale:
       "Merită verificate numărul ofertelor, accesul altor furnizori la proceduri și explicațiile pentru atribuiri repetate.",
     caveat:
-      "Specializarea, un monopol sau un proiect mare pot explica această concentrare. Pentru consorții, cotele sunt estimate prin împărțire egală. Perioada și golurile arhivei pot influența ponderea.",
+      "Specializarea, un monopol sau un proiect mare pot explica această concentrare. La contractele cu mai mulți câștigători, partea fiecăruia e estimată prin împărțire egală. Perioada și golurile arhivei pot influența ponderea.",
   },
   award_dependence: {
     code: "award_dependence",
@@ -211,7 +211,7 @@ export const FLAG_META: Record<string, FlagMeta> = {
     rationale:
       "Merită verificate istoricul atribuirilor, concurența la proceduri și specializarea furnizorului.",
     caveat:
-      "Ponderea privește contractele din arhiva disponibilă, nu veniturile totale sau încasările firmei. Un proiect mare poate explica rezultatul. Pentru consorții, cotele sunt estimate prin împărțire egală.",
+      "Ponderea privește contractele din arhiva disponibilă, nu veniturile totale sau încasările firmei. Un proiect mare poate explica rezultatul. La contractele cu mai mulți câștigători, partea fiecăruia e estimată prin împărțire egală.",
   },
   fin_tiny_staff: {
     code: "fin_tiny_staff",
@@ -249,7 +249,7 @@ export const FLAG_META: Record<string, FlagMeta> = {
     rationale:
       "Merită comparate durata contractelor, execuția și veniturile raportate. Raportul ajută la alegerea documentelor de verificat, dar nu măsoară ponderea încasărilor de la stat.",
     caveat:
-      "Compară valori contractate cu cifra de afaceri, nu încasări cu venituri. Contractele multianuale pot duce raportul peste 100%; plafoanele acordurilor-cadru sunt excluse. Cotele consorțiilor sunt estimate; unele sectoare au predominant clienți publici.",
+      "Compară valori contractate cu cifra de afaceri, nu încasări cu venituri. Contractele multianuale pot duce raportul peste 100%; plafoanele acordurilor-cadru sunt excluse. La contractele cu mai mulți câștigători, partea fiecăruia e estimată; unele sectoare au predominant clienți publici.",
   },
   net_shared_admin: {
     code: "net_shared_admin",

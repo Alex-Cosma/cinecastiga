@@ -66,9 +66,13 @@ export function generalTag(code: string, parent: string | null | undefined): Row
  * its share said, on the group and the level as SEAP states them (`group`, `total`: the source's), as every threshold
  * is, so the same groups carry it in both readings; the tip says the record's SEAP value without „din domeniu”, which
  * beside the adjusted sum of the domain would contradict it (owner, 10 December 2026).
+ * The record is a contract at its whole value (owner, 15 December 2026). Where the selection keeps only some of a
+ * contract's winners (firms by seat or size: `parts`, facet-parts.ts sumsHoldParts) the group holds their parts and
+ * the contract can be larger than the group: no share can be said of it then, so there is no tag.
  */
-export function largestTag(group: Pick<BreakdownGroup, "value" | "max" | "maxSrc">, total: number, adjusted = false): RowFact | null {
+export function largestTag(group: Pick<BreakdownGroup, "value" | "max" | "maxSrc">, total: number, adjusted = false, parts = false): RowFact | null {
   if (!group.max || !group.maxSrc || total <= 0 || group.value / total < 0.1 || group.max / group.value < 0.5) return null;
+  if (parts || group.max > group.value + 0.005) return null;
   const record = adjusted
     ? `Cea mai mare înregistrare: ${formatRon(group.max)}. `
     : `Cea mai mare înregistrare: ${formatRon(group.max)}, ${formatShare(group.max / group.value)} din domeniu. `;

@@ -67,20 +67,27 @@ async function load(q: DbSql) {
   forgetMartColumns();
 }
 
-/** Today's condition on the drawer's rows of a selection: its records' keys in the drawer's default order, count and value. */
+/**
+ * Today's condition on the drawer's rows of a selection: its records' keys in the drawer's default order, count and
+ * value. A contract with several winners is one record at its whole value (owner, 15 December 2026): of its rows the
+ * text finds, the winner with the smallest id (`distinct on`), so a search of either winner's name finds the contract.
+ */
 type Fragment = ReturnType<DbSql>;
 async function today(q: DbSql, where: Fragment, search: string) {
   const rows = await q`
-    select d.src, d.ref_id::text ref, d.supplier_id::text supplier, d.closing_value::text v from (
-      select sicap_da_id ref_id, da_code, authority_id, authority_name, supplier_id, supplier_name, county, cpv_code, cpv_name, closing_value, finalization_date, 'da'::text src
-      from marts.da_transactions
-      union all
-      select contract_id, contract_no, authority_id, authority_name, supplier_id, supplier_name, county, cpv_code, cpv_name, closing_value, finalization_date, 'contracts'
-      from marts.contract_transactions
-    ) d
-    where d.closing_value > 0 and (d.src = 'contracts' or d.closing_value <= 2000000) and ${where}
-      and strpos(lower(unaccent(concat_ws(' ', d.da_code, d.authority_name, d.supplier_name, d.cpv_name, d.cpv_code, d.county, d.ref_id::text))), ${fold(search)}) > 0
-    order by d.ref_id desc, d.src, d.ref_id, d.supplier_id nulls first
+    select f.src, f.ref, f.supplier, f.v from (
+      select distinct on (d.src, d.ref_id) d.src, d.ref_id, d.ref_id::text ref, d.supplier_id, d.supplier_id::text supplier, coalesce(d.whole, d.closing_value)::text v from (
+        select sicap_da_id ref_id, da_code, authority_id, authority_name, supplier_id, supplier_name, county, cpv_code, cpv_name, closing_value, finalization_date, 'da'::text src, null::numeric whole
+        from marts.da_transactions
+        union all
+        select contract_id, contract_no, authority_id, authority_name, supplier_id, supplier_name, county, cpv_code, cpv_name, closing_value, finalization_date, 'contracts', contract_value_full
+        from marts.contract_transactions
+      ) d
+      where d.closing_value > 0 and (d.src = 'contracts' or d.closing_value <= 2000000) and ${where}
+        and strpos(lower(unaccent(concat_ws(' ', d.da_code, d.authority_name, d.supplier_name, d.cpv_name, d.cpv_code, d.county, d.ref_id::text))), ${fold(search)}) > 0
+      order by d.src, d.ref_id, d.supplier_id nulls first
+    ) f
+    order by f.ref_id desc, f.src, f.ref_id, f.supplier_id nulls first
   ` as unknown as { src: string; ref: string; supplier: string | null; v: string }[];
   return { keys: rows.map((r) => `${r.src}:${r.ref}:${r.supplier ?? "-"}`), count: rows.length, value: rows.reduce((n, r) => n + Number(r.v), 0) };
 }
@@ -96,7 +103,8 @@ const trendAll: AskSpec = { block: "trend", measure: "value", dim: "supplier", f
 const ranking: AskSpec = { block: "table", measure: "value", dim: "supplier", filters: { yearFrom: 2024, yearTo: 2025 } };
 
 describe.runIf(Boolean(connection))("„Caută în surse” by names first (dedicated rollback fixture)", () => {
-  it("finds today's records, totals and page on a national trend's „Toate” and a national ranking, before and after the build", async () => {
+  // 186 lists read, each with its own reference query: more than the default five seconds on a busy machine.
+  it("finds today's records, totals and page on a national trend's „Toate” and a national ranking, before and after the build", { timeout: 120_000 }, async () => {
     await withAskFixture(connection!.sql, "pre_trend_search", load, async (q) => {
       // Before the nightly build, after it, then with the stored text (S6): the same records every time.
       for (const stage of ["before", "built", "stored"] as const) {

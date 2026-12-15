@@ -169,8 +169,8 @@ describe.runIf(Boolean(connection))("F3-rows: the evolution's options, „Din ca
       const live = new Map<string, Extract<BlockData, { block: "timeseries" }>>();
       for (const c of SERIES) live.set(c.name, await points(q, c.spec));
       const years = live.get("years")!.series;
-      // 2024: five DAs and three contract rows; 2025: eight DAs (one above the ceiling and a zero left out) and four contracts.
-      expect(years.map((p) => [p.year, cents(p.value), p.count])).toEqual([[2024, 1360133.43, 8], [2025, 7221371.99, 12]]);
+      // 2024: five DAs and two contracts (one of two winners, a record counted once); 2025: eight DAs (one above the ceiling and a zero left out) and four contracts.
+      expect(years.map((p) => [p.year, cents(p.value), p.count])).toEqual([[2024, 1360133.43, 7], [2025, 7221371.99, 12]]);
       // A split's parts add up to the bar it splits, and each channel is the channel's own evolution.
       const byYear = new Map(years.map((p) => [p.year, p]));
       for (const name of ["by channel", "by domain"]) for (const p of live.get(name)!.series) {
@@ -236,7 +236,7 @@ describe.runIf(Boolean(connection))("F3-rows: the evolution's options, „Din ca
       const largest = async (filters: string) => Object.fromEntries((await q.unsafe(`
         select k, max(v)::text v from (
           select substr(finalization_date, 1, 4) k, closing_value v from marts.da_transactions where closing_value > 0 and closing_value <= 2000000 ${filters}
-          union all select substr(finalization_date, 1, 4), closing_value from marts.contract_transactions where closing_value > 0 ${filters}
+          union all select substr(finalization_date, 1, 4), coalesce(contract_value_full, closing_value) from marts.contract_transactions where closing_value > 0 ${filters}
         ) x where k between '2024' and '2025' group by 1`) as unknown as { k: string; v: string }[]).map((r) => [r.k, Number(r.v)]));
       const barsCluj = barsOf(await barFacts(q, series({ ...Y, county: "Cluj" })));
       expect(Object.fromEntries(Object.entries(barsCluj.max!).map(([k, m]) => [k, m.value]))).toEqual(await largest("and county = 'Cluj'"));
@@ -282,8 +282,8 @@ describe.runIf(Boolean(connection))("F3-rows: the evolution's options, „Din ca
       await expectMix(q, draft, mixNational);
       expect([mixNational.total.n, cents(mixNational.total.value_ron)]).toEqual([whole.n, whole.value]);
       expect(mixNational.kind.map((r) => r.value)).toEqual(["lucrari", "produse", "servicii", "none"]);
-      // The offers of the contracts: one (201, 206), several (the two winners of 202, and 205), unknown (203, 204).
-      expect(mixNational.offers!.rows.map((r) => [r.value, r.n])).toEqual([["one", 2], ["several", 3], ["unknown", 2]]);
+      // The offers of the contracts: one (201, 206), several (202, one record though it has two winners, and 205), unknown (203, 204).
+      expect(mixNational.offers!.rows.map((r) => [r.value, r.n])).toEqual([["one", 2], ["several", 2], ["unknown", 2]]);
       // Of firms of a size: from agg_mix_employees, the county's the same as live, the country's each row its answer and
       // sources; a range off the kit's bands still waits.
       expect(strip(mixOf(await mixFacts(q, clujBand)))).toEqual(strip(mixClujBand));
@@ -295,8 +295,9 @@ describe.runIf(Boolean(connection))("F3-rows: the evolution's options, „Din ca
       // The totals by a size of the ranges, a procedure, the single bidder: from agg_national_mix now (the marts emptied
       // change none of them), the live ones.
       await q.unsafe("savepoint mixed_only");
+      // (The rows of contracts with several winners stay: a count of records reads them to count each contract once.)
       await q`delete from marts.da_transactions`;
-      await q`delete from marts.contract_transactions`;
+      await q`delete from marts.contract_transactions where n_winners = 1`;
       for (const [i, spec] of MIXED.entries()) expect([i, await total(q, spec)]).toEqual([i, mixedLive[i]]);
       await q.unsafe("rollback to savepoint mixed_only");
       // A size typed in (not the ranges of the rollup) is read live, the same as the answer.
@@ -306,6 +307,7 @@ describe.runIf(Boolean(connection))("F3-rows: the evolution's options, „Din ca
       expect(barsRolled.max).toEqual(barsCluj.max);
       // Nationally now: each year's largest record and its channel.
       const national = barsOf(await barFacts(q, series()));
+      // (The largest record is a contract's whole value: 2024's is the contract of two winners, 1,200,000.)
       expect(Object.fromEntries(Object.entries(national.max!).filter(([k]) => k >= "2024").map(([k, m]) => [k, m.value]))).toEqual(await largest(""));
       expect(national.max!["2025"]).toEqual({ value: 3000000, src: "contracts" });
       await checkRanking(await answer(q, { block: "table", dim: "supplier", measure: "value", topN: 10, filters: { ...Y, ...band } }), "rollups");

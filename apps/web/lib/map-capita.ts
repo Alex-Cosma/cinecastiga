@@ -370,7 +370,17 @@ export async function getMapUat(s: MapSelection, siruta: number): Promise<MapUat
   const countyArea = countyAreas(data, s).find((a) => a.key === unit.county) ?? null;
   const members = data.institutions.map((inst, i) => (counted(inst, s) && inst.level === "local" && inst.siruta === siruta ? i : -1)).filter((i) => i >= 0);
   const mine = new Set(members);
-  const own = data.rows.filter((r) => mine.has(r.a));
+  const ids = members.map((i) => data.institutions[i]!.id);
+  // The panel's numbers of records count a contract once (owner, 15 December 2026): the stored rows count a contract
+  // with several winners once per winner, so the UAT's own contracts are counted again here, a keyed read of a few
+  // institutions, by the stored rows' year and division. The sums stay the stored ones.
+  const once = ids.length ? (await sql`
+    select authority_id::text a, substr(finalization_date, 1, 4) y, substr(cpv_code, 1, 2) c, count(distinct contract_id)::float8 n
+    from marts.contract_transactions where authority_id = any(${sql.array(ids)}::bigint[]) and closing_value > 0 group by 1, 2, 3
+  `) as unknown as { a: string; y: string | null; c: string | null; n: number }[] : [];
+  const contractsOnce = new Map(once.map((r) => [`${r.a}|${r.y}|${r.c}`, r.n]));
+  const own = data.rows.filter((r) => mine.has(r.a))
+    .map((r) => (r.src === "contracts" ? { ...r, n: contractsOnce.get(`${data.institutions[r.a]!.id}|${r.y}|${r.c}`) ?? r.n } : r));
   const yearsSet = s.years === "all" ? null : new Set(s.years), cpvSet = s.cpv === "all" ? null : new Set(s.cpv);
   const population = UNIT_POPULATION.get(siruta) ?? null;
   // Every year with rows anywhere in the kind, so a year without purchases shows as one.
@@ -391,7 +401,6 @@ export async function getMapUat(s: MapSelection, siruta: number): Promise<MapUat
       c.value += r.v; c.records += r.n;
     }
   }
-  const ids = members.map((i) => data.institutions[i]!.id);
   const named = ids.length ? (await sql`select id::text id, name_display name from core.entities where id = any(${sql.array(ids)}::bigint[])`) as unknown as { id: string; name: string }[] : [];
   const valueOf = (i: number) => own.filter((r) => r.a === i && rowSelected(r, s, yearsSet, cpvSet)).reduce((a, r) => a + r.v, 0);
   const listed = (keep: (i: number) => boolean) => members.filter(keep)
@@ -403,16 +412,18 @@ export async function getMapUat(s: MapSelection, siruta: number): Promise<MapUat
   // At the base year's prices the largest suppliers are those of the adjusted sums: each record by its year's factor.
   const supplierValue = s.adjusted ? sql`x.v * ${priceFactorSql(sql, sql`substr(x.d, 1, 4)`)}` : sql`x.v`;
   const suppliers = ids.length ? (await sql`
-    select x.supplier_id::text id, e.name_display name, sum(${supplierValue})::float8 value, count(*)::int records from (
-      select supplier_id, closing_value v, finalization_date d, cpv_code c from marts.da_transactions
+    select x.supplier_id::text id, e.name_display name, sum(${supplierValue})::float8 value, count(*)::int records, bool_or(x.j) estimated from (
+      select supplier_id, closing_value v, finalization_date d, cpv_code c, false j from marts.da_transactions
         where authority_id = any(${sql.array(ids)}::bigint[]) and closing_value > 0 and closing_value <= 2000000 and supplier_id is not null and ${s.dataset !== "contracts"}
       union all
-      select supplier_id, closing_value, finalization_date, cpv_code from marts.contract_transactions
+      -- The firms of a UAT divide its total, so a contract with several winners stays split equally between them, and
+      -- a firm whose sum includes such a share says it is an estimate (j).
+      select supplier_id, closing_value, finalization_date, cpv_code, n_winners > 1 from marts.contract_transactions
         where authority_id = any(${sql.array(ids)}::bigint[]) and closing_value > 0 and supplier_id is not null and ${s.dataset !== "da"}
     ) x join core.entities e on e.id = x.supplier_id
     where ${yearsSet ? sql`substr(x.d, 1, 4) = any(${sql.array([...yearsSet])}::text[])` : sql`true`}
       and ${cpvSet ? sql`substr(x.c, 1, 2) = any(${sql.array([...cpvSet])}::text[])` : sql`true`}
-    group by 1, 2 order by value desc limit 5`) as unknown as { id: string; name: string; value: number; records: number }[] : [];
+    group by 1, 2 order by value desc limit 5`) as unknown as { id: string; name: string; value: number; records: number; estimated: boolean }[] : [];
   return {
     selection: s,
     county: { key: unit.county, name: county.name, perCapita: countyArea?.perCapita ?? null, hallsPerCapita: townHallsPerCapita(data, s, unit.county) },

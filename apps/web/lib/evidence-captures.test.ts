@@ -3,7 +3,8 @@ import { mkdtemp,writeFile,rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { validateCaptureRequest,freezeRow,contractSnapshot } from "./evidence-capture-input";
+import { validateCaptureRequest,freezeRow,contractSnapshot,contractRecords } from "./evidence-capture-input";
+import { captureRowBasis,otherWinnerNames } from "./evidence-captures-shared";
 import { patternBinding,sameRadiografiePattern } from "./radiografie-evidence";
 import { csvCell } from "./evidence-bundle";
 import { crc32,zip64,textChunks } from "./evidence-zip";
@@ -24,7 +25,8 @@ describe("frozen evidence trust boundary",()=>{
   });
   it("keeps the complete consortium amount separate from every supplier share",()=>{
     const snapshot=contractSnapshot("100.01","RON",[{...row,src:"contracts",valueExact:"50.005",contractValueFull:"100.01",nWinners:2},{...row,supplierId:"3",supplier:"T",src:"contracts",valueExact:"50.005",contractValueFull:"100.01",nWinners:2}],"Contract");
-    expect(snapshot.valueRon).toBe("100.01");expect(snapshot.suppliers.map(s=>s.shareExact)).toEqual(["50.005","50.005"]);
+    // The winners are named; no part of the value is given to each (the source publishes none).
+    expect(snapshot.valueRon).toBe("100.01");expect(snapshot.suppliers).toEqual([{id:"2",name:"S"},{id:"3",name:"T"}]);
     expect(contractSnapshot("100.01","EUR",[],null).valueRon).toBeNull();
   });
   it("uses a canonical server descriptor and ignores a client-supplied binding",()=>{
@@ -55,4 +57,27 @@ it("streams a standards-readable ZIP64 with correct CRC and UTF-8 data",async()=
     const unsafe=async function*(){yield{name:"../escape",data:textChunks("no")};};
     await expect((async()=>{for await(const _ of zip64(unsafe())){}})()).rejects.toThrow("Unsafe ZIP path");
   }finally{await rm(directory,{recursive:true,force:true});}
+});
+// Owner, 15 December 2026: a new capture keeps a contract once, at its whole value, with its winners named.
+describe("a contract's kept record",()=>{
+  const winner=(supplierId:string,supplier:string):DrillRow=>({...row,src:"contracts",refId:"900",supplierId,supplier,valueExact:"50.005",contractValueFull:"100.01",nWinners:2} as DrillRow);
+  it("is one row for all its winners, at the contract's value, the first winner by name naming it",()=>{
+    const records=contractRecords([winner("3","T"),winner("2","S"),{...winner("9","Z"),refId:"901",valueExact:"7",contractValueFull:"7",nWinners:1} as DrillRow]);
+    expect(records).toHaveLength(2);
+    expect(records[0]).toMatchObject({refId:"900",valueExact:"100.01",contractValueFull:"100.01",nWinners:2,valueBasis:"contract",supplierId:"2",supplier:"S",winners:[{id:"2",name:"S"},{id:"3",name:"T"}]});
+    expect(records[1]).toMatchObject({refId:"901",valueExact:"7",valueBasis:"contract"});
+    expect(records[1]).not.toHaveProperty("winners");
+    expect(otherWinnerNames(records[0]!)).toEqual(["T"]);
+  });
+  it("names the others of a watch's row too, which lists the winners by identity and the first as its own",()=>{
+    expect(otherWinnerNames({supplierId:"2",supplier:"S",winners:[{name:"S",identity:"cui:1"},{name:"T",identity:"cui:2"}],winnerIds:["2","3"]})).toEqual(["T"]);
+    expect(otherWinnerNames({supplierId:"2",supplier:"S"})).toEqual([]);
+  });
+  it("is read on the basis its capture states: a capture kept before states none and holds shares",()=>{
+    expect(captureRowBasis({version:"frozen-evidence-1"})).toBe("share");
+    expect(captureRowBasis(null)).toBe("share");
+    expect(captureRowBasis({version:"frozen-evidence-2",rowBasis:"share"})).toBe("share");
+    expect(captureRowBasis({version:"frozen-evidence-2",rowBasis:"contract"})).toBe("contract");
+    expect(captureRowBasis({version:"monitoring-2",rowBasis:"contract"})).toBe("contract");
+  });
 });

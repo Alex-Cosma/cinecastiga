@@ -63,13 +63,16 @@ export async function nationalTotals(sql: DbSql, role: "authority" | "supplier")
 /**
  * The podium of a ranking's first rows: places 1–3 and the denominator of „% din total”. Under a band of
  * CÂȘTIGĂTORII the denominator is the band's (owner decision entity_card 4, plan §9 F6c) and the selection's totals
- * stay beside it; elsewhere the selection's. Null totals say nothing of a share.
+ * stay beside it; elsewhere the selection's. Null totals say nothing of a share. A row of a ranking of firms is the
+ * firm's own total and keeps its second part (`joint`); the totals stay the selection's sums of shares.
  */
 export function podiumOf(rows: readonly PodiumPlace[], totals: RankingTotalsInput | null | undefined, group: RankingTotalsInput | null | undefined): Podium {
   const total = group ?? totals ?? null;
   return {
     version: PODIUM_VERSION,
-    places: rows.slice(0, PODIUM_PLACES).map((row) => ({ entityId: row.entityId, name: row.name, county: row.county, value: row.value, count: row.count })),
+    places: rows.slice(0, PODIUM_PLACES).map((row) => ({
+      entityId: row.entityId, name: row.name, county: row.county, value: row.value, count: row.count, ...(row.joint !== undefined ? { joint: row.joint } : {}),
+    })),
     total: total ? { value: total.value, count: total.count, entities: total.entities } : null,
     ...(group && totals ? { selection: { value: totals.value, count: totals.count, entities: totals.entities } } : {}),
   };
@@ -165,6 +168,8 @@ export async function riskRankingOf(sql: DbSql, o: { where: Fragment; county: Fr
 
 export interface PodiumFactRows {
   id: string; joint: string; largest: string | null; largest_src: "da" | "contracts" | null;
+  /** A firm's largest record by its share of the contract (PodiumFact.largestShare); not read for institutions. */
+  largest_share?: string | null;
 }
 export interface PodiumProfileRows {
   id: string; employees: number | null; employees_year: number | null; first_activity: string | null;
@@ -174,14 +179,19 @@ export interface PodiumProfileRows {
 export function podiumFactsOf(records: readonly PodiumFactRows[], profiles: readonly PodiumProfileRows[], ids: readonly string[]): PodiumFact[] {
   return ids.map((id) => {
     const channels = records.filter((row) => row.id === id);
-    const largest = channels
-      .filter((row) => row.largest !== null && row.largest_src !== null)
-      .sort((a, b) => Number(b.largest) - Number(a.largest) || String(a.largest_src).localeCompare(String(b.largest_src)))[0];
+    // The largest over the channels, by the contract's whole value and (a firm's) by its share: the same order of ties.
+    const top = (of: (row: PodiumFactRows) => string | null | undefined) => {
+      const row = channels
+        .filter((r) => typeof of(r) === "string" && r.largest_src !== null)
+        .sort((a, b) => Number(of(b)) - Number(of(a)) || String(a.largest_src).localeCompare(String(b.largest_src)))[0];
+      return row ? { value: Number(of(row)), src: row.largest_src! } : null;
+    };
     const profile = profiles.find((row) => row.id === id);
     return {
       entityId: id,
       joint: channels.reduce((sum, row) => sum + Number(row.joint), 0),
-      largest: largest ? { value: Number(largest.largest), src: largest.largest_src! } : null,
+      largest: top((row) => row.largest),
+      ...(channels.some((row) => row.largest_share !== undefined) ? { largestShare: top((row) => row.largest_share) } : {}),
       employees: profile?.employees ?? null,
       employeesYear: profile?.employees_year ?? null,
       firstActivity: profile?.first_activity?.slice(0, 10) ?? null,

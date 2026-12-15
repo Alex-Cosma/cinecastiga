@@ -130,14 +130,16 @@ describe("their words", () => {
     expect(RANKING_PAGE_SIZE).toBe(TABLE_PAGE_SIZE);
   });
 
-  it("tags a row „în asociere” from a quarter of its value, after the chips' tags and before the seat (S5R-joint-tag-deferred)", () => {
+  it("tags a row of shares „cu alți câștigători” from a quarter of its value, after the chips' tags and before the seat (S5R-joint-tag-deferred)", () => {
     const facts = { first: "2019-01-01", registered: 2010, employees: 12, filed: 2025, foreign: true, joint: 25 };
-    expect(winnerFactTags(firms(), facts, 2026, 100)).toEqual([{ text: "în asociere" }, { text: "din străinătate" }]);
+    expect(winnerFactTags(firms(), facts, 2026, 100)).toEqual([{ text: "cu alți câștigători" }, { text: "din străinătate" }]);
+    // A firm's own total draws that part in its bar: its caller passes no value, and the tag is not said again.
+    expect(winnerFactTags(firms(), facts, 2026, null)).toEqual([{ text: "din străinătate" }]);
     expect(winnerFactTags(firms(), { ...facts, joint: 24.9 }, 2026, 100)).toEqual([{ text: "din străinătate" }]);
     // Without the row's value (or with none in the selection) no share, no tag.
     expect(winnerFactTags(firms(), facts, 2026)).toEqual([{ text: "din străinătate" }]);
     expect(winnerFactTags(firms({ maxEmployees: 20, minEmployees: 10 }), facts, 2026, 50)).toEqual([
-      { text: "12 angajați · bilanț 2025" }, { text: "în asociere" }, { text: "din străinătate" },
+      { text: "12 angajați · bilanț 2025" }, { text: "cu alți câștigători" }, { text: "din străinătate" },
     ]);
   });
 

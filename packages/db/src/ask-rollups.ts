@@ -1,5 +1,6 @@
 import type { DbSql } from "./client.js";
 import { SEAT_BUCURESTI } from "./firm-seat.js";
+import { commentJointColumns, jointColumns, jointColumnsAgain, jointContractInputs, jointContractRows, jointDirectInputs, jointSums } from "./joint-contracts.js";
 
 type Query = DbSql | Parameters<Parameters<DbSql['begin']>[1]>[0];
 
@@ -131,6 +132,12 @@ type Query = DbSql | Parameters<Parameters<DbSql['begin']>[1]>[0];
  *   condition), read them (S6 over-bar: live they grouped both marts whole,
  *   2.0–3.4 s, so the builder did not offer them). One more pass over the
  *   union into a pair-month table, then each. See buildAskKindMonthRollups.
+ * - Contracts with several winners (owner, 15 December 2026; joint-contracts.ts): the pair and entity rollups
+ *   (agg_pair_year, agg_entity_month, agg_entity_year, agg_entity_kind_year, agg_entity_kind_month,
+ *   agg_pair_kind_year) carry vj_part, vj_full, nj and nc beside v and n, which stay the sums of shares and the
+ *   numbers of rows they were. Grouped again, each rollup still equals its twin on all six. The largest record (mx
+ *   of agg_months and agg_map_year) is the contract's whole value, as a record is shown: until then the largest
+ *   "record" of a month could be one winner's share.
  *
  * Rebuilt with the agg_* shortcuts (DROP + CREATE AS) in the transaction that
  * loads da_transactions, so they always agree with it. contract_transactions
@@ -149,6 +156,11 @@ export type AskRollupTable = (typeof ASK_ROLLUP_TABLES)[number];
 export const ASK_KIND_MONTH_TABLES = ['agg_entity_kind_month', 'agg_pair_kind_year'] as const satisfies readonly AskRollupTable[];
 /** The F3 rollups (plan §4.1, §4.3): built by buildAskMixRollups, probed apart by the web (mixRollupReady). */
 export const ASK_MIX_TABLES = ['agg_months', 'agg_national_mix'] as const satisfies readonly AskRollupTable[];
+/**
+ * The rollups that carry vj_part, vj_full, nj and nc (contracts with several winners, joint-contracts.ts). The web
+ * probes the columns before it names them (jointRollupReady): a table of a build before them has none.
+ */
+export const ASK_JOINT_TABLES = ['agg_pair_year', 'agg_entity_month', 'agg_entity_year', 'agg_entity_kind_year', 'agg_entity_kind_month', 'agg_pair_kind_year'] as const satisfies readonly AskRollupTable[];
 
 /** The DA ceiling written (as a literal, like the agg_* builds) into the three
  * statements below; equal to DA_PLAFOND_RON in apps/web/lib/ask/compile.ts,
@@ -194,13 +206,14 @@ export async function buildAskRollups(q: Query): Promise<AskRollupsReport> {
     create temp table ask_pair_month on commit drop as
     select x.authority_id, x.supplier_id, substr(x.finalization_date, 1, 4) y, substr(x.finalization_date, 6, 2) m, x.src, x.county,
            sum(x.closing_value) v, count(*) n,
-           min(left(x.finalization_date, 10) collate "C") d0, max(left(x.finalization_date, 10) collate "C") d1
+           min(left(x.finalization_date, 10) collate "C") d0, max(left(x.finalization_date, 10) collate "C") d1,
+           ${jointSums(q, q`x`)}
     from (
-      select authority_id, supplier_id, county, finalization_date, closing_value, 'da'::text src
+      select authority_id, supplier_id, county, finalization_date, closing_value, 'da'::text src, ${jointDirectInputs(q)}
       from marts.da_transactions where closing_value > 0 and closing_value <= 2000000
       union all
-      select authority_id, supplier_id, county, finalization_date, closing_value, 'contracts'
-      from marts.contract_transactions where closing_value > 0
+      select ct.authority_id, ct.supplier_id, ct.county, ct.finalization_date, ct.closing_value, 'contracts', ${jointContractInputs(q)}
+      from ${jointContractRows(q)} where ct.closing_value > 0
     ) x
     group by x.authority_id, x.supplier_id, substr(x.finalization_date, 1, 4), substr(x.finalization_date, 6, 2), x.src, x.county
   `;
@@ -210,8 +223,9 @@ export async function buildAskRollups(q: Query): Promise<AskRollupsReport> {
   // as before marts audit 2). The sort costs about 12 s of the night (a copy of the local 4.94M rows).
   const pair = await q`
     create table marts.agg_pair_year as
-    select authority_id, supplier_id, y, src, county, sum(v) v, sum(n)::bigint n, min(d0) d0, max(d1) d1
-    from pg_temp.ask_pair_month
+    select authority_id, supplier_id, y, src, county, sum(v) v, sum(n)::bigint n, min(d0) d0, max(d1) d1,
+           ${jointColumns(q, q`p`)}
+    from pg_temp.ask_pair_month p
     group by authority_id, supplier_id, y, src, county
     order by authority_id, supplier_id, y
   `;
@@ -220,9 +234,10 @@ export async function buildAskRollups(q: Query): Promise<AskRollupsReport> {
   // sum(n) 41,437,684 on the local copy), without another pass over the 20.7M rows.
   const month = await q`
     create table marts.agg_entity_month as
-    select g.role, g.eid, g.y, g.m, g.src, g.county, e.name_display nm, g.v, g.n, g.d0, g.d1
+    select g.role, g.eid, g.y, g.m, g.src, g.county, e.name_display nm, g.v, g.n, g.d0, g.d1, g.vj_part, g.vj_full, g.nj, g.nc
     from (
-      select r.role, r.eid, p.y, p.m, p.src, p.county, sum(p.v) v, sum(p.n)::bigint n, min(p.d0) d0, max(p.d1) d1
+      select r.role, r.eid, p.y, p.m, p.src, p.county, sum(p.v) v, sum(p.n)::bigint n, min(p.d0) d0, max(p.d1) d1,
+             ${jointColumns(q, q`p`)}
       from pg_temp.ask_pair_month p
       cross join lateral (values ('authority'::text, p.authority_id), ('supplier'::text, p.supplier_id)) r(role, eid)
       where r.eid is not null
@@ -232,8 +247,9 @@ export async function buildAskRollups(q: Query): Promise<AskRollupsReport> {
   `;
   const entity = await q`
     create table marts.agg_entity_year as
-    select role, eid, y, src, county, nm, sum(v) v, sum(n)::bigint n, min(d0) d0, max(d1) d1
-    from marts.agg_entity_month
+    select role, eid, y, src, county, nm, sum(v) v, sum(n)::bigint n, min(d0) d0, max(d1) d1,
+           ${jointColumnsAgain(q, q`p`)}
+    from marts.agg_entity_month p
     group by role, eid, y, src, county, nm
   `;
   // From the authorities' months, which parallel workers can scan (the temporary pair months are
@@ -273,6 +289,7 @@ export async function buildAskRollups(q: Query): Promise<AskRollupsReport> {
   await q`analyze marts.agg_cpv_year`;
   await q`analyze marts.agg_entity_month`;
   await q`analyze marts.agg_county_month`;
+  for (const table of ["agg_pair_year", "agg_entity_month", "agg_entity_year"]) await commentJointColumns(q, table);
   const mix = await buildAskMixRollups(q);
   const started = Date.now();
   const map = await buildAskMapRollup(q);
@@ -317,22 +334,24 @@ export async function buildAskKindRollup(q: Query): Promise<number> {
   // The kind of agg_map_year (purchaseKindCond of the web), the size of agg_national_mix.
   const created = await q`
     create table marts.agg_entity_kind_year as
-    select g.role, g.eid, g.y, g.src, g.county, g.kind, g.size, e.name_display nm, g.v, g.n, g.d0, g.d1
+    select g.role, g.eid, g.y, g.src, g.county, g.kind, g.size, e.name_display nm, g.v, g.n, g.d0, g.d1, g.vj_part, g.vj_full, g.nj, g.nc
     from (
-      select r.role, r.eid, x.y, x.src, x.county, x.kind, x.size, sum(x.v) v, sum(x.n)::bigint n, min(x.d0) d0, max(x.d1) d1
+      select r.role, r.eid, x.y, x.src, x.county, x.kind, x.size, sum(x.v) v, sum(x.n)::bigint n, min(x.d0) d0, max(x.d1) d1,
+             ${jointColumns(q, q`x`)}
       from (
         select u.authority_id, u.supplier_id, substr(u.finalization_date, 1, 4) y, u.src, u.county,
                (case when u.cpv_code like '45%' then 'lucrari' when u.cpv_code >= '50' then 'servicii'
                      when u.cpv_code < '45' or (u.cpv_code >= '48' and u.cpv_code < '50') then 'produse' end) kind,
                (case when u.full_value < ${b0}::numeric then 0 when u.full_value < ${b1}::numeric then 1 when u.full_value < ${b2}::numeric then 2 else 3 end)::smallint size,
                sum(u.closing_value) v, count(*) n,
-               min(left(u.finalization_date, 10) collate "C") d0, max(left(u.finalization_date, 10) collate "C") d1
+               min(left(u.finalization_date, 10) collate "C") d0, max(left(u.finalization_date, 10) collate "C") d1,
+               ${jointSums(q, q`u`)}
         from (
-          select authority_id, supplier_id, county, cpv_code, finalization_date, closing_value, 'da'::text src, closing_value full_value
+          select authority_id, supplier_id, county, cpv_code, finalization_date, closing_value, 'da'::text src, closing_value full_value, ${jointDirectInputs(q)}
           from marts.da_transactions where closing_value > 0 and closing_value <= 2000000
           union all
-          select authority_id, supplier_id, county, cpv_code, finalization_date, closing_value, 'contracts', coalesce(contract_value_full, closing_value)
-          from marts.contract_transactions where closing_value > 0
+          select ct.authority_id, ct.supplier_id, ct.county, ct.cpv_code, ct.finalization_date, ct.closing_value, 'contracts', coalesce(ct.contract_value_full, ct.closing_value), ${jointContractInputs(q)}
+          from ${jointContractRows(q)} where ct.closing_value > 0
         ) u
         group by 1, 2, 3, 4, 5, 6, 7
       ) x
@@ -343,6 +362,7 @@ export async function buildAskKindRollup(q: Query): Promise<number> {
     left join core.entities e on e.id = g.eid
   `;
   await q`analyze marts.agg_entity_kind_year`;
+  await commentJointColumns(q, "agg_entity_kind_year");
   // Which build it is of: agg_entity_year's oid, compared by the web's probe without reading rows (kindRollupReady; their
   // sums cost 0.2 s warm and 1.4 s cold a probe on the local copy, marts audit 2), as the kind's month rollups.
   const [twin] = await q`select to_regclass('marts.agg_entity_year')::oid::text oid`;
@@ -367,27 +387,30 @@ export async function buildAskKindMonthRollups(q: Query): Promise<Record<(typeof
            (case when u.cpv_code like '45%' then 'lucrari' when u.cpv_code >= '50' then 'servicii'
                  when u.cpv_code < '45' or (u.cpv_code >= '48' and u.cpv_code < '50') then 'produse' end) kind,
            sum(u.closing_value) v, count(*) n,
-           min(left(u.finalization_date, 10) collate "C") d0, max(left(u.finalization_date, 10) collate "C") d1
+           min(left(u.finalization_date, 10) collate "C") d0, max(left(u.finalization_date, 10) collate "C") d1,
+           ${jointSums(q, q`u`)}
     from (
-      select authority_id, supplier_id, county, cpv_code, finalization_date, closing_value, 'da'::text src
+      select authority_id, supplier_id, county, cpv_code, finalization_date, closing_value, 'da'::text src, ${jointDirectInputs(q)}
       from marts.da_transactions where closing_value > 0 and closing_value <= 2000000
       union all
-      select authority_id, supplier_id, county, cpv_code, finalization_date, closing_value, 'contracts'
-      from marts.contract_transactions where closing_value > 0
+      select ct.authority_id, ct.supplier_id, ct.county, ct.cpv_code, ct.finalization_date, ct.closing_value, 'contracts', ${jointContractInputs(q)}
+      from ${jointContractRows(q)} where ct.closing_value > 0
     ) u
     group by 1, 2, 3, 4, 5, 6, 7
   `;
   const pairs = await q`
     create table marts.agg_pair_kind_year as
-    select authority_id, supplier_id, y, src, county, kind, sum(v) v, sum(n)::bigint n, min(d0) d0, max(d1) d1
-    from pg_temp.ask_pair_kind_month
+    select authority_id, supplier_id, y, src, county, kind, sum(v) v, sum(n)::bigint n, min(d0) d0, max(d1) d1,
+           ${jointColumns(q, q`p`)}
+    from pg_temp.ask_pair_kind_month p
     group by authority_id, supplier_id, y, src, county, kind
   `;
   const months = await q`
     create table marts.agg_entity_kind_month as
-    select g.role, g.eid, g.y, g.m, g.src, g.county, g.kind, e.name_display nm, g.v, g.n, g.d0, g.d1
+    select g.role, g.eid, g.y, g.m, g.src, g.county, g.kind, e.name_display nm, g.v, g.n, g.d0, g.d1, g.vj_part, g.vj_full, g.nj, g.nc
     from (
-      select r.role, r.eid, p.y, p.m, p.src, p.county, p.kind, sum(p.v) v, sum(p.n)::bigint n, min(p.d0) d0, max(p.d1) d1
+      select r.role, r.eid, p.y, p.m, p.src, p.county, p.kind, sum(p.v) v, sum(p.n)::bigint n, min(p.d0) d0, max(p.d1) d1,
+             ${jointColumns(q, q`p`)}
       from pg_temp.ask_pair_kind_month p
       cross join lateral (values ('authority'::text, p.authority_id), ('supplier'::text, p.supplier_id)) r(role, eid)
       where r.eid is not null
@@ -398,6 +421,7 @@ export async function buildAskKindMonthRollups(q: Query): Promise<Record<(typeof
   await q`drop table pg_temp.ask_pair_kind_month`;
   await q`analyze marts.agg_pair_kind_year`;
   await q`analyze marts.agg_entity_kind_month`;
+  for (const table of ASK_KIND_MONTH_TABLES) await commentJointColumns(q, table);
   // Which build each one is of: its twin's oid (a new table each night), compared by the web's probe without reading
   // the rows (kindMonthRollupReady). A build of code without them (a revert) makes new twins, so these are not read.
   const [twins] = await q`select to_regclass('marts.agg_entity_month')::oid::text as month_oid, to_regclass('marts.agg_pair_year')::oid::text as pair_oid`;
@@ -447,12 +471,12 @@ export async function buildAskMapRollup(q: Query): Promise<number> {
                  else 'other' end) seat,
            (case when x.cpv_code like '45%' then 'lucrari' when x.cpv_code >= '50' then 'servicii'
                  when x.cpv_code < '45' or (x.cpv_code >= '48' and x.cpv_code < '50') then 'produse' end) kind,
-           sum(x.closing_value) v, count(*) n, max(x.closing_value) mx
+           sum(x.closing_value) v, count(*) n, max(x.record_value) mx
     from (
-      select authority_id, supplier_id, county, cpv_code, finalization_date, closing_value, 'da'::text src
+      select authority_id, supplier_id, county, cpv_code, finalization_date, closing_value, 'da'::text src, closing_value record_value
       from marts.da_transactions where closing_value > 0 and closing_value <= 2000000
       union all
-      select authority_id, supplier_id, county, cpv_code, finalization_date, closing_value, 'contracts'
+      select authority_id, supplier_id, county, cpv_code, finalization_date, closing_value, 'contracts', coalesce(contract_value_full, closing_value)
       from marts.contract_transactions where closing_value > 0
     ) x
     left join marts.entity_profile ep on ep.entity_id = x.supplier_id and ep.role = 'supplier'
@@ -477,12 +501,12 @@ export async function buildAskMixRollups(q: Query): Promise<Record<(typeof ASK_M
   const months = await q`
     create table marts.agg_months as
     select x.src, substr(x.finalization_date, 1, 4) y, substr(x.finalization_date, 6, 2) m, x.county, substr(x.cpv_code, 1, 2) cpv2,
-           sum(x.closing_value) v, count(*) n, max(x.closing_value) mx
+           sum(x.closing_value) v, count(*) n, max(x.record_value) mx
     from (
-      select county, cpv_code, finalization_date, closing_value, 'da'::text src
+      select county, cpv_code, finalization_date, closing_value, 'da'::text src, closing_value record_value
       from marts.da_transactions where closing_value > 0 and closing_value <= 2000000
       union all
-      select county, cpv_code, finalization_date, closing_value, 'contracts'
+      select county, cpv_code, finalization_date, closing_value, 'contracts', coalesce(contract_value_full, closing_value)
       from marts.contract_transactions where closing_value > 0
     ) x
     group by 1, 2, 3, 4, 5

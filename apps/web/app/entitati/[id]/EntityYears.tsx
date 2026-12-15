@@ -35,6 +35,10 @@ function lineReach(x: number): number {
  * `real` is the same chart at the base year's prices (lib/sum-mode.ts; owner, 10 December 2026). Both readings are in
  * the page: the bars carry both heights and the mark on <html> picks one, so the switch is a glide of the same bars on
  * the adjusted axis. The year in progress has no annual index yet and stays as it is, which a short line says.
+ *
+ * A firm that won contracts with other winners (owner, 15 December 2026; YearBar.own): each bar is what it won alone
+ * with, above it, the whole value of the contracts won with others, a lighter tint of the same colour inside an
+ * outline, so it reads as part of the same sum and not as another category. The ledger's two rows are its legend.
  */
 export default function EntityYears({ model, real = null, title }: { model: YearsModel; real?: YearsModel | null; title: string }) {
   const n = model.bars.length;
@@ -127,7 +131,7 @@ export default function EntityYears({ model, real = null, title }: { model: Year
                   type="button"
                   tabIndex={i === focusable ? 0 : -1}
                   className={`ent-years-col${b.partial ? " is-partial" : ""}${active === i ? " is-active" : ""}`}
-                  aria-label={`${[w.head, w.da, w.ct, w.turnover].filter(Boolean).join("; ")}. Vezi înregistrările anului.`}
+                  aria-label={`${[w.head, ...w.lines.map((l) => l.text)].join("; ")}. Vezi înregistrările anului.`}
                   onPointerDown={(e) => { pointer.current = e.pointerType; opened.current = active === i; }}
                   onMouseEnter={() => setActive(i)}
                   onFocus={() => { setFocusable(i); setActive(i); }}
@@ -141,13 +145,14 @@ export default function EntityYears({ model, real = null, title }: { model: Year
                   }}
                 >
                   <span className={`ent-years-bar cm-y${rb ? " is-dual" : ""}`} style={{ "--i": i } as CSSProperties} aria-hidden="true">
-                    {rb ? <>
-                      <i className="ent-years-ct" style={{ "--hn": `${b.ctPct}%`, "--hr": `${rb.ctPct}%` } as CSSProperties} />
-                      <i className="ent-years-da" style={{ "--hn": `${b.daPct}%`, "--hr": `${rb.daPct}%` } as CSSProperties} />
-                    </> : <>
-                      <i className="ent-years-ct" style={{ height: `${b.ctPct}%` }} />
-                      <i className="ent-years-da" style={{ height: `${b.daPct}%` }} />
-                    </>}
+                    {/* The upper part first: the whole value of the contracts won with others over what the firm won
+                        alone, or the contracts over the direct acquisitions. */}
+                    {(b.own
+                      ? [["ent-years-joint", b.own.jointPct, rb?.own?.jointPct], ["ent-years-alone", b.own.alonePct, rb?.own?.alonePct]] as const
+                      : [["ent-years-ct", b.ctPct, rb?.ctPct], ["ent-years-da", b.daPct, rb?.daPct]] as const
+                    ).map(([part, nominal, adjustedPct]) => rb
+                      ? <i key={part} className={part} style={{ "--hn": `${nominal}%`, "--hr": `${adjustedPct ?? nominal}%` } as CSSProperties} />
+                      : <i key={part} className={part} style={{ height: `${nominal}%` }} />)}
                   </span>
                 </button>
               );
@@ -165,9 +170,7 @@ export default function EntityYears({ model, real = null, title }: { model: Year
           {words && active !== null && (
             <div ref={tip} className="ent-years-tip tipcard" style={{ left }} aria-hidden="true">
               <b className="tipcard-t">{words.head}</b>
-              <span><i className="ent-sw ent-sw-da" />{words.da}</span>
-              {words.ct && <span><i className="ent-sw ent-sw-ct" />{words.ct}</span>}
-              {words.turnover && <span><i className="ent-sw ent-sw-turnover" />{words.turnover}</span>}
+              {words.lines.map((l) => <span key={l.key}><i className={`ent-sw ent-sw-${l.key}`} />{l.text}</span>)}
               <button type="button" tabIndex={-1} className="ent-years-tip-go" onPointerDown={(e) => e.preventDefault()} onClick={() => records(active)}>
                 Vezi înregistrările din {model.bars[active]!.year} →
               </button>

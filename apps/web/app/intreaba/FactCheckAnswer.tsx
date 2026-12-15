@@ -3,12 +3,15 @@
 import { riseNew } from "../../components/motion/rows";
 import Link from "next/link";
 import EntityName from "../../components/EntityName";
-import { useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { FactCheckData } from "../../lib/ask/compile";
 import {
   FACT_TIPS, OUTSIDE_WHY, VERDICT_TIPS, VERDICT_WORDS, ceilingWords, contractWords, coverageEnd, daWords, frameworkWords, lei, monthSpan, noRecordsWords,
-  recordWords, relationWords, roDay, sampleBadges, shareWords, shortLei, type FactOutsideRow, type FactParty, type FactSample,
+  ownParts, partsTip, partsWords, recordWords, relationWords, roDay, sampleBadges, sampleValue, shareWords, shortLei, shownSamples,
+  type FactOutsideRow, type FactParty, type FactSample,
 } from "../../lib/ask/fact-check-shared";
+import { ESTIMATED_SHARES, ESTIMATED_SHARES_TIP, WITH_OTHERS, WITH_OTHERS_TIP, coWinnerParts, coWinnersMore, jointRecordTip } from "../../lib/consortium";
+import Term from "../../components/Term";
 import { countWords } from "../../lib/ask/answer-text";
 import { askLink } from "../../lib/ask/source-spec";
 import { countyDisplay } from "../../lib/ask/peer-groups-shared";
@@ -29,11 +32,18 @@ import { priceYearPending } from "../../lib/price-index";
  * "A cumpărat X de la Y?" (fact_check-2, plan §4.10, final fact_check §4–§6):
  * the verdict (Da · Acord-cadru · Nu) with what it rests on, the two entities
  * by CUI and county, the weight of the relation, its profile (years,
- * channels, domains, competition), what to keep in mind (association,
- * framework ceilings, rows outside the sums), the five largest records and
- * the most recent, and the edge answers of final §5. The answer describes the
- * selection asked; every figure opens its records (→), another question is ›.
+ * channels, domains, competition), what to keep in mind (framework ceilings,
+ * rows outside the sums), the five largest records and the most recent, and
+ * the edge answers of final §5. The answer describes the selection asked;
+ * every figure opens its records (→), another question is ›.
  * Recorded values, not payments.
+ *
+ * The sums are the firm's own at this buyer (owner, 15 December 2026): a
+ * contract won with other winners counts whole, and the total says its two
+ * parts once, under the verdict (singură · cu alți câștigători). The firm's
+ * place among the buyer's suppliers divides the buyer's money between firms:
+ * it stays on equal shares and is marked „estimat”. A record is the contract,
+ * at its whole value, with the other winners named.
  */
 
 export interface FactCheckAnswerProps {
@@ -98,7 +108,7 @@ export default function FactCheckAnswer({ fact: f, spec, onWider }: FactCheckAns
         {state !== "no" && <HelpTip tip={{ title: VERDICT_WORDS[state], text: VERDICT_TIPS[state] }} />}
       </div>
       <div className="fc-verdict-text">
-        <VerdictText fact={f} spec={spec} />
+        <VerdictText fact={f} spec={spec} sources={sources} />
       </div>
       {state === "framework" && f.frameworks?.rows.length === 1 && f.frameworks.rows[0]!.nid && <Link prefetch={false} className="fc-src" href={`/contracte/${f.frameworks.rows[0]!.nid}`}>Vezi acordul-cadru<span className="qb-glyph" aria-hidden="true">→</span></Link>}
     </div>
@@ -123,7 +133,9 @@ export default function FactCheckAnswer({ fact: f, spec, onWider }: FactCheckAns
 
     {records && f.share && <div className="fc-weight">
       <span>Pentru <EntityName id={f.supplier.entityId} role="supplier">{shortName(f.supplier)}</EntityName>: {shareWords(f.share.ofSupplier, "client", "clienți", shareLabel)}</span>
-      <span className="qb-tipwrap">Pentru <EntityName id={f.authority.entityId} role="authority">{shortName(f.authority)}</EntityName>: {shareWords(f.share.ofAuthority, "furnizor", "furnizori", shareLabel)} <HelpTip tip={{ title: "Ponderea relației", text: FACT_TIPS.share }} /></span>
+      <span className="qb-tipwrap">Pentru <EntityName id={f.authority.entityId} role="authority">{shortName(f.authority)}</EntityName>: {shareWords(f.share.ofAuthority, "furnizor", "furnizori", shareLabel)}
+        {/* How the buyer's money divides between firms reads equal shares: an estimate, said as one. */}
+        {sharesEstimated(f) && <> <EstimateTag /></>} <HelpTip tip={{ title: "Ponderea relației", text: FACT_TIPS.share }} /></span>
     </div>}
 
     {records && <Profile fact={f} sources={sources} />}
@@ -132,8 +144,38 @@ export default function FactCheckAnswer({ fact: f, spec, onWider }: FactCheckAns
   </div>;
 }
 
+/** „estimat”: a figure that includes equal shares of contracts with several winners (lib/consortium.ts). */
+function EstimateTag() {
+  return <Term tip hold="box" className="fc-est" title={ESTIMATED_SHARES_TIP.title} text={ESTIMATED_SHARES_TIP.text}>{ESTIMATED_SHARES}</Term>;
+}
+/** The firm's place among the buyer's suppliers includes estimated shares; an answer stored before says it of its own contracts only. */
+const sharesEstimated = (f: FactCheckData): boolean => Boolean(f.share?.ofAuthority.estimated || (f.joint === undefined && f.consortium));
+
+/**
+ * The total's two parts, said once under it: „singură X · cu alți câștigători Y”, the second opening those contracts.
+ * Two lines on a phone whatever the figures, so the block is as tall in both readings. An answer stored when the sums
+ * held the firm's equal shares says that instead: its contracts with other winners, „estimat”.
+ */
+function OwnParts({ fact: f, sources }: { fact: FactCheckData; sources: Sources }) {
+  const n = f.joint?.count ?? f.consortium?.count ?? 0;
+  if (n === 0) return null;
+  const open = sources(`${contractWords(n)} ${WITH_OTHERS}`, { consortium: true });
+  const parts = ownParts(f.value, f.joint?.value);
+  if (!parts) return f.joint ? null : <p className="fc-meta fc-parts">
+    <span><SourceLink onClick={open}>{contractWords(n)} {WITH_OTHERS}</SourceLink> <EstimateTag /></span>
+  </p>;
+  const words = partsWords(parts);
+  return <p className="fc-meta fc-parts">
+    {words.alone && <span>{words.alone}</span>}
+    <span>
+      <SourceLink onClick={open}><span title={open ? contractWords(n) : undefined}>{words.alone ? words.joint : f.count === 1 ? WITH_OTHERS : `toate ${WITH_OTHERS}`}</span></SourceLink>
+      {" "}<HelpTip tip={WITH_OTHERS_TIP} />
+    </span>
+  </p>;
+}
+
 /** The lines beside the verdict (final §4.1, §5). */
-function VerdictText({ fact: f, spec }: { fact: FactCheckData; spec: AskSpec | undefined }) {
+function VerdictText({ fact: f, spec, sources }: { fact: FactCheckData; spec: AskSpec | undefined; sources: Sources }) {
   const state = f.state!;
   const words = { dataset: spec?.dataset, filters: (spec?.filters ?? {}) as Record<string, unknown>, population: spec?.population, minimumRecords: spec?.minimumRecords };
   const end = coverageEnd(f.coverage);
@@ -141,6 +183,7 @@ function VerdictText({ fact: f, spec }: { fact: FactCheckData; spec: AskSpec | u
     const onlyUndated = f.undated && f.undated.count === f.count;
     if (onlyUndated) return <>
       <p>{f.count === 1 ? "Un contract" : contractWords(f.count)} · <b className="fc-num">{lei(f.value)}</b></p>
+      <OwnParts fact={f} sources={sources} />
       <p className="fc-meta qb-tipwrap">fără dată plauzibilă <HelpTip tip={{ title: "Fără dată plauzibilă", text: FACT_TIPS.undated }} /></p>
     </>;
     const span = monthSpan(f.dateFirst, f.dateLast);
@@ -148,6 +191,7 @@ function VerdictText({ fact: f, spec }: { fact: FactCheckData; spec: AskSpec | u
       {/* On a phone the sentence breaks at one place for any sum (owner, 10 December 2026): the words go under the
           figures, so the block is as tall with the sums adjusted for inflation as without. */}
       <p><b>{recordWords(f.count)}</b> · <b className="fc-num">{lei(f.value)}</b> <span className="fc-verdict-what">valoare înregistrată</span></p>
+      <OwnParts fact={f} sources={sources} />
       <p className="fc-meta">{[span, f.dateLast ? `ultima: ${roDay(f.dateLast)}` : null, f.undated?.count ? `${countWords(f.undated.count, "contract", "contracte")} fără dată plauzibilă` : null].filter(Boolean).join(" · ")}</p>
     </>;
   }
@@ -186,8 +230,10 @@ function partialAsked(y: number | null, f: Record<string, unknown>): string | nu
 /** "În toată relația: da · 5 înregistrări · 70,2 mil. lei · 2022–2025 · și 3 acorduri-cadru" + "Arată toată relația" (final §5.1). */
 function RelationBand({ relation, onWhole }: { relation: NonNullable<FactCheckData["relation"]>; onWhole: (() => void) | null }) {
   const { verdict, facts } = relationWords(relation);
-  return <div className="fc-whole" role="note">
-    <p><b>În toată relația: {verdict}</b>{facts.length > 0 && <> · {facts.join(" · ")}</>}</p>
+  // The band is one line: the total's two parts are in its (?), not beside it.
+  const parts = ownParts(relation.value, relation.joint);
+  return <div className="fc-whole qb-tipwrap" role="note">
+    <p><b>În toată relația: {verdict}</b>{facts.length > 0 && <> · {facts.join(" · ")}</>}{parts && <> <HelpTip tip={partsTip(parts)} /></>}</p>
     {onWhole && <button type="button" className="fc-src" onClick={onWhole}>Arată toată relația</button>}
   </div>;
 }
@@ -290,11 +336,6 @@ function Line({ label, children }: { label: string; children: ReactNode }) {
 /** "De reținut" (final §4.5): what changes how the total reads. Neutral, never orange. */
 function Remember({ fact: f, sources, excludedOnly }: { fact: FactCheckData; sources: Sources; excludedOnly: boolean }) {
   const items: ReactNode[] = [];
-  const cons = f.consortium;
-  if (cons && f.count > 0) items.push(<li key="cons" className="qb-tipwrap">
-    <SourceLink onClick={sources(`${contractWords(cons.count)} în asociere`, { consortium: true })}>{contractWords(cons.count)} în asociere</SourceLink>
-    <span> socotim partea firmei, {lei(cons.share)} din {lei(cons.full)}.</span> <HelpTip tip={{ title: "În asociere", text: FACT_TIPS.consortium }} />
-  </li>);
   const fw = f.frameworks;
   if (fw && fw.count > 0 && f.state !== "framework") items.push(<li key="fw"><Frameworks rows={fw.rows} frameworks={fw} /></li>);
   if (fw && f.state === "framework" && fw.rows.length > 1) items.push(<li key="fw"><Frameworks rows={fw.rows} frameworks={fw} /></li>);
@@ -349,20 +390,48 @@ function Outside({ rows, total, warm = false }: { rows: readonly FactOutsideRow[
   </div>;
 }
 
-/** "Cele mai mari 5 · și cea mai recentă" (final §4.6): cards on a phone. */
+/**
+ * "Cele mai mari 5 · și cea mai recentă" (final §4.6): cards on a phone. A record is the contract: its whole value,
+ * and the other winners in one line, as records name them everywhere (lib/consortium.ts).
+ */
 function Samples({ samples, count }: { samples: readonly FactSample[]; count: number }) {
-  const recent = samples.some((s) => s.recent);
+  const list = shownSamples(samples);
+  const recent = list.some((s) => s.recent);
   return <section className="fc-recs" aria-label="Cele mai mari înregistrări">
     <div className="fc-recs-head"><h4>{count === 1 ? "Înregistrarea" : count <= 5 ? "Înregistrările" : "Cele mai mari 5"}</h4>{recent && <small>și cea mai recentă</small>}</div>
-    <ul>{samples.map((s, i) => <li key={`${s.src}:${s.refId ?? i}`}>
+    <ul>{list.map((s, i) => <li key={`${s.src}:${s.refId ?? i}`}>
       <span className="fc-d">{roDay(s.date) ?? "fără dată"}</span>
       <span className="fc-w">
         {s.src === "contracts" && s.nid ? <Link prefetch={false} href={`/contracte/${s.nid}`}>{s.cpvName ?? s.daCode ?? "Contract"}</Link> : <span>{s.cpvName ?? s.daCode ?? "Achiziție directă"}</span>}
+        <CoWinners sample={s} />
         <span className="fc-badges">{sampleBadges(s).map((b) => <span key={b} className="fc-badge">{b}</span>)}{s.recent && <span className="fc-badge is-recent">cea mai recentă</span>}</span>
       </span>
-      <span className="fc-v">{formatRonFull(s.value)}</span>
+      <span className="fc-v">{formatRonFull(sampleValue(s))}</span>
     </li>)}</ul>
   </section>;
+}
+
+/**
+ * The other winners of a record's contract: „cu Y”, „cu Y și Z”, „cu Y și încă 3”, each name a link to its page, then
+ * the row's one explanation of whose the value is. The line never wraps (a long name is cut with „…”; the count and
+ * the "?" always stay), so a row is as tall whatever the names; the explanation lists every one whole. An answer
+ * stored before the names were kept says how many.
+ */
+function CoWinners({ sample: s }: { sample: FactSample }) {
+  const others = s.coWinners ?? [];
+  const parts = coWinnerParts(others.map((m) => ({ id: m.id, name: cleanName(m.name) })), s.nWinners);
+  if (!parts || s.nWinners == null) return null;
+  const explained = jointRecordTip(s.nWinners, others.map((m) => titleName(m.name)));
+  return <span className="fc-with qb-tipwrap">
+    {/* The pieces are spaced by the line's gap; the spaces between them are for a screen reader and a copy. */}
+    <span>cu</span>{" "}
+    {parts.named.map((m, k) => <Fragment key={m.id ?? `${k}:${m.name}`}>
+      {k > 0 && <><span>și</span>{" "}</>}
+      <EntityName id={m.id} role="supplier" className="fc-with-name">{m.name}</EntityName>{" "}
+    </Fragment>)}
+    {parts.more > 0 && <><span>{parts.named.length > 0 ? "și " : ""}{coWinnersMore(parts.more, parts.named.length > 0)}</span>{" "}</>}
+    <Term tip className="fc-with-tip" title={explained.title} text={explained.text} />
+  </span>;
 }
 
 /** An answer stored before fact_check-2 (captures, watch runs): its own words. */

@@ -4,6 +4,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { AGG_MAP_COUNTY_SEAT_COLUMNS, buildAskRollups, contractKindFromTitle, contractWinnerIsAuthority, createDb, cuiCorroborated, readContractIdentityQuality, TRANSACTION_MART_BUILD_INDEXES, TRANSACTION_MART_INDEXES, type DbSql } from "@seap/db";
 import { DA_CEILING_SEED_ROWS, PRICE_BASE_YEAR, PRICE_FACTORS } from "@seap/domain";
 import { validatePriceTwins } from "../monitoring/price-twins.js";
+import { validateJointValues } from "../monitoring/joint-values.js";
 import { runMarts } from "./marts.js";
 import { applyFirmRegistry, onrcRegistration } from "./firm-registry.js";
 import { runFlags } from "../flags/build.js";
@@ -412,6 +413,181 @@ describe("runMarts canonical totals (isolated rollback fixture)", () => {
     })).rejects.toBe(rollback);
     expect(await sql`select nspname from pg_namespace where nspname like ${`${prefix}_%`}`).toHaveLength(0);
   }, 60_000);
+  // Contracts with several winners (owner, 15 December 2026; packages/db/src/joint-contracts.ts): every sum of shares
+  // stays what it was, and beside it stand the part that is estimated shares, the whole value of those contracts and
+  // their count; an institution's `nc` counts a contract once. The publication checks (monitoring/joint-values.ts and
+  // the dependency check of price-twins.ts) recompute all of it from the contract allocations and catch one wrong row.
+  it("keeps the split and adds the whole value of contracts with several winners, and the publication checks catch a wrong row", async () => {
+    const prefix = `joint_values_fixture_${process.pid}_${Date.now()}`;
+    const rollback = Error("rollback joint values fixture");
+    const f = (year: number) => Number((PRICE_FACTORS.find(([y]) => y === year)?.[1] ?? 1).toFixed(6));
+    const lei = (n: number) => Math.round(n * 100) / 100;
+    await expect(sql.begin(async tx => {
+      await tx`select set_config('TimeZone', 'UTC', true)`;
+      for (const [schema, names] of Object.entries(tables)) {
+        await tx.unsafe(`create schema ${prefix}_${schema}`);
+        for (const table of [...names, ...(schema === "marts" ? ["entity_flags", "flag_instances"] : [])])
+          await tx.unsafe(`create table ${prefix}_${schema}.${table} as table ${schema}.${table} with no data`);
+      }
+      const [view] = await tx`select pg_get_viewdef('marts.signal_lookup'::regclass, true) definition`;
+      await tx.unsafe(`create materialized view ${prefix}_marts.signal_lookup as ${String(view!.definition).replace(/;\s*$/, "").replace(/\b(core|marts|reference|raw)\./g, `${prefix}_$1.`)} with no data`);
+      const q = isolatedSql(tx as unknown as DbSql, prefix);
+      for (const threshold of DA_CEILING_SEED_ROWS) {
+        await q`insert into core.risk_thresholds (key,valid_from,valid_to,value_num,note)
+          values (${threshold.key},${threshold.validFrom + "T00:00:00Z"},${threshold.validTo ? threshold.validTo + "T00:00:00Z" : null},${threshold.valueNum},'fixture')`;
+      }
+      await q`insert into core.entities(id,name_display) values(1,'Institutie A'),(2,'Institutie B'),(10,'Firma Alfa'),(11,'Firma Beta'),(12,'Firma Gama'),(13,'Firma Delta')`;
+      await q`insert into core.direct_acquisitions(id,sicap_da_id,authority_entity_id,supplier_entity_id,state,closing_value,publication_date,finalization_date) values
+        (1,100070401,1,10,'Oferta acceptata',1000,'2024-03-01T08:00:00Z','2024-03-05T08:00:00Z'),
+        (2,100070402,2,10,'Oferta acceptata',300,'2025-03-01T08:00:00Z','2025-03-05T08:00:00Z')`;
+      await q`insert into core.awards(id,ca_notice_id,notice_no,authority_entity_id,state_date) values(1,100,'CAN-JOINT-A',1,'2024-01-10'),(2,200,'CAN-JOINT-B',2,'2025-01-10')`;
+      // 1: one winner. 2: two winners and an odd ban (5000.00 + 5000.01). 3: three winners (33.33 + 33.33 + 33.34).
+      // 4, 5: one winner each; firm 13 has more in shares-and-alone than firm 11, and less as its own total.
+      await q`insert into core.contracts(id,ca_notice_contract_id,ca_notice_id,contract_no,contract_date,contract_value,currency,title) values
+        (1,104333331,100,'1','2024-06-01T10:00:00Z',9000,'RON','Furnizare motorină'),
+        (2,104333332,100,'2','2024-06-02T10:00:00Z',10000.01,'RON','Lucrări de reabilitare'),
+        (3,104333333,200,'3','2025-06-01T10:00:00Z',100,'RON','Servicii de pază'),
+        (4,104333334,200,'4','2025-06-02T10:00:00Z',700,'RON','Furnizare hârtie'),
+        (5,104333335,200,'5','2025-06-03T10:00:00Z',6000,'RON','Servicii de curățenie')`;
+      await q`insert into core.contract_winners(contract_id,entity_id) values(1,10),(2,10),(2,11),(3,10),(3,11),(3,12),(4,12),(5,13)`;
+      await runMarts(q);
+      await runFlags(q);
+      await runFlagMarts(q);
+      await runRadiografieMarts(q);
+
+      // The split itself is untouched: one row per winner, the last one takes the remainder.
+      expect((await q`select contract_id::int c, supplier_id::int s, closing_value::float8 v, contract_value_full::float8 w, n_winners n
+        from marts.contract_transactions order by 1, 2`).map(r => [r.c, r.s, r.v, r.w, r.n])).toEqual([
+          [1, 10, 9000, 9000, 1], [2, 10, 5000, 10000.01, 2], [2, 11, 5000.01, 10000.01, 2],
+          [3, 10, 33.33, 100, 3], [3, 11, 33.33, 100, 3], [3, 12, 33.34, 100, 3], [4, 12, 700, 700, 1], [5, 13, 6000, 6000, 1]]);
+      // The profiles: the sums of shares as before, the joint columns beside them.
+      expect((await q`select entity_id::int e, role, total_ron_split::float8 split, total_ron_full::float8 full_, n_contracts n, n_das d,
+          joint_ron_part::float8 part, joint_ron_full::float8 whole, n_contracts_joint nj
+        from marts.entity_profile order by role, entity_id`).map(r => [r.e, r.role, r.split, r.full_, r.n, r.d, r.part, r.whole, r.nj])).toEqual([
+          [1, "authority", 20000.01, 20000.01, 2, 1, 10000.01, 20000.02, 1],
+          [2, "authority", 7100, 7100, 3, 1, 100, 300, 1],
+          [10, "supplier", 15333.33, 15333.33, 3, 2, 5033.33, 10100.01, 2],
+          [11, "supplier", 5033.34, 5033.34, 2, 0, 5033.34, 10100.01, 2],
+          [12, "supplier", 733.34, 733.34, 2, 0, 33.34, 100, 1],
+          [13, "supplier", 6000, 6000, 1, 0, 0, 0, 0],
+        ]);
+      // Firms are ranked by their own total (alone + whole value with others); institutions as before.
+      expect((await q`select role, rank, entity_id::int e, total_ron_full::float8 v, (total_ron_full - joint_ron_part + joint_ron_full)::float8 own
+        from marts.top_entities order by role, rank`).map(r => [r.role, r.rank, r.e, r.v, r.own])).toEqual([
+          ["authority", 1, 1, 20000.01, 30000.02], ["authority", 2, 2, 7100, 7300],
+          ["supplier", 1, 10, 15333.33, 20400.01], ["supplier", 2, 11, 5033.34, 10100.01], ["supplier", 3, 13, 6000, 6000], ["supplier", 4, 12, 733.34, 800],
+        ]);
+      // A firm's institutions: the order of the shares stays, the pair's joint columns are added.
+      expect((await q`select partner_entity_id::int a, rank, n, total_ron::float8 v, joint_ron_part::float8 part, joint_ron_full::float8 whole
+        from marts.entity_top_partners where role = 'supplier' and entity_id = 10 order by rank`).map(r => [r.a, r.rank, r.n, r.v, r.part, r.whole])).toEqual([
+          [1, 1, 3, 15000, 5000, 10000.01], [2, 2, 2, 333.33, 33.33, 100]]);
+      // The yearly entity rollup: v and n as before; nc counts a contract once on the institution's rows.
+      expect((await q`select role, eid::int e, y, src, v::float8 v, n::int n, vj_part::float8 part, vj_full::float8 whole, nj::int nj, nc::float8 nc
+        from marts.agg_entity_year order by role, eid, y, src`).map(r => [r.role, r.e, r.y, r.src, r.v, r.n, r.part, r.whole, r.nj, r.nc])).toEqual([
+          ["authority", 1, "2024", "contracts", 19000.01, 3, 10000.01, 20000.02, 2, 2], ["authority", 1, "2024", "da", 1000, 1, 0, 0, 0, 1],
+          ["authority", 2, "2025", "contracts", 6800, 5, 100, 300, 3, 3], ["authority", 2, "2025", "da", 300, 1, 0, 0, 0, 1],
+          ["supplier", 10, "2024", "contracts", 14000, 2, 5000, 10000.01, 1, 1.5], ["supplier", 10, "2024", "da", 1000, 1, 0, 0, 0, 1],
+          ["supplier", 10, "2025", "contracts", 33.33, 1, 33.33, 100, 1, 0.333333], ["supplier", 10, "2025", "da", 300, 1, 0, 0, 0, 1],
+          ["supplier", 11, "2024", "contracts", 5000.01, 1, 5000.01, 10000.01, 1, 0.5], ["supplier", 11, "2025", "contracts", 33.33, 1, 33.33, 100, 1, 0.333333],
+          ["supplier", 12, "2025", "contracts", 733.34, 2, 33.34, 100, 1, 1.333334], ["supplier", 13, "2025", "contracts", 6000, 1, 0, 0, 0, 1],
+        ]);
+      // Every rollup with the columns adds up to the same six numbers per role.
+      for (const table of ["agg_entity_month", "agg_entity_kind_year", "agg_entity_kind_month"]) {
+        expect((await q.unsafe(`select role, sum(v)::float8 v, sum(n)::int n, sum(vj_part)::float8 part, sum(vj_full)::float8 whole, sum(nj)::int nj, sum(nc)::float8 nc
+          from marts.${table} group by role order by role`)).map(r => [r.role, r.v, r.n, r.part, r.whole, r.nj, r.nc]), table).toEqual([
+            ["authority", 27100.01, 10, 10100.01, 20300.02, 5, 7], ["supplier", 27100.01, 10, 10100.01, 20300.02, 5, 7]]);
+      }
+      for (const table of ["agg_pair_year", "agg_pair_kind_year"]) {
+        expect((await q.unsafe(`select sum(v)::float8 v, sum(n)::int n, sum(vj_part)::float8 part, sum(vj_full)::float8 whole, sum(nj)::int nj, sum(nc)::float8 nc
+          from marts.${table}`)).map(r => [r.v, r.n, r.part, r.whole, r.nj, r.nc]), table).toEqual([[27100.01, 10, 10100.01, 20300.02, 5, 7]]);
+      }
+      // The national ranking's table: the same columns with its suffixes.
+      expect((await q`select eid::int e, v_plaf::float8 v, n_plaf::int n, vj_part_plaf::float8 part, vj_full_plaf::float8 whole, nj_plaf::int nj, nc_all::float8 nc,
+          (vj_part_all = vj_part_plaf and vj_full_all = vj_full_plaf and nj_all = nj_plaf and nc_all = nc_plaf) same
+        from marts.agg_top_entities where role = 'supplier' order by v_plaf - vj_part_plaf + vj_full_plaf desc`).map(r => [r.e, r.v, r.n, r.part, r.whole, r.nj, r.nc, r.same])).toEqual([
+          [10, 15333.33, 5, 5033.33, 10100.01, 2, 3.833333, true], [11, 5033.34, 2, 5033.34, 10100.01, 2, 0.833333, true],
+          [13, 6000, 1, 0, 0, 0, 1, true], [12, 733.34, 2, 33.34, 100, 1, 1.333334, true]]);
+      expect((await q`select eid::int e, n_all::int n, nc_all::float8 nc from marts.agg_top_entities where role = 'authority' order by eid`).map(r => [r.e, r.n, r.nc]))
+        .toEqual([[1, 4, 3], [2, 6, 4]]);
+      // The largest record of a month is the contract's whole value, never one winner's share.
+      expect((await q`select y, max(mx)::float8 mx from marts.agg_months where src = 'contracts' group by y order by y`).map(r => [r.y, r.mx])).toEqual([["2024", 10000.01], ["2025", 6000]]);
+      expect((await q`select y, max(mx)::float8 mx from marts.agg_map_year where src = 'contracts' group by y order by y`).map(r => [r.y, r.mx])).toEqual([["2024", 10000.01], ["2025", 6000]]);
+      // The radiography's relation: the firm's portfolio split the same way, with its twins at the base year's prices.
+      expect((await q`select distinct supplier_id::int s, v_total::float8 total, v_total_joint_part::float8 part, v_total_joint_full::float8 whole,
+          v_total_joint_part_real::float8 part_real, v_total_joint_full_real::float8 whole_real
+        from marts.supplier_dependency order by 1`).map(r => [r.s, r.total, r.part, r.whole, r.part_real, r.whole_real])).toEqual([
+          [10, 15333.33, 5033.33, 10100.01, lei(5000 * f(2024) + 33.33 * f(2025)), lei(10000.01 * f(2024) + 100 * f(2025))],
+          [11, 5033.34, 5033.34, 10100.01, lei(5000.01 * f(2024) + 33.33 * f(2025)), lei(10000.01 * f(2024) + 100 * f(2025))],
+          [12, 733.34, 33.34, 100, lei(33.34 * f(2025)), lei(100 * f(2025))],
+          [13, 6000, 0, 0, 0, 0],
+        ]);
+
+      // The publication checks: all pass on what the stages built.
+      const verdicts = async () => Object.fromEntries([...await validateJointValues(q), ...await validatePriceTwins(q, { flagMartsRebuilt: true })].map(c => [c.check, c.passed]));
+      const allPass = { joint_values_rollups: true, joint_values_profiles: true, joint_values_rankings: true, joint_values_largest_record: true,
+        price_twins_supplier_dependency: true, price_twins_entity_flags: true, price_twins_coverage: false };
+      // (The inventory is not built in this fixture, so its own check has nothing to read.)
+      expect(await verdicts()).toEqual(allPass);
+      const counters = async () => ((await validateJointValues(q)).find(c => c.check === "joint_values_rollups")!.details as Record<string, string>);
+      const breaks = async (change: string, undo: string, failing: string, counter?: string) => {
+        await q.unsafe(change);
+        expect(await verdicts(), change).toMatchObject({ [failing]: false });
+        if (counter) expect(Number((await counters())[counter]), `${change}: ${counter}`).toBeGreaterThan(0);
+        await q.unsafe(undo);
+        expect(await verdicts(), undo).toEqual(allPass);
+      };
+      // One ban of a firm's shares moved into "alone": v - vj_part no longer its contracts with one winner.
+      await breaks(`update marts.agg_entity_year set vj_part = vj_part - 0.01 where role = 'supplier' and eid = 10 and src = 'contracts' and y = '2024'`,
+        `update marts.agg_entity_year set vj_part = vj_part + 0.01 where role = 'supplier' and eid = 10 and src = 'contracts' and y = '2024'`, "joint_values_rollups", "alone_mismatches");
+      // The split itself changed by one leu on a pair.
+      await breaks(`update marts.agg_pair_year set v = v + 1 where supplier_id = 11 and src = 'contracts' and y = '2024'`,
+        `update marts.agg_pair_year set v = v - 1 where supplier_id = 11 and src = 'contracts' and y = '2024'`, "joint_values_rollups", "split_changed");
+      // A whole value smaller than its part.
+      await breaks(`update marts.agg_entity_month set vj_full = vj_full - 90 where role = 'supplier' and eid = 12 and nj > 0`,
+        `update marts.agg_entity_month set vj_full = vj_full + 90 where role = 'supplier' and eid = 12 and nj > 0`, "joint_values_rollups", "broken_rows");
+      // A whole value that is not the contracts' own.
+      await breaks(`update marts.agg_pair_kind_year set vj_full = vj_full + 0.01 where supplier_id = 11 and src = 'contracts' and y = '2025'`,
+        `update marts.agg_pair_kind_year set vj_full = vj_full - 0.01 where supplier_id = 11 and src = 'contracts' and y = '2025'`, "joint_values_rollups", "joint_mismatches");
+      // An institution's contracts counted once per winner again.
+      await breaks(`update marts.agg_entity_kind_month set nc = n where role = 'authority' and eid = 2 and src = 'contracts' and nj > 0`,
+        `update marts.agg_entity_kind_month set nc = nc - 2 where role = 'authority' and eid = 2 and src = 'contracts' and nj > 0`, "joint_values_rollups", "contract_count_mismatches");
+      await breaks(`update marts.agg_entity_kind_year set nc = nc - 0.5 where role = 'authority' and eid = 1 and src = 'contracts' and nj > 0`,
+        `update marts.agg_entity_kind_year set nc = nc + 0.5 where role = 'authority' and eid = 1 and src = 'contracts' and nj > 0`, "joint_values_rollups", "broken_rows");
+      // A direct acquisition row dropped from a rollup: the split of the channel no contract vouches for.
+      await breaks(`update marts.agg_entity_month set v = v + 1 where role = 'supplier' and src = 'da' and eid = 10 and y = '2024'`,
+        `update marts.agg_entity_month set v = v - 1 where role = 'supplier' and src = 'da' and eid = 10 and y = '2024'`, "joint_values_rollups", "direct_changed");
+      // The profile, the leaderboard and a firm's institutions.
+      await breaks(`update marts.entity_profile set joint_ron_full = joint_ron_full + 1 where entity_id = 11 and role = 'supplier'`,
+        `update marts.entity_profile set joint_ron_full = joint_ron_full - 1 where entity_id = 11 and role = 'supplier'`, "joint_values_profiles");
+      await breaks(`update marts.entity_profile set n_contracts_joint = 1 where entity_id = 10 and role = 'supplier'`,
+        `update marts.entity_profile set n_contracts_joint = 2 where entity_id = 10 and role = 'supplier'`, "joint_values_profiles");
+      await breaks(`update marts.top_entities set rank = case rank when 2 then 30 when 3 then 20 end where role = 'supplier' and rank in (2, 3)`,
+        `update marts.top_entities set rank = case rank when 30 then 2 when 20 then 3 end where role = 'supplier' and rank in (20, 30)`, "joint_values_profiles");
+      await breaks(`update marts.entity_top_partners set joint_ron_part = 0 where role = 'supplier' and entity_id = 10 and partner_entity_id = 1`,
+        `update marts.entity_top_partners set joint_ron_part = 5000 where role = 'supplier' and entity_id = 10 and partner_entity_id = 1`, "joint_values_profiles");
+      // The national ranking's table and the largest record.
+      await breaks(`update marts.agg_top_entities set vj_full_plaf = vj_full_plaf + 1 where role = 'supplier' and eid = 10`,
+        `update marts.agg_top_entities set vj_full_plaf = vj_full_plaf - 1 where role = 'supplier' and eid = 10`, "joint_values_rankings");
+      await breaks(`delete from marts.agg_top_entities where role = 'supplier' and eid = 11`,
+        `insert into marts.agg_top_entities select 'supplier', eid, max(nm), null, sum(v), sum(n), sum(v), sum(n), sum(vj_part), sum(vj_full), sum(nj), sum(nc), sum(vj_part), sum(vj_full), sum(nj), sum(nc)
+           from marts.agg_entity_year where role = 'supplier' and eid = 11 group by eid`, "joint_values_rankings");
+      await breaks(`update marts.agg_months set mx = mx / 2 where src = 'contracts' and y = '2024'`,
+        `update marts.agg_months set mx = mx * 2 where src = 'contracts' and y = '2024'`, "joint_values_largest_record");
+      await breaks(`update marts.agg_map_year set mx = mx / 2 where src = 'contracts' and y = '2024'`,
+        `update marts.agg_map_year set mx = mx * 2 where src = 'contracts' and y = '2024'`, "joint_values_largest_record");
+      // The firm's portfolio in the radiography: the sums and their twins.
+      await breaks(`update marts.supplier_dependency set v_total_joint_full = v_total_joint_full + 0.01 where supplier_id = 10`,
+        `update marts.supplier_dependency set v_total_joint_full = v_total_joint_full - 0.01 where supplier_id = 10`, "price_twins_supplier_dependency");
+      await breaks(`update marts.supplier_dependency set v_total_joint_part_real = v_total_joint_part_real - 0.01 where supplier_id = 11`,
+        `update marts.supplier_dependency set v_total_joint_part_real = v_total_joint_part_real + 0.01 where supplier_id = 11`, "price_twins_supplier_dependency");
+      // A table left by a build before the columns: the checks fail, they do not abort the snapshot.
+      await q`alter table marts.agg_pair_year drop column nc`;
+      expect((await validateJointValues(q)).map(c => [c.check, c.passed, (c.details as { missing?: string[] }).missing])).toEqual(
+        ["joint_values_rollups", "joint_values_profiles", "joint_values_rankings", "joint_values_largest_record"].map(check => [check, false, ["agg_pair_year.nc"]]));
+      throw rollback;
+    })).rejects.toBe(rollback);
+    expect(await sql`select nspname from pg_namespace where nspname like ${`${prefix}_%`}`).toHaveLength(0);
+  }, 120_000);
   // Regression (audit F08, 21 Oct 2026): contracts without an archived SEAP type are
   // typed by their title, which misses about a third of known frameworks; the
   // inventory did not say how many contracts or how much value rested on that rule.

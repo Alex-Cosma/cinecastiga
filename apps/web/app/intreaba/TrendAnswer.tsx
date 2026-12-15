@@ -1,8 +1,11 @@
 "use client";
 
 import { Fragment } from "react";
+import { useHeldHeight } from "./answer/held-height";
 import Link from "next/link";
 import EntityName from "../../components/EntityName";
+import Term from "../../components/Term";
+import { ESTIMATED_SHARES, ESTIMATED_SHARES_TIP } from "../../lib/consortium";
 import { titleName } from "../../lib/tidy-name";
 import type { PartialYear } from "@/lib/ask/compile";
 import { BLOCK_FILTERS } from "../../lib/ask/filters/blocks";
@@ -65,6 +68,7 @@ export default function TrendBlock({ data, spec, partial = [], conditions = [], 
   const head = compositionHead(data, spec, stars);
   const views = rows.map((row) => trendRowView(row, list, data, spec, stars));
   const legend = labelLegend(new Set(views.flatMap((v) => v.kinds)), data, spec);
+  const ownRows = rows.some((row) => row.entityId !== null && data.rowFacts?.[row.entityId]?.own === true);
   const term = groupTerm(list, data, spec, stars);
   const percent = percentTerm(data, list, spec);
   const total = trendTotal(data, list, spec, stars);
@@ -78,7 +82,8 @@ export default function TrendBlock({ data, spec, partial = [], conditions = [], 
     const id = rows[i]!.entityId, records = evidence ? () => evidence.open(undefined, view.scope, view.scopeLabel) : undefined;
     return id && evidence?.exclude ? entityRowActions(spec, { id, name: view.name }, { ...(records ? { records } : {}), exclude: () => evidence.exclude!({ id, name: view.name }, i) }) : [];
   });
-  return <div className="qb qb-trend">
+  const held = useHeldHeight<HTMLDivElement>();
+  return <div ref={held} className="qb qb-trend">
     {buttons && <div className="qb-strip qb-trend-strip" role="group" aria-label="Felul schimbării">
       <CountGroups label="Felul schimbării" groups={buttons} value={list === "first" ? "new" : list} {...(head ? { head } : {})} onChange={pick} />
       {first && <div className="qb-row qb-tipwrap qb-trend-sub">
@@ -109,7 +114,8 @@ export default function TrendBlock({ data, spec, partial = [], conditions = [], 
         {list === "all" ? "Înregistrările celor doi ani" : "Înregistrările grupei"}<span className="qb-glyph" aria-hidden="true">→</span>
       </button>}
     </div>}
-    {total && !empty && <TotalLine conditions={conditions}>
+    {/* Firms read as their own totals: the (i) says the rows do not add up to the sums of the line, which stay the sums of the shares. */}
+    {total && !empty && <TotalLine conditions={conditions} {...(ownRows ? { firms: "own" as const } : {})}>
       {total.lead}{" · "}
       {/* Each year with its sum stays whole; the line may break between them, before „→ 2026”. */}
       {total.values.map((v, i) => <Fragment key={i}>{i > 0 ? " " : ""}<span className="qb-nowrap">{v.label && <i className="qb-trend-y">{v.label}</i>}{v.label ? " " : ""}<span className="qb-num">{v.value}</span>{i === total.values.length - 1 ? total.unit : ""}</span></Fragment>)}
@@ -135,7 +141,9 @@ function TrendRowItem({ view, swatch, onRecords, actions = [] }: { view: TrendRo
       </div>
       <RowFacts facts={view.facts} />
       {view.partner && <p className="qb-trow-partner"><span>{view.partnerLink
-        ? <>{view.partnerLink.before}<EntityName id={view.partnerLink.id}>{view.partnerLink.name}</EntityName></>
+        ? <>{view.partnerLink.before}<EntityName id={view.partnerLink.id}>{view.partnerLink.name}</EntityName>
+            {/* An institution's main firm is a part of its money: an estimate where it holds equal shares. */}
+            {view.partnerEstimated && <> · <Term tip hold="line" title={ESTIMATED_SHARES_TIP.title} text={ESTIMATED_SHARES_TIP.text}>{ESTIMATED_SHARES}</Term></>}</>
         : view.partner}</span></p>}
     </div>
     <div className="qb-arow-val qb-trow-val">

@@ -6,6 +6,7 @@ import { askedLens, mapFirm, mapLocalAdmin, type MapLensValue } from "../../lib/
 import type { AskSpec } from "../../lib/ask/spec";
 import type { BlockData } from "../../lib/ask/compile";
 import type { MapCountyFacts, MapFacts, MapLocal } from "../../lib/ask/map-facts";
+import { sumsHoldParts } from "../../lib/ask/facet-parts";
 import type { AnswerFact } from "./answer/use-answer-fact";
 
 /*
@@ -74,10 +75,26 @@ function seatMetric(f: MapCountyFacts | undefined): CountyMetric {
   return { metric: share, muted: null };
 }
 
+/**
+ * „Firme din județ” and „Cota firmei” divide a county's value by something of the firm, so their parts must add up:
+ * a contract with several winners is split equally between them, an estimate the screen marks (owner, 15 December
+ * 2026). Not on direct acquisitions alone: each has one winner.
+ */
+export const lensEstimated = (lens: MapLensValue, spec: Pick<AskSpec, "dataset">): boolean => (lens === "seat" || lens === "share") && spec.dataset !== "da";
+
+/**
+ * The firm's part of a county's value: the facts' own sum (its equal shares of the contracts with several winners)
+ * over the county's. Never the answer's value for the county, which is the firm's own total there and counts those
+ * contracts whole: against the county's value it would overstate the firm's part.
+ */
+export function firmShare(f: MapCountyFacts | undefined): number | null {
+  return f?.base && f.base.value > 0 ? f.value / f.base.value : null;
+}
+
 /** The firm's share of the county and why it is grey (map final §3.10). */
-function shareMetric(value: number, count: number, f: MapCountyFacts | undefined): CountyMetric {
-  if (count <= 0 || !f?.base || f.base.value <= 0) return { metric: null, muted: null };
-  const share = value / f.base.value;
+function shareMetric(count: number, f: MapCountyFacts | undefined): CountyMetric {
+  const share = firmShare(f);
+  if (count <= 0 || !f?.base || share === null) return { metric: null, muted: null };
   if (count < SHARE_MIN_FIRM) return { metric: share, muted: `Firma are sub ${SHARE_MIN_FIRM} înregistrări în județ.` };
   if (f.base.count < SHARE_MIN_COUNTY) return { metric: share, muted: `Județul are sub ${SHARE_MIN_COUNTY} de înregistrări.` };
   return { metric: share, muted: null };
@@ -99,7 +116,7 @@ export function countyMetrics(data: Pick<MapData, "counties" | "local">, lens: M
       // firm's seat with the record's county (agg_map_year): Ilfov's share counts București firms as local (S5 review).
       out.set(c.county, data.local && c.county === SEAT_ELSEWHERE_COUNTY && m.metric !== null ? { metric: m.metric, muted: SEAT_ELSEWHERE_NOTE } : m);
     }
-    else if (lens === "share") out.set(c.county, shareMetric(c.value, c.count, f));
+    else if (lens === "share") out.set(c.county, shareMetric(c.count, f));
     else out.set(c.county, { metric: c.value > 0 ? c.value : null, muted: null });
   }
   return out;
@@ -132,7 +149,7 @@ export function nationalMetric(data: Pick<MapData, "counties" | "unknown" | "loc
   }
   if (lens === "share") {
     const base = parts.reduce((t, f) => t + (f.base?.value ?? 0), 0);
-    return base > 0 ? sum((c) => c.value) / base : null;
+    return base > 0 ? parts.reduce((t, f) => t + (f.base ? f.value : 0), 0) / base : null;
   }
   return null;
 }
@@ -152,13 +169,34 @@ export function localNotes(local: MapLocal): { text: string; tip: string }[] {
 }
 
 /**
+ * The largest record's share of a county's value, or null where it cannot be said. The record is a contract at its
+ * whole value (owner, 15 December 2026) and `countyValue` the county's value as the answer shows it: an institution's
+ * or a territory's sum holds the whole contract, and one firm's county is its own total there (alone plus the whole
+ * contracts won with others). Where the selection keeps only some of a contract's winners (firms by seat or size:
+ * `parts`, facet-parts.ts sumsHoldParts) the county holds their parts and the contract can be larger than it: no
+ * share then, and never one above 100%.
+ */
+export function recordShare(record: number | undefined, countyValue: number, parts = false): number | null {
+  return record === undefined || parts || countyValue <= 0 || record > countyValue + 0.005 ? null : record / countyValue;
+}
+export { sumsHoldParts };
+/**
+ * The card's line of the largest record. With the sums adjusted for inflation the record keeps its SEAP value, and a
+ * share of it against the adjusted county total would contradict that value: left out (owner, 10 December 2026).
+ */
+export function recordWords(record: number, countyValue: number, adjusted: boolean, parts = false): string {
+  const share = adjusted ? null : recordShare(record, countyValue, parts);
+  return `Cea mai mare înregistrare: ${formatRon(record)}${share === null ? "" : ` · ${formatShare(share)}`}`;
+}
+
+/**
  * The map's CSV (map final §4 „Surse și CSV”): `inregistrari` for records; per inhabitant on the local map; the
  * card's buyer and record with their shares; the seat split (București inside the other counties, as the card's indented
  * „din care”: `din_care_bucuresti`, S5 review); the firm's share beside a firm. The facts' columns
  * stay empty while they are not read.
  */
 export function mapCsvRows(data: MapData, spec: AskSpec, facts: MapFacts | null, csvQ: (s: string | null | undefined) => string): string[] {
-  const local = Boolean(data.local), firm = mapFirm(spec);
+  const local = Boolean(data.local), firm = mapFirm(spec), parts = sumsHoldParts(spec);
   const header = [
     "judet", "valoare_lei", "inregistrari",
     ...(local ? ["populatie", "lei_pe_locuitor"] : []),
@@ -173,8 +211,9 @@ export function mapCsvRows(data: MapData, spec: AskSpec, facts: MapFacts | null,
     return [
       csvQ(countyName(c.county)), c.value, c.count,
       ...(local ? [population ?? "", population && !data.local!.missing.includes(c.county) ? Math.round((c.value / population) * 100) / 100 : ""] : []),
-      ...(firm ? [f?.base ? share(c.value, f.base.value) : ""] : [seat("same"), seat("other"), seat("bucuresti"), seat("foreign"), seat("unknown")]),
-      csvQ(f?.buyer?.name ?? ""), share(f?.buyer?.value, c.value), f?.record?.value ?? "", share(f?.record?.value, c.value),
+      ...(firm ? [f?.base ? share(f.value, f.base.value) : ""] : [seat("same"), seat("other"), seat("bucuresti"), seat("foreign"), seat("unknown")]),
+      // The record at the contract's whole value; its share only while the county's value holds it (recordShare).
+      csvQ(f?.buyer?.name ?? ""), share(f?.buyer?.value, c.value), f?.record?.value ?? "", recordShare(f?.record?.value, c.value, parts) === null ? "" : share(f?.record?.value, c.value),
     ].join(",");
   });
   const unknown = data.unknown.count > 0

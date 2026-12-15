@@ -107,7 +107,8 @@ describe("per-capita denominators (finding F05)", () => {
     const db = database();
     const result = await runRows(db.sql, perCapita, {}, 0);
     if ("error" in result) throw new Error(result.error);
-    const query = db.statements.find((s) => s.includes("group by d.state"))!;
+    // The drawer's totals: per state over the rows, or over a subquery of them where the list keeps one record per contract.
+    const query = db.statements.find((s) => /group by [dq]\.state/.test(s))!;
     expect(query).toContain("d.authority_id = any(");
     expect(query).not.toContain("population > 0");
     expect(db.values).toContainEqual(["2139832", "2144029", "2144903", "2146321"]);

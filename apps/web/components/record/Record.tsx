@@ -3,6 +3,7 @@ import Link from "next/link";
 import Term from "@/components/Term";
 import { FLAG_META, flagFindingLabel } from "@/lib/flags";
 import { GLOSSARY } from "@/lib/glossary";
+import { ESTIMATED_SHARES, ESTIMATED_SHARES_TIP } from "@/lib/consortium";
 import { CALLOFFS_MAYBE_ERROR, riskEvidenceLine } from "@/lib/risk-presentation";
 import { parseSignalState, signalUrl } from "@/lib/signals-shared";
 import { countWords } from "@/lib/ask/answer-text";
@@ -194,7 +195,12 @@ export function pairLines(pair: PairContext | null | undefined): ReactNode[] {
   if (d && d.share !== null) {
     const years = d.firstYear && d.lastYear ? (d.firstYear === d.lastYear ? ` · ${d.firstYear}` : ` · ${d.firstYear}–${d.lastYear}`) : "";
     // Short form (owner, 17 November 2026): whose contracts and from whom is in the "?" right after it.
-    out.push(<>{d.share >= 0.995 ? "Toate contractele firmei" : `${pct(d.share)} din contractele firmei`}{years} <Term tip id="dependenta-firma" /></>);
+    // A ratio of shares on both sides: where the firm's total includes estimated equal shares of contracts with several
+    // winners, the line's explanation opens from the word „estimat” and says so (owner, 15 December 2026).
+    const about = GLOSSARY["dependenta-firma"];
+    out.push(<>{d.share >= 0.995 ? "Toate contractele firmei" : `${pct(d.share)} din contractele firmei`}{years} {d.estimated
+      ? <>· <Term tip hold="line" title={about.title} text={`${about.text}\n${ESTIMATED_SHARES_TIP.text}`}>{ESTIMATED_SHARES}</Term></>
+      : <Term tip id="dependenta-firma" />}</>);
   }
   const s = pair.size;
   if (s && (s.employees !== null || s.turnoverRon !== null)) {

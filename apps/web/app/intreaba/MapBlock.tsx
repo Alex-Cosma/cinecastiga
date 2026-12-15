@@ -21,7 +21,9 @@ import { G } from "../../components/ghost/Ghost";
 import { chartPace } from "../../components/motion/pace";
 import { SelectPath } from "../../components/motion/Selection";
 import { EASE_CAMERA } from "../../components/motion/outline";
-import { countyMetrics, localNotes, mapFirm, metricWords, nationalMetric, type CountyMetric, type MapLensValue } from "./map-answer";
+import { countyMetrics, firmShare, lensEstimated, localNotes, mapFirm, metricWords, nationalMetric, recordWords, sumsHoldParts, type CountyMetric, type MapLensValue } from "./map-answer";
+import { ESTIMATED_SHARES } from "../../lib/consortium";
+import { EstimateMark } from "./answer/TotalLine";
 import { TipBox } from "./use-tip";
 import { useAdjustedReading } from "./answer/reading";
 
@@ -40,7 +42,7 @@ const LENS_UNIT: Record<MapLensValue, string> = { value: "lei", count: "înregis
 const NO_FACTS: AnswerFact<MapFacts> = { status: "none" };
 
 /** The county under the pointer: what the map shows there, in the answer's words. */
-export function CountyTip({ label, value, count, national, asCount, lens, metric }: {
+export function CountyTip({ label, value, count, national, asCount, lens, metric, estimated = false }: {
   label: string;
   value: number;
   count: number;
@@ -49,6 +51,8 @@ export function CountyTip({ label, value, count, national, asCount, lens, metric
   /** F5: the lens beyond value and records, and the county's number on it. */
   lens?: MapLensValue;
   metric?: CountyMetric;
+  /** The lens divides the county's value by something of the firm, on equal shares (map-answer.ts lensEstimated). */
+  estimated?: boolean;
 }) {
   // On a count the value is the number of records: said once, in words.
   const share = national > 0 ? `${formatShare(value / national)} din total` : null;
@@ -59,7 +63,7 @@ export function CountyTip({ label, value, count, national, asCount, lens, metric
       {value > 0 ? (
         <>
           {other ? (
-            <div className="v">{metric?.metric !== null && metric?.metric !== undefined ? `${metricWords(other, metric.metric)}${other === "seat" ? " la firme din județ" : ""}` : "—"}</div>
+            <div className="v">{metric?.metric !== null && metric?.metric !== undefined ? `${metricWords(other, metric.metric)}${other === "seat" ? " la firme din județ" : ""}${estimated ? ` · ${ESTIMATED_SHARES}` : ""}` : "—"}</div>
           ) : (
             <div className="v">{asCount ? countWords(value, "înregistrare", "înregistrări") : formatRon(value)}</div>
           )}
@@ -163,6 +167,7 @@ export default function MapBlock({
   const asked = spec as AskSpec;
   const asCount = lens === "count";
   const firm = mapFirm(asked);
+  const estimated = lensEstimated(lens, asked);
   const ready = facts.status === "ready" ? facts.value : null;
   // With the sums adjusted (lib/sum-mode.ts) the largest record keeps its SEAP value (the facts send it so), and a
   // share of it against the adjusted county total would contradict that value: it is left out (owner, 10 December 2026).
@@ -208,7 +213,8 @@ export default function MapBlock({
         { label: "Pe locuitor", value: m.metric !== null ? metricWords(lens, m.metric) : "—" },
         { label: "Populație", value: formatInt(local.population[row!.county]) },
       ] : []),
-      ...(lens === "share" && f?.base ? [{ label: firm && asked.filters.adminName ? "Cota firmelor" : "Cota firmei", value: `${formatShare(value / f.base.value)} din ${formatRon(f.base.value)}` }] : []),
+      // The firm's part of the county's value on equal shares (firmShare), said as the estimate it is.
+      ...(lens === "share" && f?.base ? [{ label: `${firm && asked.filters.adminName ? "Cota firmelor" : "Cota firmei"}${estimated ? ` (${ESTIMATED_SHARES})` : ""}`, value: `${formatShare(firmShare(f) ?? 0)} din ${formatRon(f.base.value)}` }] : []),
       ...(firm && f ? [{ label: "Cumpărători", value: formatInt(f.buyers) }] : []),
       ...(!firm && lens !== "share" && national > 0 ? [{ label: "Din selecție", value: formatShare((asCount ? count : value) / national) }] : []),
     ] : [];
@@ -216,12 +222,15 @@ export default function MapBlock({
     if (value > 0 && m.muted && (lens === "seat" || lens === "share" || lens === "value_per_capita")) lines.push({ text: `Gri pe hartă: ${m.muted}` });
     if (value > 0 && f?.buyer && !firm) lines.push({ text: <>Cel mai mare cumpărător: <EntityName id={f.buyer.id} role="authority">{f.buyer.name}</EntityName> · {formatShare(f.buyer.value / f.value)}</> });
     if (value > 0 && f?.record) lines.push({
-      text: adjusted ? `Cea mai mare înregistrare: ${formatRon(f.record.value)}` : `Cea mai mare înregistrare: ${formatRon(f.record.value)} · ${formatShare(f.record.value / f.value)}`,
+      // Of the county's value on the card: on one firm's map the facts' own sum is its shares, the card's its own total.
+      text: recordWords(f.record.value, value, adjusted, sumsHoldParts(asked)),
       records: sources("Vezi în surse", asked, "value"),
     });
     if (value > 0 && lens === "seat" && f?.seat) for (const r of SEAT_ROWS) {
       const part = f.seat[r.key];
-      const words = `${r.indent ? "  " : ""}${r.label}: ${formatRon(part.value)} · ${formatShare(f.value > 0 ? part.value / f.value : 0)}`;
+      const said = `${r.indent ? "  " : ""}${r.label}: ${formatRon(part.value)} · ${formatShare(f.value > 0 ? part.value / f.value : 0)}`;
+      // The split's first row carries the mark for all of them.
+      const words = estimated && r.key === "same" ? <>{said} <EstimateMark /></> : said;
       lines.push(r.seat && part.count > 0
         ? { text: words, records: sources(recordsWords(part.count), { ...asked, filters: { ...asked.filters, firmSeat: r.seat } }) }
         : { text: words });
@@ -341,6 +350,7 @@ export default function MapBlock({
           <span>mai mult</span>
           {(lens === "seat" || lens === "share" || lens === "value_per_capita") && <span className="sw ask-county-muted" aria-label="date puține" />}
           <span className="qb"><HelpTip tip={unknownNote ? { ...LEGEND_TIP, text: `${LEGEND_TIP.text} ${unknownNote}` } : LEGEND_TIP} /></span>
+          {estimated && <EstimateMark />}
         </div>
         {card && (() => {
           const c = cardOf(card.label, card.key);
@@ -370,7 +380,7 @@ export default function MapBlock({
         {tip && (
           <TipBox x={tip.x} y={tip.y}>
             <CountyTip label={tip.label} value={tipRow?.value ?? 0} count={tipRow?.count ?? 0} national={national} asCount={asCount}
-              lens={lens} metric={metricOf(tip.key)} />
+              lens={lens} metric={metricOf(tip.key)} estimated={estimated} />
           </TipBox>
         )}
       </div>

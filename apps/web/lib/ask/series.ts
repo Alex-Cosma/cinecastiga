@@ -19,6 +19,11 @@ export interface SeriesPoint {
   month?: number;
   /** A split's value and records per part (SeriesData.parts' keys); their sum is the bar. */
   parts?: Record<string, { value: number; count: number }>;
+  /**
+   * One firm's own records (owner, 15 December 2026): of `value`, the whole value of the contracts the firm won with
+   * other winners. Absent on any other series, and from answers stored before.
+   */
+  joint?: number;
 }
 /** A part of a split, bottom to top: the channels, or the divisions and „Alte domenii”. */
 export interface SeriesPart { key: string; label: string; code?: string; /** A division's catalogue name, for the legend's (?). */ name?: string }
@@ -57,7 +62,7 @@ export function pickDivisions(values: ReadonlyMap<string | null, number>): strin
 }
 
 /** A grouped row of the engine: the bar's key ("2025" or "2025-03"), its part (null unsplit), sums and, with a marker, the same months' sums. */
-export interface SeriesRow { k: string | null; part: string | null; v: string; n: string; vm?: string | null; nm?: string | null }
+export interface SeriesRow { k: string | null; part: string | null; v: string; n: string; vm?: string | null; nm?: string | null; /** A firm's own series: the part of `v` won with other winners. */ vj?: string | null }
 
 /**
  * The series of the grouped rows (years, or months of years), its parts and
@@ -82,10 +87,12 @@ export function assembleSeries(rows: readonly SeriesRow[], o: { grain: "year" | 
   }
   // The sums are added as the database's exact decimals (a bar of several parts is their exact sum, as one row would be).
   const exact = (values: readonly string[]) => values.length === 1 ? Number(values[0]) : Number(sumDecimalStrings(values));
-  const points = new Map<string, { v: string[]; n: number; parts: Map<string, { v: string[]; n: number }> }>();
+  const points = new Map<string, { v: string[]; vj: string[]; n: number; parts: Map<string, { v: string[]; n: number }> }>();
+  const joint = dated.some((r) => r.vj != null);
   for (const r of dated) {
-    const at: { v: string[]; n: number; parts: Map<string, { v: string[]; n: number }> } = points.get(r.k!) ?? { v: [], n: 0, parts: new Map() };
+    const at: { v: string[]; vj: string[]; n: number; parts: Map<string, { v: string[]; n: number }> } = points.get(r.k!) ?? { v: [], vj: [], n: 0, parts: new Map() };
     at.v.push(r.v);
+    if (r.vj != null) at.vj.push(r.vj);
     at.n += Number(r.n);
     if (parts) {
       const part = partOf(r.part) ?? OTHER_PART.key, p = at.parts.get(part) ?? { v: [], n: 0 };
@@ -98,6 +105,7 @@ export function assembleSeries(rows: readonly SeriesRow[], o: { grain: "year" | 
   const series = [...points.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([key, at]): SeriesPoint => ({
     year: Number(key.slice(0, 4)), value: exact(at.v), count: at.n,
     ...(o.grain === "month" ? { month: Number(key.slice(5, 7)) } : {}),
+    ...(joint ? { joint: at.vj.length ? exact(at.vj) : 0 } : {}),
     ...(parts ? { parts: Object.fromEntries([...at.parts.entries()].map(([part, p]) => [part, { value: exact(p.v), count: p.n }])) } : {}),
   }));
   let ref: SeriesRef | undefined;

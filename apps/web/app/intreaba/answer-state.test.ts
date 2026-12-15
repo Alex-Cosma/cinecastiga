@@ -134,6 +134,16 @@ describe("«Rezultatul afișat · CSV» with the strip's state", () => {
     expect(band.slice(0, 2)).toEqual(["nume,sediu,valoare_lei,achizitii,populatie,angajati", '"PORR","Cluj",10,2,,"1–9 angajați"']);
     const none = answerCsv(table("Cluj"), { block: "table", dim: "supplier", measure: "value", filters: { maxEmployees: 0 } }, "Firme").text.split("\r\n");
     expect(none[1]).toBe('"PORR","Cluj",10,2,,"fără angajați"');
+    // Firms' own totals: the two parts are the file's last columns (alone = the total less the part won with others).
+    const own = (rows: object[]): BlockData => ({ block: "table", rows }) as unknown as BlockData;
+    const two = answerCsv(own([{ entityId: 1, name: "PORR", county: "Cluj", value: 10.5, count: 2, joint: 4.25 }, { entityId: 2, name: "ALFA", county: "Cluj", value: 3, count: 1, joint: 0 }]),
+      { block: "table", dim: "supplier", measure: "value", filters: { minEmployees: 1, maxEmployees: 9 } }, "Firme").text.replace(/^﻿/, "").split("\r\n");
+    expect(two.slice(0, 3)).toEqual(["nume,sediu,valoare_lei,achizitii,populatie,angajati,singura_lei,cu_alti_castigatori_lei", '"PORR","Cluj",10.5,2,,"1–9 angajați",6.25,4.25', '"ALFA","Cluj",3,1,,"1–9 angajați",3,0']);
+    const one = answerCsv({ block: "stat", stat: { value: 10.5, count: 2, joint: 4.25 } } as BlockData, { block: "stat", measure: "value", filters: { supplierId: 1 } }, "Total").text.replace(/^﻿/, "").split("\r\n");
+    expect(one.slice(0, 2)).toEqual(["valoare_lei,achizitii,singura_lei,cu_alti_castigatori_lei", "10.5,2,6.25,4.25"]);
+    const years = answerCsv({ block: "timeseries", series: [{ year: 2024, value: 8, count: 2, joint: 0 }, { year: 2025, value: 10.5, count: 3, joint: 4.25 }] } as BlockData,
+      { block: "timeseries", measure: "value", filters: { supplierId: 1 } }, "Evoluție").text.replace(/^﻿/, "").split("\r\n");
+    expect(years.slice(0, 3)).toEqual(["an,valoare_lei,achizitii,singura_lei,cu_alti_castigatori_lei", "2024,8,2,8,0", "2025,10.5,3,6.25,4.25"]);
     // An institution's place stays its county; a ranking of institutions has no band of firms.
     const institutions = answerCsv(table("Cluj"), { block: "table", dim: "authority", measure: "value", filters: { minEmployees: 1, maxEmployees: 9 } }, "Instituții").text;
     expect(institutions.replace(/^﻿/, "").split("\r\n")[0]).toBe("nume,judet,valoare_lei,achizitii,populatie");
@@ -218,7 +228,8 @@ describe("«Rezultatul afișat · CSV» of a trend", () => {
   it("keeps the county of an institution, no county column on counties, and an old answer's one list", () => {
     const institutions = answerCsv(trendFixture({ noun: "instituții" }), trendSpec({ change: "down" }, { dim: "authority" }), "T", { group: "scaderi" });
     expect(institutions.text.split("\r\n")[0]).toBe("﻿nume,judet,2024,2025,diferenta_lei,etichete,partener,grupa");
-    expect(institutions.text.split("\r\n")[1]).toBe('"DELTA SA","București",800,200,-600,"în asociere","în 2024: 50% de la SPITALUL EXEMPLU","scaderi"');
+    // An institution's total is its own, whoever won its contracts: no label of shares on its row (owner, 15 December 2026).
+    expect(institutions.text.split("\r\n")[1]).toBe('"DELTA SA","București",800,200,-600,"","în 2024: 50% de la SPITALUL EXEMPLU","scaderi"');
     const counties = answerCsv(trendFixture({ noun: "județe", rowFacts: undefined, groups: trendGroups({ up: [{ entityId: null, name: "Cluj", county: null, valueA: 10, valueB: 20 }] }) }),
       trendSpec({ change: "up" }, { dim: "county" }), "T");
     expect(counties.text.split("\r\n").slice(0, 2)).toEqual(["﻿nume,2024,2025,diferenta_lei,etichete,partener", '"Cluj",10,20,10,"",""']);

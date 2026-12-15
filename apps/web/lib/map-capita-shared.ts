@@ -414,7 +414,8 @@ export interface MapUatResponse {
   years: { year: string; value: number; records: number; perCapita: number | null; countyPerCapita: number | null; hallsPerCapita?: number | null; selected: boolean }[];
   cpv: { code: string | null; name: string; value: number; records: number }[];
   channels: { da: number; contracts: number };
-  suppliers: { id: string; name: string; value: number; records: number }[];
+  /** `estimated`: the firm's sum includes equal shares of contracts with several winners (SEAP publishes no part per winner). */
+  suppliers: { id: string; name: string; value: number; records: number; estimated?: boolean }[];
   neighbours: { key: string; name: string; perCapita: number | null }[];
   /** With `both=1`: the same panel at the base year's prices (its own places, its own largest suppliers). */
   real?: MapUatResponse;

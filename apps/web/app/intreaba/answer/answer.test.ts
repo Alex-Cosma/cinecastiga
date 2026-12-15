@@ -114,10 +114,18 @@ describe("the total line and the longer list (21)", () => {
     expect(markup).toMatch(/<span class="term term-tip[^"]*info-mark"><button[^>]*>.*<span class="d-sr-only">Valoare înregistrată, nu plăți<\/span>/);
     const box = /<span id="[^"]*" class="term-def"[^>]*>(.*?)<\/span><\/span><\/p>$/.exec(markup)?.[1] ?? "";
     expect(text(box)).toMatch(/^Valoare înregistrată Nu plăți\. .*nu dovedește că banii au fost plătiți\.$/);
-    // On a ranking of firms the same box says that a consortium's value is split equally: still one mark.
-    const firms = html(TotalLine, { joint: true, children: "Din 10 lei" });
+    // After a list of firms' own totals the same box says their two parts and that they do not add up: still one mark.
+    const firms = html(TotalLine, { firms: "own", children: "Din 10 lei" });
     expect(firms.match(/class="term-trigger"/g)).toHaveLength(1);
-    expect(text(firms)).toContain("În asociere: cote egale. Mai multe firme care câștigă împreună același contract.");
+    expect(text(firms)).toContain("Cu alți câștigători. Totalul unei firme are două părți");
+    expect(text(firms)).toContain("Totalurile firmelor nu se adună între ele");
+    expect(text(firms)).not.toMatch(/în asociere|cote egale/i);
+    // Rows that are still sums of shares (an answer from before the rule): the split is said as an estimate.
+    expect(text(html(TotalLine, { firms: "shares", children: "Din 10 lei" }))).toContain("Include părți estimate din contracte cu mai mulți câștigători");
+    // A category's total against the selection's is a breakdown by something of the firm: the mark „estimat”, outside the live region.
+    const band = html(TotalLine, { firms: "own", estimated: true, children: "412 firme: 10 lei" });
+    expect(/<span aria-live="polite" aria-atomic="true">(.*?)<\/span> <span class="qb cq-est">/.exec(band)?.[1]).toBe("412 firme: 10 lei");
+    expect(text(band)).toMatch(/412 firme: 10 lei estimat .*Include părți estimate/);
     expect(html(TotalLine, { note: false, children: "Din 10 lei" })).not.toContain("term-");
     // a line breaks before a "·", never between it and its condition
     expect(html(TotalLine, { note: false, conditions: ["fără SYSTRA"], children: "Din 10 lei" })).toContain('Din 10 lei <span class="qb-total-sep" aria-hidden="true">·</span> <span class="qb-total-cond">fără SYSTRA</span>');

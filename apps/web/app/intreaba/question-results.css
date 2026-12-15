@@ -1539,3 +1539,43 @@ a.cq-source-main { justify-content: center; text-decoration: none; }
 }
 @media (min-width: 601px) and (max-width: 850px) { .cq-rank-value { min-width: 200px; } }
 
+
+/* A firm's own total (owner, 15 December 2026), drawn as on the firm's page (entity.css): what it won alone is the solid
+   colour; the whole value of the contracts won with other winners is the same colour at 30 % inside its outline, so it
+   reads as part of the same sum, and the outline keeps the two apart in both themes without relying on the tint. The
+   ranking's bars, one firm's years and the key that names the pair share it. */
+.cq-own { --own: var(--accent); }
+.cq-sw { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 2px; }
+.cq-sw-alone, .cq-bar-own > .cq-bar-alone, .ask-ts .bar.is-own > .ts-alone { background-color: var(--own); }
+.cq-sw-joint, .cq-bar-own > .cq-bar-joint, .ask-ts .bar.is-own > .ts-joint { background-color: color-mix(in srgb, var(--own) 30%, var(--surface)); box-shadow: inset 0 0 0 1px var(--own); }
+/* The ranking: one bar of two parts against the list's largest row, grown as one piece. */
+.cq-bar-track > .cq-bar-own { display: flex; height: 100%; }
+.cq-bar-track > .cq-bar-own > i { flex: 1 0 0; min-width: 0; border-radius: 0; }
+.cq-bar-track > .cq-bar-own > i:first-child { border-top-left-radius: 10px; border-bottom-left-radius: 10px; }
+.cq-bar-track > .cq-bar-own > i:last-child { border-top-right-radius: 10px; border-bottom-right-radius: 10px; }
+/* The outline needs a pixel more than the solid bar to keep its tint in view. */
+.cq-own .cq-bar-track { height: 7px; }
+/* The sum says both parts on hover, focus or a tap: the dotted line is its only mark, so the figures stay aligned. */
+.cq-own-val > .term-trigger { font: inherit; color: inherit; }
+.cq-own-val > .term-trigger > .term-mark { display: none; }
+/* The key of the pair, once above the bars; under one firm's total, the two parts with their sums. */
+.cq-own-key { display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; margin: 0 0 6px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.cq-own-key > span { display: inline-flex; align-items: center; gap: 6px; }
+.cq-own-key .qb { display: inline-flex; font-size: 13px; line-height: 1; }
+.cq-own-parts { justify-content: center; margin: 6px 0 0; font-variant-numeric: tabular-nums; }
+.ask-ts-wrap > .ts-own-key { margin: 0; padding: 0 16px; }
+/* One firm's years: the two parts stacked in the column, alone at the bottom. */
+.cq-result .ask-ts .bar.is-own { background: none; }
+.ask-ts .bar.is-own > .ts-alone, .ask-ts .bar.is-own > .ts-joint { display: block; flex: none; width: 100%; }
+.ask-ts .bar.is-own > .ts-joint, .ask-ts .bar.is-own > .ts-alone:not(:has(~ .ts-joint)) { border-radius: 3px 3px 0 0; }
+.cq-result .ask-ts .col.partial .bar.is-own > :is(.ts-alone, .ts-joint) { background-image: repeating-linear-gradient(135deg, transparent 0 4px, var(--paper) 4px 7px); }
+/* The tables' columns of the two parts need a wide screen; a narrow one reads them in the value's tip. */
+.cq-own-th { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+@media (max-width: 720px) { .cq-result .ask-table .cq-own-col { display: none; } }
+/* The mark of a figure that includes estimated shares: the kit's tag, no taller than the line it ends. */
+.cq-est { display: inline-flex; vertical-align: middle; font-size: inherit; line-height: inherit; }
+.cq-est > .qb-tag { padding-block: 0; line-height: 1.4; font-weight: 400; letter-spacing: 0; text-transform: none; }
+
+/* „estimat” beside an institution's largest firm (winner-words.ts): a tag of its own would add a line to every row of
+   a phone's ranking, so it is shown only where the two fit on one line. */
+@media (max-width: 720px) { .cq-rank-facts .qb-tag--est { display: none; } }

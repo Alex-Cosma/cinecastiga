@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { entityYearsFrom, type EntityYear } from "../../../lib/marts";
-import { axisLabel, bucharestYear, entityTitle, evidenceWithPeriod, ledgerTotals, niceTop, signalNames, tipLeft, turnoverApartWords, yearsModel, yearWords } from "./entity-top";
+import { axisLabel, bucharestYear, contractsOnce, entityTitle, evidenceWithPeriod, ledgerTotals, niceTop, ownFacts, signalNames, tipLeft, turnoverApartWords, yearsModel, yearWords } from "./entity-top";
 
 // The entity page's top (owner, 2 November 2026): the risk on its bands, a ledger per channel, the value per year.
 const AGNITA: EntityYear[] = [
@@ -19,9 +19,55 @@ describe("the entity's years", () => {
       { src: "contracts", y: null, n: 2, v: "1000.5" },
     ]);
     expect(years.map((y) => y.year)).toEqual([2018, 2021]);
-    expect(years[1]).toEqual({ year: 2021, nDa: 497, valueDa: "1484822.10", nCt: 6, valueCt: "2409624.00" });
-    expect(undated).toEqual({ nDa: 0, valueDa: "0", nCt: 2, valueCt: "1000.50" });
-    expect(ledgerTotals(years, undated)).toEqual({ nDa: 1280, valueDa: "2354368.10", nCt: 8, valueCt: "2410624.50" });
+    expect(years[1]).toMatchObject({ year: 2021, nDa: 497, valueDa: "1484822.10", nCt: 6, valueCt: "2409624.00" });
+    expect(undated).toMatchObject({ nDa: 0, valueDa: "0", nCt: 2, valueCt: "1000.50" });
+    expect(ledgerTotals(years, undated)).toMatchObject({ nDa: 1280, valueDa: "2354368.10", nCt: 8, valueCt: "2410624.50" });
+    // Rows without the columns of contracts with several winners: every contract row is a contract of one winner.
+    expect(ledgerTotals(years, undated)).toMatchObject({ nContracts: 8, nJoint: 0, jointPart: "0.00", jointFull: "0.00" });
+  });
+
+  // A firm with contracts won with other winners (owner, 15 December 2026): 2 of its 3 contracts of 2023, where its
+  // estimated shares are 300 of a whole 1.000; one contract of 500 alone and 4 direct acquisitions of 100.
+  const JOINT = entityYearsFrom([
+    { src: "da", y: "2023", n: 4, v: "100" },
+    { src: "contracts", y: "2023", n: 3, v: "800", nk: 3, nj: 2, jp: "300", jf: "1000" },
+    { src: "contracts", y: "2024", n: 1, v: "250.5", nk: 1, nj: 1, jp: "250.5", jf: "501" },
+    { src: "contracts", y: null, n: 1, v: "40", nk: 1, nj: 0, jp: "0", jf: "0" },
+  ]);
+
+  it("reads a firm's two facts from the sums: won alone, and the whole value of the contracts won with others", () => {
+    const ledger = ledgerTotals(JOINT.years, JOINT.undated);
+    expect(ledger).toMatchObject({ nDa: 4, nCt: 5, nJoint: 3, jointPart: "550.50", jointFull: "1501.00" });
+    // Alone: 100 + (800 − 300) + 0 + 40 = 640 over 4 + 1 + 1 records; with others: 1.000 + 501; the total is both.
+    expect(ownFacts(ledger)).toEqual({ nAlone: 6, alone: 640, nJoint: 3, joint: 1501, total: 2141 });
+    // A firm that never won alone has exactly nothing alone, whatever the cents of its shares.
+    expect(ownFacts({ nDa: 0, valueDa: "0", nCt: 26, valueCt: "16349939884.56", nJoint: 26, jointPart: "16349939884.56", jointFull: "57358229867.86" }))
+      .toEqual({ nAlone: 0, alone: 0, nJoint: 26, joint: 57358229867.86, total: 57358229867.86 });
+  });
+
+  it("draws such a firm's year as both facts on one scale, and the bars add up to its total without the undated rest", () => {
+    const model = yearsModel(JOINT.years, null, 2024, undefined, true)!;
+    expect(model.bars.map((b) => b.total)).toEqual([1600, 501]);
+    expect(model.bars[0]!.own).toEqual({ nAlone: 5, alone: 600, alonePct: 30, nJoint: 2, joint: 1000, jointPct: 50 });
+    expect(model.bars[1]!.own).toMatchObject({ nAlone: 0, alone: 0, nJoint: 1, joint: 501 });
+    expect(model.bars.reduce((sum, b) => sum + b.total, 0) + 40).toBe(ownFacts(ledgerTotals(JOINT.years, JOINT.undated)).total);
+    // The same years per channel, as any other chart draws them: the shares, not the whole contracts.
+    const channels = yearsModel(JOINT.years, null, 2024)!;
+    expect(channels.bars.map((b) => [b.total, b.own])).toEqual([[900, null], [250.5, null]]);
+    // Its tip says the two facts; a year with nothing won alone says only the other.
+    expect(yearWords(model.bars[0]!)).toEqual({ head: "2023 · 1.600 lei", lines: [
+      { key: "alone", text: "singură: 5 înregistrări · 600 lei" }, { key: "joint", text: "cu alți câștigători: 2 contracte · 1.000 lei" }] });
+    expect(yearWords(model.bars[1]!).lines).toEqual([{ key: "joint", text: "cu alți câștigători: 1 contract · 501 lei" }]);
+    // A turnover drawn apart is not said as a multiple of whole contracts that are not the firm's alone.
+    expect(yearsModel(JOINT.years, [{ year: 2023, value: 56_400_000 }], 2024, undefined, true)!.turnoverApart)
+      .toBe("Cifra de afaceri (bilanț): 56,4 mil. lei pe an; prea mare ca să încapă pe aceeași axă.");
+  });
+
+  it("counts an institution's contract once in its years", () => {
+    expect(JOINT.years.map(contractsOnce).map((y) => y.nCt)).toEqual([3, 1]);
+    expect(contractsOnce({ nCt: 5336, nContracts: 2727 }).nCt).toBe(2727);
+    // Years read without the count keep their rows.
+    expect(contractsOnce({ nCt: 6 }).nCt).toBe(6);
   });
 
   it("draws every year from the first to the last, a gap included, on a scale over the bars and the turnover", () => {
@@ -78,8 +124,10 @@ describe("the entity's years", () => {
 
   it("says a year as its tip does, the numerals with „de” from 20", () => {
     const model = yearsModel(AGNITA, [{ year: 2026, value: 2_000_000 }], 2026)!;
-    expect(yearWords(model.bars[3]!)).toEqual({ head: "2021 · 3,9 mil. lei", da: "497 de achiziții directe · 1,5 mil. lei", ct: "6 contracte · 2,4 mil. lei", turnover: null });
-    expect(yearWords(model.bars.at(-1)!)).toMatchObject({ head: "2026 (parțial) · 878.540 lei", ct: null, turnover: "cifră de afaceri · 2 mil. lei" });
+    expect(yearWords(model.bars[3]!)).toEqual({ head: "2021 · 3,9 mil. lei", lines: [
+      { key: "da", text: "497 de achiziții directe · 1,5 mil. lei" }, { key: "ct", text: "6 contracte · 2,4 mil. lei" }] });
+    expect(yearWords(model.bars.at(-1)!)).toEqual({ head: "2026 (parțial) · 878.540 lei", lines: [
+      { key: "da", text: "318 achiziții directe · 878.540 lei" }, { key: "turnover", text: "cifră de afaceri · 2 mil. lei" }] });
   });
 
   it("says a signal's one-year period once, at the head of its line", () => {
@@ -177,7 +225,32 @@ describe("the entity page's top", () => {
   it("lists each channel with its records, its value and its link, then the recorded total", () => {
     for (const words of ["Achiziții directe&nbsp;→", "Contracte prin proceduri&nbsp;→", "Total înregistrat", "Înregistrări", "Valoare"]) expect(page).toContain(words);
     expect(page).toContain('<Term tip id="valoare-inregistrata" />');
-    expect(page).toContain("{formatRon(Number(txCounts.valueExact))}");
+    // An institution's total is its shares added up, unchanged; a firm's own total where it won with other winners.
+    expect(page).toContain("const totalExact = own ? txCounts.ownExact : txCounts.valueExact;");
+    expect(page).toContain("<StillSum nominal={formatRon(Number(totalExact))} real={formatRon(totalReal)} />");
+  });
+
+  it("gives a firm that won with other winners its two facts in the channels' place, with one explanation (owner, 15 December 2026)", () => {
+    const ledger = page.slice(page.indexOf('<table className="ent-ledger">'), page.indexOf("</table>"));
+    expect(ledger.indexOf("{facts && factsReal ? <>")).toBeLessThan(ledger.indexOf("Achiziții directe&nbsp;→"));
+    for (const words of ["<span>Singură</span>", "<span className=\"ent-keep\">&nbsp;<Term tip title={WITH_OTHERS_TIP.title} text={WITH_OTHERS_TIP.text} /></span>", "ent-sw-alone", "ent-sw-joint"]) expect(ledger).toContain(words);
+    // Each fact opens the records table on its records (the row without records is plain words, never a dead end),
+    // and the address keeps the role of an entity that both buys and sells.
+    expect(ledger).toContain("{facts.nAlone > 0 ? wonLink(WON_ALONE, \"Singură\") : <span>Singură</span>}");
+    expect(ledger).toContain("{wonLink(WON_WITH_OTHERS, \"Cu alți câștigători\")}<span className=\"ent-keep\">&nbsp;<Term");
+    expect(page).toContain("<TableLink href={`?${new URLSearchParams({ ...(bothRoles ? { rol: rolParam } : {}), castigatori: how }).toString()}#achizitii`}");
+    expect(page).toContain("filter={{ [WINNERS]: { kind: \"options\", values: [how] } }}>{label}</TableLink>");
+    expect(page).toContain("const own = !isAuth && txCounts.nJoint > 0;");
+    // The second fact is the same colour, lighter, inside an outline: never a second hue.
+    expect(css).toMatch(/\.ent-sw-joint,\.ent-years-joint,[^{]*\{background-color:color-mix\(in srgb,var\(--own\) \d+%,var\(--surface\)\);box-shadow:inset 0 0 0 1px var\(--own\)\}/);
+    expect(page).not.toMatch(/în consorțiu|în asociere/);
+  });
+
+  it("counts an institution's contract once on its tabs, and the tabs' number is the table's", () => {
+    expect(page).toContain('return c.nDa + (role === "authority" ? c.nContracts : c.nCt) + (listed ? c.nHeld : 0);');
+    expect(page).toContain('count: formatInt(nListed)');
+    expect(page).toContain("count={nListed}");
+    expect(page).not.toContain("txCounts.nDa + txCounts.nCt");
   });
 
   it("centres each region in the strip and never colours the score's figure with a pill's background", () => {

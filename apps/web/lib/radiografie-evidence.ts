@@ -106,6 +106,6 @@ export async function readRadiografieEvidence(sql: DbSql, authorityId: string, r
   return sourceEvidence({ title: `Tipar de loturi · CPV ${pattern.cpv_class}`, methodology: "radiografie-rf-2026.5",
     records, context: { kind: "radiografie", authorityId, selection, sourceBinding:binding, cpvClass: pattern.cpv_class, pattern: pattern.kind,
       notices, memberIds: members, recordedValueExact: pattern.recordedValue, membership: "current_contract_allocations_in_recorded_notices" },
-    warnings: ["Sunt prezentate cotele furnizorilor selectați din contractele disponibile pentru anunțurile tiparului. Valorile din matrice pot reprezenta contracte integrale; nu se adună repetat pentru fiecare membru al unui consorțiu.",
+    warnings: ["Sunt prezentate părțile estimate ale firmelor selectate din contractele disponibile pentru anunțurile tiparului. Valorile din matrice sunt ale contractelor întregi; un contract cu mai mulți câștigători nu se adună de mai multe ori.",
       "Un tipar de câștigători este o pistă de verificare. Datele nu includ toate ofertele respinse."] });
 }

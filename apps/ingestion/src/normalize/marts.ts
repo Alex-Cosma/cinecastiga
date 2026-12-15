@@ -32,7 +32,7 @@ export interface MartsReport {
   spendByCountyMs: number;
 }
 
-const TOP_ENTITIES_LIMIT = 200;
+export const TOP_ENTITIES_LIMIT = 200;
 const TOP_PARTNERS_PER_ENTITY = 5;
 const DA_BOUND_FALLBACK = 2_000_000;
 const AWARD_BOUND_FALLBACK = CONTRACT_VALUE_CAP_RON;
@@ -224,23 +224,29 @@ export async function runMarts(
       create temp table award_spend on commit drop as
       select contract_id, authority_id auth, supplier_id winner,
              closing_value share, finalization_date::date dt,
-             acquisition_type atype, cpv_code cpv
+             acquisition_type atype, cpv_code cpv,
+             contract_value_full whole, n_winners winners
       from marts.contract_transactions where closing_value > 0
     `;
     // A DA whose recorded supplier is its own authority (audit F12) has no known
     // supplier: it stays in the authority's total, like a DA without supplier,
     // and never becomes supplier revenue, a partner or a dependency.
+    // joint_part / joint_full (owner, 15 December 2026): on a contract with several winners, this winner's share and
+    // the contract's whole value; null on every other row. The sums below add them beside the split, never into it.
     await q`
       create temp table pair_spend on commit drop as
       select da.authority_entity_id authority_id,
              nullif(da.supplier_entity_id, da.authority_entity_id) supplier_id,
              'da'::text src, da.id record_id, da.closing_value ron_full,
-             da.closing_value ron_split, da.finalization_date activity_date
+             da.closing_value ron_split, da.finalization_date activity_date,
+             null::numeric joint_part, null::numeric joint_full
       from core.direct_acquisitions da
       where da.state = 'Oferta acceptata'
         and da.closing_value > 0 and da.closing_value <= ${daBound}
       union all
-      select auth, winner, 'award', contract_id, share, share, dt from award_spend
+      select auth, winner, 'award', contract_id, share, share, dt,
+             case when winners > 1 then share end, case when winners > 1 then whole end
+      from award_spend
     `;
 
     // ── national_stats: per (kind, year) + headline year-null rows ────────────
@@ -312,16 +318,21 @@ export async function runMarts(
     `;
 
     // ── entity_profile: supplier side (both attributions) ───────────────────
+    // n_contracts_joint: the entity's contracts less its rows of contracts with one winner (each such contract is one
+    // row), so it rides on the distinct count the insert already makes; a second distinct count sorted every group again
+    // (the firms' insert, local copy, 15 December 2026: 12–13 s without it, 13–27 s with it).
     await q`
       insert into marts.entity_profile
         (entity_id, role, n_contracts, n_das, total_ron_full, total_ron_split,
-         first_activity, last_activity)
+         first_activity, last_activity, joint_ron_part, joint_ron_full, n_contracts_joint)
       select
         supplier_id, 'supplier',
         count(distinct record_id) filter (where src = 'award')::int,
         count(*) filter (where src = 'da')::int,
         sum(ron_full), sum(ron_split),
-        min(activity_date)::text, max(activity_date)::text
+        min(activity_date)::text, max(activity_date)::text,
+        coalesce(sum(joint_part), 0), coalesce(sum(joint_full), 0),
+        (count(distinct record_id) filter (where src = 'award') - count(*) filter (where src = 'award' and joint_part is null))::int
       from pair_spend where supplier_id is not null
       group by supplier_id
     `;
@@ -329,13 +340,15 @@ export async function runMarts(
     await q`
       insert into marts.entity_profile
         (entity_id, role, n_contracts, n_das, total_ron_full, total_ron_split,
-         first_activity, last_activity)
+         first_activity, last_activity, joint_ron_part, joint_ron_full, n_contracts_joint)
       select
         authority_id, 'authority',
         count(distinct record_id) filter (where src = 'award')::int,
         count(*) filter (where src = 'da')::int,
         sum(ron_split), sum(ron_split),
-        min(activity_date)::text, max(activity_date)::text
+        min(activity_date)::text, max(activity_date)::text,
+        coalesce(sum(joint_part), 0), coalesce(sum(joint_full), 0),
+        (count(distinct record_id) filter (where src = 'award') - count(*) filter (where src = 'award' and joint_part is null))::int
       from pair_spend where authority_id is not null
       group by authority_id
     `;
@@ -386,12 +399,16 @@ export async function runMarts(
     const spendByCountyMs = Date.now() - started;
 
     // ── top_entities (leaderboards per role) ────────────────────────────────
+    // A firm's own total is what it won alone plus the whole value of what it won with other winners (owner,
+    // 15 December 2026), so firms are ranked by it; institutions by their total, as before. The columns keep
+    // their meaning: total_ron_full is still the sum of shares, with the joint columns beside it.
     await q`
-      insert into marts.top_entities (role, rank, entity_id, total_ron_full, n_contracts)
-      select role, rank, entity_id, total_ron_full, n_contracts
+      insert into marts.top_entities (role, rank, entity_id, total_ron_full, n_contracts, joint_ron_part, joint_ron_full, n_contracts_joint)
+      select role, rank, entity_id, total_ron_full, n_contracts, joint_ron_part, joint_ron_full, n_contracts_joint
       from (
-        select role, entity_id, total_ron_full, n_contracts,
-               row_number() over (partition by role order by total_ron_full desc nulls last) rank
+        select role, entity_id, total_ron_full, n_contracts, joint_ron_part, joint_ron_full, n_contracts_joint,
+               row_number() over (partition by role order by
+                 case when role = 'supplier' then total_ron_full - joint_ron_part + joint_ron_full else total_ron_full end desc nulls last) rank
         from marts.entity_profile
       ) r
       where rank <= ${TOP_ENTITIES_LIMIT}
@@ -399,17 +416,19 @@ export async function runMarts(
 
     // ── entity_top_partners (top counterparties both directions) ────────────
     await q`
-      insert into marts.entity_top_partners (entity_id, role, partner_entity_id, rank, n, total_ron)
+      insert into marts.entity_top_partners (entity_id, role, partner_entity_id, rank, n, total_ron, joint_ron_part, joint_ron_full)
       with agg as (
         select supplier_id as entity_id, 'supplier'::text role, authority_id as partner_entity_id,
-               count(*)::int n, sum(ron_split) total_ron
+               count(*)::int n, sum(ron_split) total_ron,
+               coalesce(sum(joint_part), 0) joint_ron_part, coalesce(sum(joint_full), 0) joint_ron_full
         from pair_spend where supplier_id is not null and authority_id is not null group by supplier_id, authority_id
         union all
         select authority_id, 'authority', supplier_id,
-               count(*)::int, sum(ron_split)
+               count(*)::int, sum(ron_split),
+               coalesce(sum(joint_part), 0), coalesce(sum(joint_full), 0)
         from pair_spend where authority_id is not null and supplier_id is not null group by authority_id, supplier_id
       )
-      select entity_id, role, partner_entity_id, rank, n, total_ron
+      select entity_id, role, partner_entity_id, rank, n, total_ron, joint_ron_part, joint_ron_full
       from (
         select *, row_number() over (partition by entity_id, role order by total_ron desc nulls last) rank
         from agg

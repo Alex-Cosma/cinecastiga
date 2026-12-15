@@ -5,7 +5,7 @@ import { countWords } from "../lib/ask/answer-text";
 /*
  * Home page figures (owner, 1 November 2026): the strip's total counts both
  * streams, the map reads value only (2 November: a county's records next to
- * "înregistrări contract–furnizor" looked larger than the country), the
+ * the country's contracts looked larger than the country), the
  * Romanian «de» on every count, the caveat opened from the strip and shown once,
  * and phone text no smaller than 12px (all-caps eyebrows 11px).
  */
@@ -36,9 +36,10 @@ describe("home counts", () => {
     // No icon, the years in the figures' size (owner, 21 November 2026).
     expect(page).toContain('<div className="d-national-label"><div><strong>{coverage}</strong>');
     expect(page).not.toContain("Înregistrări din");
-    // The contract item keeps its deliberate label: a consortium is one row per winner.
-    // (A word joiner after the dash keeps „contract–furnizor” on one line on a phone: polish 20 Nov, M2.)
-    expect(page).toContain('>înregistrări contract–{"\\u2060"}furnizor</Term>');
+    // The contract item counts contracts, each once, also with several winners (owner, 15 December 2026; before:
+    // „înregistrări contract–furnizor”, a row per winner).
+    expect(page).toContain('<Term hold="line" id="contract-procedura" tip>contracte din proceduri</Term>');
+    expect(page).not.toContain("contract–");
   });
 });
 

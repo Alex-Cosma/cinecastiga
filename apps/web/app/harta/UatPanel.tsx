@@ -6,6 +6,8 @@ import { G } from "@/components/ghost/Ghost";
 import { cancelNavPending } from "@/components/ghost/client";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import EntityName from "@/components/EntityName";
+import Term from "@/components/Term";
+import { ESTIMATED_SHARES_TIP } from "@/lib/consortium";
 import { countWords, wholeShare } from "@/lib/ask/answer-text";
 import { entityHref } from "@/lib/entity-href";
 import { nearRows, type MapUatResponse } from "@/lib/map-capita-shared";
@@ -439,10 +441,12 @@ export default function UatPanel({ siruta, query, hint, onClose, onPick, leaving
                 <Rows tip={t.bind} rows={d.cpv.slice(0, 5).map((c) => ({ key: c.code ?? "none", name: c.name, bar: pct(c.value, d.cpv[0]!.value), value: share(c.value, total),
                   tip: [c.code ? `${c.name} · CPV ${c.code}` : c.name, `${int(c.value)} lei · ${share(c.value, total)}`, withDe(c.records, "înregistrare", "înregistrări")] }))} />
               </div>
-              <div className="mx-p-sec"><h3>Cui?</h3>
+              {/* The firms divide the UAT's total: a contract with several winners is split equally between them, an
+                  estimate said once beside the question and on each such row's tip (owner, 15 December 2026). */}
+              <div className="mx-p-sec"><h3><span className="mx-p-est">Cui?{d.suppliers.some((s) => s.estimated) && <> <Term tip title={ESTIMATED_SHARES_TIP.title} text={ESTIMATED_SHARES_TIP.text} /></>}</span></h3>
                 {!top && <p>Fără furnizori în această selecție.</p>}
                 <Rows tip={t.bind} rows={d.suppliers.map((s) => ({ key: String(s.id), name: <EntityName id={s.id} role="supplier">{s.name}</EntityName>, bar: pct(s.value, top!.value),
-                  value: share(s.value, value), tip: [tidyName(s.name), `${int(s.value)} lei · ${share(s.value, value)} din total`, withDe(s.records, "înregistrare", "înregistrări")] }))} />
+                  value: share(s.value, value), tip: [tidyName(s.name), `${int(s.value)} lei · ${share(s.value, value)} din total`, `${withDe(s.records, "înregistrare", "înregistrări")}${s.estimated ? " · include părți estimate" : ""}`] }))} />
               </div>
             </div>
             {/* With the institutions (owner, 8 November 2026): which of the town hall's, and how much of the total. */}

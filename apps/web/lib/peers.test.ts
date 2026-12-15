@@ -1,7 +1,7 @@
 import { describe,expect,it } from "vitest";
 import { authorityPeerKind,parsePeerInput } from "./peers";
 import { authorityPeerKind as askKind,nameKind } from "./ask/authority-kind";
-import { peerSourceSpec } from "./peers-shared";
+import { peerJointNote,peerShown,peerSourceSpec } from "./peers-shared";
 const parse=(extra="")=>parsePeerInput(new URLSearchParams(`entityId=123&role=authority${extra}`));
 describe("peer comparison scope",()=>{
   it("requires exact identity role and keeps suggestions distinguishable from explicit year/domain",()=>{
@@ -38,5 +38,16 @@ describe("peer comparison scope",()=>{
     expect(spec.filters).toEqual({supplierId:42,supplierName:"Company",yearFrom:2024,yearTo:2024});
     expect(spec.population?.groups[0]?.conditions).toEqual([{field:"cpv",op:"in",values:["45"]}]);
     expect(()=>peerSourceSpec({id:"42",name:"Company",role:"supplier"},{dataset:"all",year:null,cpv:null,page:1})).toThrow();
+  });
+});
+describe("what a comparison shows of a member",()=>{
+  it("reads the shown numbers, and the rows' sums for a comparison saved before them",()=>{
+    const rows={totalExact:"13",meanRounded:"6.50",recordCount:2};
+    expect(peerShown({...rows,shown:{totalExact:"27",jointExact:"21",meanRounded:"13.50",count:2}})).toEqual({totalExact:"27",jointExact:"21",meanRounded:"13.50",count:2});
+    expect(peerShown(rows)).toEqual({totalExact:"13",jointExact:"0",meanRounded:"6.50",count:2});
+  });
+  it("says how a contract with several winners enters, by role, without a word for an association",()=>{
+    expect(peerJointNote("supplier")).toContain("valoarea lui întreagă");expect(peerJointNote("authority")).toContain("o singură dată");
+    for(const role of ["supplier","authority"] as const)expect(peerJointNote(role)).not.toMatch(/consor|asocier/i);
   });
 });

@@ -7,7 +7,7 @@ import Term from "@/components/Term";
 import { countWords } from "@/lib/ask/answer-text";
 import "./query-recipes.css";
 
-const fields = { date:"Data achiziției", value:"Valoarea pe câștigător (lei)", authority:"Instituții", supplier:"Firme", cpv:"Coduri CPV", county:"Județul instituției" };
+const fields = { date:"Data achiziției", value:"Valoarea achiziției (lei)", authority:"Instituții", supplier:"Firme", cpv:"Coduri CPV", county:"Județul instituției" };
 const OPS = { gte:"Cel puțin / începând cu", lte:"Cel mult / până la", in:"Include oricare din listă", not_in:"Exclude toate din listă" } as const;
 /** A field and the rules a question offers for it ("⋯ › Selecție avansată": lib/ask/filters/blocks.ts advancedFields). */
 export interface EditorField { field: PopulationCondition["field"]; ops: readonly PopulationCondition["op"][] }

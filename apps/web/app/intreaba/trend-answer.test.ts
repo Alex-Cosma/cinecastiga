@@ -191,7 +191,23 @@ describe("a row (trend final §3.4, §4.8)", () => {
   it("says the year of the partner where the list is not about it: on „Toate” and on the decreases", () => {
     expect(trendRowView(UP, "all", data, firms).partner).toBe("în 2025: 40% de la PRIMARIA EXEMPLU");
     const down = trendRowView(DOWN, "down", data, firms);
-    expect([down.partner, down.facts.map((f) => f.text), down.pct?.text, down.delta, down.up]).toEqual(["în 2024: 50% de la SPITALUL EXEMPLU", ["în asociere"], "−75%", "−600 lei", false]);
+    // An answer stored before the firms' own totals: a firm's sum of shares that is mostly such shares says „estimat”.
+    expect([down.partner, down.facts.map((f) => f.text), down.pct?.text, down.delta, down.up]).toEqual(["în 2024: 50% de la SPITALUL EXEMPLU", ["estimat"], "−75%", "−600 lei", false]);
+    // The same facts on an institution's row say nothing: its total is its own, whoever won its contracts.
+    expect(trendRowView(DOWN, "down", data, { ...firms, dim: "authority" }).facts).toEqual([]);
+  });
+
+  it("reads a firm's row as its own numbers: the part won with other winners, and an institution's main firm as an estimate", () => {
+    const own = (joint: number) => trendFixture({ rowFacts: { ...data.rowFacts, "1": { ...data.rowFacts!["1"]!, own: true, joint } } });
+    // 500 of the 1,500 of 2025 won with other winners, at the contracts' whole value; the largest record after it.
+    expect(trendRowView(UP, "up", own(500), firms).facts.map((f) => f.text)).toEqual(["33% cu alți câștigători", "1 contract: 86%"]);
+    expect(trendRowView(UP, "up", own(1500), firms).facts.map((f) => f.text)).toEqual(["cu alți câștigători", "1 contract: 86%"]);
+    expect(trendRowView(UP, "up", own(1), firms).facts[0]!.text).toBe("1% cu alți câștigători");
+    expect(trendRowView(UP, "up", own(0), firms).facts.map((f) => f.text)).toEqual(["1 contract: 86%"]);
+    expect(trendRowView(UP, "up", own(500), firms).partner).toBe("40% de la PRIMARIA EXEMPLU");
+    // An institution's main firm: a part of its money, an estimate where it holds equal shares.
+    const buyer = trendFixture({ rowFacts: { ...data.rowFacts, "1": { ...data.rowFacts!["1"]!, partner: { entityId: "9", name: "ALFA SRL", value: 600, estimated: true } } } });
+    expect([trendRowView(UP, "up", buyer, { ...firms, dim: "authority" }).partnerEstimated, trendRowView(UP, "up", data, firms).partnerEstimated]).toEqual([true, undefined]);
   });
 
   it("shows a new or gone row's one value in its own list, and „nouă” among all the changes", () => {
@@ -252,8 +268,11 @@ describe("a row (trend final §3.4, §4.8)", () => {
 
   it("explains each label kind once, under the list", () => {
     const legend = labelLegend(new Set(["joint", "oneRecord", "noValidCui"] as const), data);
-    expect(legend.map((l) => l.fact.text)).toEqual(["fără CUI valid", "1 contract: N%", "în asociere"]);
+    expect(legend.map((l) => l.fact.text)).toEqual(["fără CUI valid", "1 contract: N%", "estimat"]);
     expect(legend.every((l) => "title" in l.tip)).toBe(true);
+    const own = labelLegend(new Set(["withOthers"] as const), data);
+    expect(own.map((l) => [l.fact.text, "title" in l.tip ? l.tip.title : null])).toEqual([["N% cu alți câștigători", "Cu alți câștigători"]]);
+    expect("text" in own[0]!.tip ? own[0]!.tip.text : null).toBe("N% din valoarea anului care produce schimbarea (2025 la creșteri și noi, 2024 la scăderi). Valoarea întreagă a contractelor câștigate cu alți câștigători. SEAP nu publică partea fiecăruia.");
   });
 });
 
@@ -282,7 +301,7 @@ describe("the group's total line and the rest", () => {
     const term = percentTerm(percent, "up", trendSpec({ change: "up", order: "percent", minBase: 1_000_000 }))!;
     expect(term.text).toBe("Creșterea în procente");
     expect("text" in term.tip && term.tip.text).toBe("Procentul se calculează doar pentru firmele prezente în ambii ani, de la pragul ales (1 mil. lei în 2024). "
-      + "Un salt de zeci de ori vine de obicei dintr-un singur contract sau dintr-o asociere: e un indiciu de verificat în surse, nu o concluzie.");
+      + "Un salt de zeci de ori vine de obicei dintr-un singur contract, uneori câștigat cu alți câștigători: e un indiciu de verificat în surse, nu o concluzie.");
     const suppliers = percentTerm(trendFixture({ ...percent, noun: "furnizori" }), "up", trendSpec({ change: "up", order: "percent" }))!;
     expect("text" in suppliers.tip && suppliers.tip.text).toContain("furnizorii prezenți");
     expect(percentTerm(percent, "up", firms)).toBeNull();

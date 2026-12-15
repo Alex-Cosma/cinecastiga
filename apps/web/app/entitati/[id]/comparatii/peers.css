@@ -195,3 +195,6 @@ span.pxs-src{display:inline-flex;align-items:center}
 /* The page does not move when the inflation adjustment is turned (owner, 10 December 2026): on a phone the value has a
    column of one width, as on wider screens, so a longer figure never narrows the name beside it. */
 @media (max-width:640px){.pxs-row{grid-template-columns:26px minmax(0,1fr) 102px auto}}
+/* A firm's second part under its name (owner, 15 December 2026: „… lei cu alți câștigători”) is said where the line
+   has room; on a phone it would take a second line in every row, so it stays in the dot's tip. */
+@media (max-width:760px){.pxs-joint{display:none}}

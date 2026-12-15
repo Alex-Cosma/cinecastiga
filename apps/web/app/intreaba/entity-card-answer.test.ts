@@ -3,8 +3,9 @@ import { riskPlaces, type LegacyTiePlace, type LegacyTies, type PodiumFact, type
 import { unsupportedPopulationView } from "../../lib/ask/population";
 import type { QuestionSpec } from "../../lib/ask/question-ui";
 import { validateSpec } from "../../lib/ask/spec";
+import { ESTIMATED_SHARES_TIP, WITH_OTHERS_TIP } from "../../lib/consortium";
 import {
-  categoryLead, leadWords, legacyTieFacts, legacyTiesHeadline, legacyTiesRest, noneSources, patternWord, placeFacts, placeWords, profilePlace, rankingHeadline,
+  categoryLead, largestWords, leadWords, legacyTieFacts, legacyTiesHeadline, legacyTiesRest, noneSources, partsWords, patternWord, placeFacts, placeWords, profilePlace, rankingHeadline,
   rankingRest, restWords, riskCloudLink, riskFacts, scorePill, shareWords, showAllWords, shownRows, shownTied, subjectNouns, totalLead,
 } from "./entity-card-answer";
 
@@ -37,34 +38,74 @@ describe("a place beside its name", () => {
   });
 });
 
+describe("a firm's own total (owner, 15 December 2026)", () => {
+  // What it won alone plus the whole value of the contracts won with other winners: `joint` is the second part.
+  const own: PodiumPlace = { ...alliance, value: 1_275_473_277.78, joint: 483_987_602.5, count: 10_317 };
+
+  it("says its two parts, the second in a tag with both figures in its (?)", () => {
+    const parts = partsWords(own)!;
+    expect([parts.alone, parts.joint]).toEqual(["791,5 mil. lei", "484 mil. lei"]);
+    expect(parts.tag.text).toBe("cu alți câștigători: 484 mil. lei");
+    expect(parts.tag.tip).toEqual({ title: WITH_OTHERS_TIP.title, text: `Singură: 791,5 mil. lei\nCu alți câștigători: 484 mil. lei\n${WITH_OTHERS_TIP.text}` });
+    // Nothing won with other winners: the value is one fact. A sum of shares has no parts.
+    expect(partsWords({ ...own, joint: 0 })).toBeNull();
+    expect(partsWords(alliance)).toBeNull();
+  });
+
+  it("tags the second part on a row, never a share of it, and leaves it to the drawn parts where asked", () => {
+    const facts = fact({ joint: 0.9 * own.value, largest: { value: 70_000_000, src: "contracts" }, largestShare: { value: 35_000_000, src: "contracts" } });
+    expect(placeFacts(own, facts, firm, 2025).map((t) => t.text)).toEqual(["cu alți câștigători: 484 mil. lei"]);
+    // Before the facts come the tag is already there: it is the place's own.
+    expect(placeFacts(own, undefined, firm, 2025).map((t) => t.text)).toEqual(["cu alți câștigători: 484 mil. lei"]);
+    expect(placeFacts(own, facts, firm, 2025, { parts: false })).toEqual([]);
+    expect(placeFacts({ ...own, joint: 0 }, facts, firm, 2025)).toEqual([]);
+  });
+
+  it("measures the largest record at the contract's whole value against the own total", () => {
+    const facts = fact({ largest: { value: 700_000_000, src: "contracts" }, largestShare: { value: 350_000_000, src: "contracts" } });
+    expect(largestWords(own, facts)).toBe("700 mil. lei");
+    expect(placeFacts(own, facts, firm, 2025, { parts: false }).map((t) => t.text)).toEqual(["1 contract: 55%"]);
+    // A sum of shares (an answer stored before) keeps the firm's share of the record.
+    expect(largestWords(alliance, facts)).toBe("350 mil. lei");
+    expect(largestWords(alliance, undefined)).toBeNull();
+  });
+
+  it("has no share of the total, and the total line does not read as the sum of the places", () => {
+    const podium = { places: [own], total: { value: 3_700_000_000, count: 60_000, entities: 550 } };
+    expect(shareWords(own, podium)).toBeNull();
+    expect(totalLead(podium, firm)).toEqual({ lead: "Achiziții de ", value: "3,7 mld. lei", link: ", câștigate de ", who: "550 de firme" });
+  });
+});
+
 describe("the tags of a place (P8)", () => {
   it("say the part in joint contracts from a quarter, and a single record from half (amber)", () => {
+    // A place that is a sum of shares (an answer stored before 15 December 2026): its estimated part, as it was counted.
     const tags = placeFacts(alliance, fact({ joint: 0.47 * alliance.value, largest: { value: 452_900_000, src: "contracts" } }), firm, 2025);
-    expect(tags.map((t) => t.text)).toEqual(["47% în asociere"]);
-    expect(tags[0]!.tip).toEqual({ id: "in-asociere" });
+    expect(tags.map((t) => t.text)).toEqual(["47% cu alți câștigători"]);
+    expect(tags[0]!.tip).toEqual(ESTIMATED_SHARES_TIP);
     const one = placeFacts({ ...alliance, value: 91_300_000, count: 3 }, fact({ joint: 91_300_000, largest: { value: 91_300_000, src: "contracts" } }), firm, 2025);
-    expect(one.map((t) => [t.text, t.tone ?? "neutral"])).toEqual([["100% în asociere", "neutral"], ["1 contract: 100%", "caveat"]]);
+    expect(one.map((t) => [t.text, t.tone ?? "neutral"])).toEqual([["100% cu alți câștigători", "neutral"], ["1 contract: 100%", "caveat"]]);
     // A direct acquisition says so.
     expect(placeFacts({ ...alliance, value: 1000, count: 2 }, fact({ largest: { value: 600, src: "da" } }), firm, 2025).map((t) => t.text)).toEqual(["1 achiziție directă: 60%"]);
     // A place of a single record carries it too (final §3.9: ENERGOMONTAJ, one joint contract, all three tags).
     expect(placeFacts({ ...alliance, value: 1000, count: 1 }, fact({ largest: { value: 1000, src: "da" } }), firm, 2025).map((t) => [t.text, t.tone])).toEqual([["1 achiziție directă: 100%", "caveat"]]);
     const energomontaj = placeFacts({ ...alliance, value: 91_300_000, count: 1 },
       fact({ joint: 91_300_000, largest: { value: 91_300_000, src: "contracts" }, employees: 0, employeesYear: 2024 }), { dim: "supplier", filters: { maxEmployees: 0 } }, 2025);
-    expect(energomontaj.map((t) => t.text)).toEqual(["100% în asociere", "1 contract: 100%", "0 angajați · bilanț 2024"]);
+    expect(energomontaj.map((t) => t.text)).toEqual(["100% cu alți câștigători", "1 contract: 100%", "0 angajați · bilanț 2024"]);
   });
 
   it("put the sense of „Firme noi” first, as the rows of „Cine câștigă?” (S5R-entity-card-new-firms-merge)", () => {
     const registry = { dim: "supplier", filters: { newSince: 2024, newScope: "registry" } } as const;
     const facts = fact({ joint: 0.47 * alliance.value, firstActivity: "2024-05-02", registeredYear: 2024, firstHere: "2024-10-02" });
-    expect(placeFacts(alliance, facts, registry, 2025).map((t) => t.text)).toEqual(["înmatriculată în 2024", "47% în asociere"]);
+    expect(placeFacts(alliance, facts, registry, 2025).map((t) => t.text)).toEqual(["înmatriculată în 2024", "47% cu alți câștigători"]);
     expect(placeFacts(alliance, facts, { dim: "supplier", filters: { newSince: 2024, newScope: "archive" } }, 2025)[0]?.text).toBe("prima dată în 2024");
     expect(placeFacts(alliance, facts, { dim: "supplier", filters: { newSince: 2024, newScope: "buyer", authorityId: 7 } }, 2025)[0]?.text).toBe("prima dată aici: 02.10.2024");
     // Without the chip, or before the facts are read, no tag of its own.
-    expect(placeFacts(alliance, facts, firm, 2025).map((t) => t.text)).toEqual(["47% în asociere"]);
+    expect(placeFacts(alliance, facts, firm, 2025).map((t) => t.text)).toEqual(["47% cu alți câștigători"]);
     expect(placeFacts(alliance, fact({ registeredYear: null }), registry, 2025)).toEqual([]);
   });
 
-  it("say „în asociere” of a firm only: an institution has no share in a contract of several winners", () => {
+  it("say the part won with other winners of a firm only: an institution is no winner of a contract", () => {
     const oncology = { ...alliance, name: "Institutul Oncologic Cluj", county: "Cluj" };
     expect(placeFacts(oncology, fact({ joint: 0.47 * oncology.value }), hospitals, 2025)).toEqual([]);
     expect(placeFacts(oncology, fact({ joint: 0.47 * oncology.value, largest: { value: 0.6 * oncology.value, src: "contracts" } }), hospitals, 2025)
@@ -93,8 +134,8 @@ describe("the tags of a place (P8)", () => {
 
   it("lead the total line with the total's value and its entities, institutions without a verb of spending", () => {
     const podium = { total: { value: 26_459_251_841, count: 236_891, entities: 1_467 } };
-    expect(totalLead(podium, firm)).toEqual({ value: "26,5 mld. lei", link: ", câștigați de ", who: "1.467 de firme" });
-    expect(totalLead({ total: { value: 2_296_574_007, count: 1, entities: 17 } }, hospitals)).toEqual({ value: "2,3 mld. lei", link: ", la ", who: "17 spitale" });
+    expect(totalLead(podium, firm)).toEqual({ lead: "Din ", value: "26,5 mld. lei", link: ", câștigați de ", who: "1.467 de firme" });
+    expect(totalLead({ total: { value: 2_296_574_007, count: 1, entities: 17 } }, hospitals)).toEqual({ lead: "Din ", value: "2,3 mld. lei", link: ", la ", who: "17 spitale" });
     expect(totalLead({ total: null }, firm)).toBeNull();
   });
 

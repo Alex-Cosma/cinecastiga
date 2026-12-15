@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { buildInstitutions } from "./institutions";
 import { isIndividual, signalOf } from "./signals";
-import { API_SIGNAL_CODES, SIGNAL_TYPES } from "./signal-types";
+import { FLAG_META, flagLabel } from "../flags";
+import { API_SIGNAL_CODES, signalSubject, SIGNAL_TYPES } from "./signal-types";
 
 const snapshot = buildInstitutions([{ id: "2134170", cui: "21331333", name: "SCOALA GIMNAZIALA NR.1 SLATINA", county: "Olt", uat_siruta: 125347, n_contracts: 0, n_das: 12,
   total: 1, first_activity: null, last_activity: null, score: null, n_flags: null, flags: null }], []);
@@ -14,9 +15,15 @@ describe("the signal types the API gives", () => {
     expect(API_SIGNAL_CODES.has("net_shared_admin")).toBe(false);
     expect(SIGNAL_TYPES).toHaveLength(17);
     expect(SIGNAL_TYPES.find((t) => t.code === "da_split")).toEqual({ code: "da_split", name: "Adunate, trec de plafon", subject: "institution",
-      description: "Mai multe achiziții mici de la aceeași firmă, pentru același fel de lucru, în același an: fiecare sub plafon, împreună peste." });
+      description: "Mai multe achiziții mici de la aceeași firmă, pentru același fel de lucru, în același an: fiecare sub plafon, împreună peste.", uses_estimated_shares: false });
     expect(SIGNAL_TYPES.find((t) => t.code === "fin_tiny_staff")!.subject).toBe("firm");
     for (const t of SIGNAL_TYPES) expect(t.description.length).toBeGreaterThan(20);
+  });
+  it("say which types count a contract with several winners as estimated equal parts, beside the fields they had (15 December 2026)", () => {
+    expect(SIGNAL_TYPES.filter((t) => t.uses_estimated_shares).map((t) => t.code).sort()).toEqual(["award_concentration", "award_dependence", "fin_public_reliance", "fin_tiny_staff", "fin_young_reliance"]);
+    // Additive: without the new field a row is what the API gave before.
+    for (const { uses_estimated_shares: _added, ...before } of SIGNAL_TYPES)
+      expect(before).toEqual({ code: before.code, name: flagLabel(before.code), description: FLAG_META[before.code]!.short, subject: signalSubject(FLAG_META[before.code]!.subject) });
   });
 });
 
@@ -28,7 +35,10 @@ describe("a signal as the API gives it", () => {
       firm: { id: "2098451", cui: "27036642", name: "NANOTERRA", county: "Dolj", url: "https://cinecastiga.ro/entitati/2098451" },
       period: "2019", value_ron: 130000, summary: expect.stringContaining("sub pragul de 135.060 lei"), methodology_version: "rf-2026.26",
       url: "https://cinecastiga.ro/entitati/2134170/semnale?tip=da_round&rol=autoritate#caz-63515989",
+      uses_estimated_shares: false,
     });
+    expect(signalOf(row({ flag_code: "award_dependence", subject_type: "supplier", entity_id: "2098451", partner_id: "2134170", period: "all", evidence: { total: 130000, authorities: 3, top_authority_pct: 0.9 } }), snapshot))
+      .toMatchObject({ value_ron: 130000, uses_estimated_shares: true });
   });
 
   it("puts a firm's signal on the firm, with its main client as the institution", () => {

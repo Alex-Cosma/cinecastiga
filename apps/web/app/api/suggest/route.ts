@@ -49,7 +49,9 @@ async function topEntities() {
       select ep.name_display, ep.county
       from marts.entity_profile ep
       where ep.role = ${role} and ep.name_display is not null
-      order by ep.total_ron_full desc nulls last
+      -- A firm by its own total: what it won alone plus the whole value of what it won with other winners. On an
+      -- institution's row the two columns mean nothing, so its total is read as it is.
+      order by case when ep.role = 'supplier' then ep.total_ron_full - ep.joint_ron_part + ep.joint_ron_full else ep.total_ron_full end desc nulls last
       limit 5
     ` as unknown as Promise<{ name_display: string | null; county: string | null }[]>;
   const [authority, supplier, divisions] = await Promise.all([

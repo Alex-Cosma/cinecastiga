@@ -108,6 +108,17 @@ describe("the words of a fact", () => {
     expect(composeFact("pair_contracts", { ...d, supplier: "FARMEXIM S.A." })!.statement).toMatch(/: Farmexim S\.A\.$/);
     expect(composeFact("pair_contracts", { ...d, supplier: "MEDIPLUS EXIM" })!.statement).toMatch(/: Mediplus Exim\.$/);
   });
+  it("says a firm's own sum as won alone or with other winners, and a divided sum as an estimate (owner, 15 December 2026)", () => {
+    const pair = { year: 2025, authorityId: "1", authority: "SPITALUL CLINIC JUDETEAN MURES", supplierId: "2", supplier: "FARMEXIM S.A.", n: 436, value: 28_800_000 };
+    expect(composeFact("pair_contracts", pair)!.context).toBe("Împreună, 28,8 mil. lei. Numărul include loturi și contracte subsecvente.");
+    expect(composeFact("pair_contracts", { ...pair, joint: 12_000_000 })!.context).toBe("Împreună, 28,8 mil. lei, singură sau cu alți câștigători. Numărul include loturi și contracte subsecvente.");
+    const seller = { year: 2025, supplierId: "2", supplier: "FARMEXIM S.A.", buyers: 354, n: 2100, value: 310_000_000 };
+    expect(composeFact("many_buyers", { ...seller, joint: 0 })!.context).toMatch(/împreună 310 mil\. lei\.$/);
+    expect(composeFact("many_buyers", { ...seller, joint: 90_000_000 })!.context).toMatch(/împreună 310 mil\. lei, singură sau cu alți câștigători\.$/);
+    const foreign = composeFact("foreign_share", { year: 2025, value: 28.51e9, firms: 200, share: 0.142, countries: 30 })!.context!;
+    expect(foreign).toContain("La contractele cu mai mulți câștigători, valoarea e împărțită egal între ei: o estimare.");
+    expect(foreign).not.toMatch(/consor/i);
+  });
   it("says when one firm's majority happened: the institution's years in the sentence, the firm's years beside the sums", () => {
     const d = { authorityId: "1", authority: "COMUNA EXEMPLU", supplierId: "2", supplier: "FIRMA EXEMPLU S.A.", share: 0.92, total: 234_500_000, top: 215_000_000 };
     const f = composeFact("one_firm_majority", { ...d, from: 2018, to: 2026, years: [2026] })!;

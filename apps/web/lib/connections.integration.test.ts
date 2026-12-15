@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { createDb, MONITORING_GATE, type DbSql } from "@seap/db";
-import { getConnections, parseConnectionInput, readConnectionEntity } from "./connections";
+import { getConnectionUnion, getConnections, parseConnectionInput, readConnectionEntity } from "./connections";
+import { connectionOwn } from "./connections-shared";
 import { runRows } from "./ask/compile";
 import { sumDecimalStrings } from "./ask/evidence";
 
@@ -42,23 +43,28 @@ describe.skipIf(!url)("procurement relationships (isolated PostgreSQL)", () => {
   });
   it("sums exact supplier allocations and distinguishes records from distinct contracts", async () => {
     const result = await getConnections(input(), sql);
-    expect(result.summary).toEqual({ totalExact: "126.0131", daRows: 26, contractRows: 3, distinctContracts: 1,
+    // The contract of three winners: its shares (0.01 together) stay in the total; beside it, the shares again and the
+    // contract's whole value once per winner's row (a firm's own number reads them: connectionOwn).
+    expect(result.summary).toEqual({ totalExact: "126.0131", jointPartExact: "0.01", jointFullExact: "0.03", daRows: 26, contractRows: 3, distinctContracts: 1,
       firstDate: "2024-06-01", lastDate: "2025-02-03", undatedRows: 1, partnerCount: 24 });
     expect(result.excluded).toEqual({ rowCount: 2, totalExact: "14", selfRows: 1 });
-    expect(result.items[0]).toMatchObject({ entity: { id: s, cui: "88774101" }, totalExact: "103.0064", daRows: 3, contractRows: 1, distinctContracts: 1 });
+    expect(result.items[0]).toMatchObject({ entity: { id: s, cui: "88774101" }, totalExact: "103.0064", jointPartExact: "0.0033", jointFullExact: "0.01", daRows: 3, contractRows: 1, distinctContracts: 1 });
+    const own = connectionOwn(result.items[0]!);
+    expect([own.alone, own.joint, own.total].map((n) => n.toFixed(4))).toEqual(["103.0031", "0.0100", "103.0131"]);
     expect(result.items[0]?.spec).toMatchObject({ block: "stat", measure: "value", dataset: "all", filters: { authorityId: Number(a), supplierId: Number(s) } });
     expect(result.checkpoint.id).toBe(checkpoint);
   });
   it("brings each record to the base year's prices by its own year when the sums are asked adjusted", async () => {
     // The 24 direct acquisitions of 1 leu are of 2024 (× 1,0732, to the ban: 1,07); 2025 and the undated record stay to the ban.
     const result = await getConnections(input("&sume=ajustat"), sql);
-    expect(result.summary).toEqual({ totalExact: "127.6931", daRows: 26, contractRows: 3, distinctContracts: 1,
+    expect(result.summary).toEqual({ totalExact: "127.6931", jointPartExact: "0.01", jointFullExact: "0.03", daRows: 26, contractRows: 3, distinctContracts: 1,
       firstDate: "2024-06-01", lastDate: "2025-02-03", undatedRows: 1, partnerCount: 24 });
     expect(result.excluded).toEqual({ rowCount: 2, totalExact: "14", selfRows: 1 });
     expect(result.items[0]).toMatchObject({ entity: { id: s }, totalExact: "103.0764", daRows: 3, contractRows: 1 });
     // The summary's total comes in both readings whichever is asked, so the page lays its headline sum out once.
-    expect(result.totals).toEqual({ seapExact: "126.0131", realExact: "127.6931" });
-    expect((await getConnections(input(), sql)).totals).toEqual({ seapExact: "126.0131", realExact: "127.6931" });
+    const both = { seapExact: "126.0131", realExact: "127.6931", seapJointPart: "0.01", seapJointFull: "0.03", realJointPart: "0.01", realJointFull: "0.03" };
+    expect(result.totals).toEqual(both);
+    expect((await getConnections(input(), sql)).totals).toEqual(both);
     // The pair's saved question never carries the reading: sources and captures keep SEAP's values.
     expect(JSON.stringify(result.items[0]?.spec)).not.toContain("ajustat");
     expect(() => parseConnectionInput(new URLSearchParams(`entityId=${a}&role=authority&sume=altceva`))).toThrow();
@@ -121,10 +127,39 @@ describe.skipIf(!url)("procurement relationships (isolated PostgreSQL)", () => {
         }, 0);
         if ("error" in rows) throw new Error(rows.error);
         expect(rows.total).toBe(item.daRows + item.contractRows);
-        expect(sumDecimalStrings([rows.value, `-${item.totalExact}`])).toMatch(/^0\.0+$/);
+        // The pair's records are listed at their whole value: their sum is the firm's own number at the institution.
+        expect(sumDecimalStrings([rows.value, `-${item.totalExact}`, item.jointPartExact, `-${item.jointFullExact}`])).toMatch(/^-?0\.0+$/);
         expect(new Set(rows.rows.filter(row => row.src === "contracts").map(row => row.refId)).size).toBe(item.distinctContracts);
       }
     }
+  });
+  it("reads several firms at one institution together, each contract once at its whole value", async () => {
+    const member = async (id: string) => ({ id, identity: (await readConnectionEntity(sql, id, "supplier")).identity });
+    const union = async (ids: string[], scope: { dataset?: "all" | "da" | "contracts"; yearFrom?: number } = {}) => {
+      const { checkpoint: at, ...sums } = await getConnectionUnion({ entityId: a, dataset: "all", members: await Promise.all(ids.map(member)), ...scope }, sql);
+      expect(at.id).toBe(checkpoint);
+      return sums;
+    };
+    const second = "887741002", third = "887741003", fourth = "887741004";
+    // Each firm's own number at the institution holds the contract of three winners whole: 103.0131 and 1.01.
+    const own = async (id: string) => connectionOwn((await getConnections(input(`&partnerId=${id}`), sql)).items[0]!).total;
+    expect([(await own(s)).toFixed(4), (await own(second)).toFixed(4)]).toEqual(["103.0131", "1.0100"]);
+    // Together the contract is there once: 103.0031 + 1 of direct acquisitions within the limit, and 0.01. The 2024
+    // acquisitions of 1 leu are 1,07 at the base year's prices; the rest stays to the ban.
+    expect(await union([s, second])).toEqual({ seapExact: "104.0131", realExact: "104.1531", daRows: 4, contracts: 1, sharedContracts: 1 });
+    // A third winner of the same contract adds its direct acquisition and nothing of the contract.
+    expect(await union([s, second, third])).toEqual({ seapExact: "105.0131", realExact: "105.2231", daRows: 5, contracts: 1, sharedContracts: 1 });
+    // A firm that did not win it: the contract is the other firm's alone among the two, and the numbers add up.
+    expect(await union([s, fourth])).toEqual({ seapExact: "104.0131", realExact: "104.1531", daRows: 4, contracts: 1, sharedContracts: 0 });
+    expect(await union([second, fourth])).toEqual({ seapExact: "2.01", realExact: "2.15", daRows: 2, contracts: 1, sharedContracts: 0 });
+    // The page's scope applies: channel and years.
+    expect(await union([s, second], { dataset: "da" })).toEqual({ seapExact: "104.0031", realExact: "104.1431", daRows: 4, contracts: 0, sharedContracts: 0 });
+    expect(await union([s, second], { dataset: "contracts" })).toEqual({ seapExact: "0.01", realExact: "0.01", daRows: 0, contracts: 1, sharedContracts: 1 });
+    expect(await union([s, second], { yearFrom: 2025 })).toEqual({ seapExact: "100.0101", realExact: "100.0101", daRows: 1, contracts: 1, sharedContracts: 1 });
+    // The same receipts as a pair: a firm whose identity changed, or another version of the data, is refused.
+    const members = await Promise.all([s, second].map(member));
+    await expect(getConnectionUnion({ entityId: a, dataset: "all", members: [members[0]!, { id: second, identity: "0".repeat(64) }] }, sql)).rejects.toMatchObject({ status: 409 });
+    await expect(getConnectionUnion({ entityId: a, dataset: "all", members, checkpointId: randomUUID() }, sql)).rejects.toMatchObject({ status: 409 });
   });
   it("fails closed on stale identities, missing parties, checkpoint drift and in-progress writers", async () => {
     const identity = (await readConnectionEntity(sql, a, "authority")).identity;

@@ -1,5 +1,6 @@
 // An adjusted run reads the marts through their twins and conditions on the source's value (adjusted.ts).
-import { adjusting, martAs, recordValue, sourceValueColumn } from "./adjusted";
+import { adjusting, martAs, recordValue, sourceValueColumn, wholeValue } from "./adjusted";
+import { otherWinners, otherWinnersSql } from "./joint";
 import {
   canonicalContract, CONTRACT_VALUE_CAP_RON, contractDatePlausible, contractKind, contractOriginalCurrency, contractRonValue, contractTemporarilyExcluded, type DbSql,
 } from "@seap/db";
@@ -28,7 +29,11 @@ import {
  *   without a positive value in lei, an unclear kind. A contract the
  *   mart already holds is never listed again (a build from before the framework
  *   rule sums the ceilings: they are counted as such, `frameworks.inSums`).
- * - The weight of the relation, with the same conditions, without the other side.
+ * - Every sum is the firm's own at this buyer (owner, 15 December 2026): a record's whole value (adjusted.ts
+ *   wholeValue), so a contract won with other winners counts whole, once. The pair is one firm at one institution:
+ *   nothing is added twice.
+ * - The weight of the relation, with the same conditions, without the other side: for the firm, its own totals by
+ *   client (whole values); for the institution, how its money divides between firms (the equal shares, an estimate).
  * - "Nu" in the whole archive: the partners of each side and an entity of
  *   exactly the same name that has records with the other side.
  */
@@ -160,10 +165,10 @@ export async function factCheckData(s: DbSql, input: FactCheckInput): Promise<Fa
   // The relation's records, grouped by channel, year and division, with the selection's marked.
   const profile = (await s`
     select coalesce((${sel}), false) sel, d.src, substr(d.finalization_date, 1, 4) y, substr(d.cpv_code, 1, 2) div,
-           count(*)::int n, coalesce(sum(d.closing_value), 0)::text v,
+           count(*)::int n, coalesce(sum(${wholeValue(s, true)}), 0)::text v,
            count(*) filter (where d.n_winners > 1)::int cons_n,
            coalesce(sum(d.closing_value) filter (where d.n_winners > 1), 0)::text cons_v,
-           coalesce(sum(d.contract_value_full) filter (where d.n_winners > 1), 0)::text cons_full,
+           coalesce(sum(${wholeValue(s, true)}) filter (where d.n_winners > 1), 0)::text cons_full,
            count(*) filter (where d.procedure_type = any(${s.array([...COMPETITION_PROCEDURES])}::text[]) and d.is_single_bidder)::int single,
            count(*) filter (where d.procedure_type = any(${s.array([...COMPETITION_PROCEDURES])}::text[]) and d.tenders_received > 1)::int multi,
            min(d.finalization_date) first, max(d.finalization_date) last
@@ -241,7 +246,7 @@ export async function factCheckData(s: DbSql, input: FactCheckInput): Promise<Fa
   const relation = restricted || legacy ? (() => {
     const dated = profile.map((r) => year(r.y)).filter((y): y is number => y !== null);
     return {
-      count: relationCount, value: cents(profile.reduce((n, r) => n + num(r.v), 0)),
+      count: relationCount, value: cents(profile.reduce((n, r) => n + num(r.v), 0)), joint: cents(profile.reduce((n, r) => n + num(r.cons_full), 0)),
       yearFirst: dated.length ? Math.min(...dated) : null, yearLast: dated.length ? Math.max(...dated) : null,
       frameworks: relationOutside.filter((r) => r.category === "framework").length,
       excluded: relationOutside.filter((r) => r.category !== "framework").length,
@@ -256,7 +261,7 @@ export async function factCheckData(s: DbSql, input: FactCheckInput): Promise<Fa
     verdict: state === "yes",
     authority: parties.get(A) ? { ...input.authority, ...parties.get(A) } : input.authority,
     supplier: parties.get(S) ? { ...input.supplier, ...parties.get(S) } : input.supplier,
-    count, value: cents(value),
+    count, value: cents(value), joint: { count: consN, value: cents(consFull) },
     yearFirst: yearList[0]?.year ?? null, yearLast: yearList.at(-1)?.year ?? null,
     dateFirst: first ? first.slice(0, 10) : null, dateLast: last ? last.slice(0, 10) : null,
     samples,
@@ -286,31 +291,41 @@ const outsideRow = (r: OutsideRow): FactOutsideRow => ({
   ...(r.v === null && r.currency && r.currency !== "RON" ? { currency: r.currency } : {}),
 });
 
-/** The five largest records of the selection and the most recent one, when it is not among them (final §4.6). */
+/**
+ * The five largest records of the selection and the most recent one, when it is not among them (final §4.6). A record
+ * is the contract: ordered and shown by its whole value as the source states it (the same list in both readings),
+ * with its other winners named.
+ */
 async function readSamples(s: DbSql, tx: Fragment, sel: Fragment): Promise<FactSample[]> {
+  const whole = s`coalesce(d.contract_value_full, ${recordValue(s)})`;
   const rows = (await s`
-    select x.*, k.nid, k.kind from (
-      (select 'top' k, d.src, d.ref_id::text ref, d.da_code, substr(d.finalization_date, 1, 10) date, d.cpv_name, ${recordValue(s)}::text v,
+    select d.k, d.src, d.ref, d.da_code, d.date, d.cpv_name, d.v, d.procedure_type, d.n_winners, d.full_value, d.tenders_received,
+           ${otherWinnersSql(s)} co_winners, k.nid, k.kind from (
+      (select 'top' k, d.src, d.ref_id, d.supplier_id, d.ref_id::text ref, d.da_code, substr(d.finalization_date, 1, 10) date, d.cpv_name, ${whole}::text v,
               d.procedure_type, d.n_winners, d.contract_value_full::text full_value, d.tenders_received
-       from ${tx} d where ${sel} order by ${recordValue(s)} desc, d.ref_id desc limit 5)
+       from ${tx} d where ${sel} order by ${whole} desc, d.ref_id desc limit 5)
       union all
-      (select 'recent', d.src, d.ref_id::text, d.da_code, substr(d.finalization_date, 1, 10), d.cpv_name, ${recordValue(s)}::text,
+      (select 'recent', d.src, d.ref_id, d.supplier_id, d.ref_id::text, d.da_code, substr(d.finalization_date, 1, 10), d.cpv_name, ${whole}::text,
               d.procedure_type, d.n_winners, d.contract_value_full::text, d.tenders_received
        from ${tx} d where ${sel} order by d.finalization_date desc nulls last, d.ref_id desc limit 1)
-    ) x
+    ) d
     left join lateral (select c.ca_notice_contract_id::text nid, ${contractKind(s)} kind from core.contracts c
-      where x.src = 'contracts' and c.id = x.ref::bigint) k on true
-    order by x.k = 'recent', x.v::numeric desc, x.ref desc
-  `) as unknown as { k: "top" | "recent"; src: "da" | "contracts"; ref: string; da_code: string | null; date: string | null; cpv_name: string | null; v: string; procedure_type: string | null; n_winners: number | null; full_value: string | null; tenders_received: number | null; nid: string | null; kind: string | null }[];
+      where d.src = 'contracts' and c.id = d.ref_id) k on true
+    order by d.k = 'recent', d.v::numeric desc, d.ref_id desc
+  `) as unknown as { k: "top" | "recent"; src: "da" | "contracts"; ref: string; da_code: string | null; date: string | null; cpv_name: string | null; v: string; procedure_type: string | null; n_winners: number | null; full_value: string | null; tenders_received: number | null; co_winners: unknown; nid: string | null; kind: string | null }[];
   const top = rows.filter((r) => r.k === "top");
   const recent = rows.find((r) => r.k === "recent");
   const listed = recent && !top.some((r) => r.src === recent.src && r.ref === recent.ref) ? [...top, recent] : top;
-  return listed.map((r) => ({
-    daCode: r.da_code, date: r.date, cpvName: r.cpv_name, value: Number(r.v),
-    src: r.src, refId: r.ref, nid: r.nid, procedure: r.src === "contracts" ? r.procedure_type : null,
-    nWinners: r.n_winners, fullValue: r.full_value === null ? null : Number(r.full_value), bids: r.tenders_received, kind: r.kind,
-    ...(r.k === "recent" ? { recent: true as const } : {}),
-  }));
+  return listed.map((r) => {
+    const others = otherWinners(r.co_winners);
+    return {
+      daCode: r.da_code, date: r.date, cpvName: r.cpv_name, value: Number(r.v),
+      src: r.src, refId: r.ref, nid: r.nid, procedure: r.src === "contracts" ? r.procedure_type : null,
+      nWinners: r.n_winners, fullValue: r.full_value === null ? null : Number(r.full_value), bids: r.tenders_received, kind: r.kind,
+      ...(others.length ? { coWinners: others } : {}),
+      ...(r.k === "recent" ? { recent: true as const } : {}),
+    };
+  });
 }
 
 /** CUI and county of the two entities: the same name may belong to several (final §4.2). */
@@ -331,25 +346,28 @@ async function readDivisionNames(s: DbSql, divisions: readonly string[]): Promis
 }
 
 /**
- * The relation's weight (final §4.3): the buyer among the firm's clients and
- * the firm among the buyer's suppliers, by value, with the same conditions
- * except the other side. The rank counts the partners with more.
+ * The relation's weight (final §4.3), with the same conditions except the other side; the rank counts the partners
+ * with more. Two different questions (owner, 15 December 2026):
+ * - the buyer among the firm's clients compares the firm's own totals, each at the whole value of its contracts
+ *   (the pair's value over the firm's total across its clients);
+ * - the firm among the buyer's suppliers is how the buyer's money divides between firms, so it reads the equal
+ *   shares, which add up to the buyer's total; `estimated` when any share of a contract with several winners is in it.
  */
 async function readShare(s: DbSql, tx: Fragment, input: FactCheckInput): Promise<{ ofSupplier: FactShare; ofAuthority: FactShare } | null> {
   const A = input.authority.entityId, S = input.supplier.entityId;
-  const side = async (column: "authority_id" | "supplier_id", own: string, ctx: PredicateCtx): Promise<FactShare | null> => {
+  const side = async (column: "authority_id" | "supplier_id", own: string, ctx: PredicateCtx, value: Fragment, shares: boolean): Promise<FactShare | null> => {
     const key = s(column);
     const [r] = (await s`
-      with g as (select d.${key} id, sum(d.closing_value) v from ${tx} d where ${selectionWhere(s, ctx, input)} and d.${key} is not null group by 1)
+      with g as (select d.${key} id, sum(${value}) v, coalesce(bool_or(d.n_winners > 1), false) joint from ${tx} d where ${selectionWhere(s, ctx, input)} and d.${key} is not null group by 1)
       select (select count(*) from g)::int n, (select coalesce(sum(v), 0) from g)::text total, (select v from g where id = ${own})::text own,
-             (select count(*) from g where v > (select v from g where id = ${own}))::int above
-    `) as unknown as { n: number; total: string; own: string | null; above: number }[];
+             (select count(*) from g where v > (select v from g where id = ${own}))::int above, (select coalesce(bool_or(joint), false) from g) joint
+    `) as unknown as { n: number; total: string; own: string | null; above: number; joint: boolean }[];
     if (!r || r.own === null) return null;
-    return { rank: r.above + 1, of: r.n, share: num(r.total) > 0 ? num(r.own) / num(r.total) : 0 };
+    return { rank: r.above + 1, of: r.n, share: num(r.total) > 0 ? num(r.own) / num(r.total) : 0, ...(shares && r.joint ? { estimated: true as const } : {}) };
   };
   const [ofSupplier, ofAuthority] = await Promise.all([
-    side("authority_id", A, { ...input.ctx, authorityId: null }),
-    side("supplier_id", S, { ...input.ctx, supplierId: null }),
+    side("authority_id", A, { ...input.ctx, authorityId: null }, wholeValue(s, true), false),
+    side("supplier_id", S, { ...input.ctx, supplierId: null }, s`d.closing_value`, true),
   ]);
   return ofSupplier && ofAuthority ? { ofSupplier, ofAuthority } : null;
 }

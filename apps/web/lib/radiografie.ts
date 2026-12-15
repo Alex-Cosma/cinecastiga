@@ -39,7 +39,8 @@ const depColumns = (sql: DbSql) => sql`
   y0, y1, c_frame, c_plain, yrs, turn_win, ny_win, turn_last, emp_last, win_from, win_to,
   to_jsonb(sd) ->> 'da_here' da_here, to_jsonb(sd) ->> 'v_da' v_da, to_jsonb(sd) ->> 'n_da_here' n_da_here,
   ${depAll(sql)} v_all,
-  v_here_real, da_here_real, v_all_real, v_total_real, v_da_real`;
+  v_here_real, da_here_real, v_all_real, v_total_real, v_da_real,
+  to_jsonb(sd) ->> 'v_total_joint_part' v_total_joint_part`;
 
 /**
  * The authority's value over its suppliers, both channels: the denominator of „din autoritate”. `valueReal` is the same
@@ -106,6 +107,7 @@ function depRow(r: Record<string, unknown>, authTotal: number, adjusted = false)
     // both over contracts and direct acquisitions (owner, 2 November 2026).
     shareHere: authTotal > 0 ? all / authTotal : 0,
     shareLife: total > 0 ? Math.min(1, all / total) : 0,
+    estimated: num(r["v_total_joint_part"]) > 0,
     real: adjusted,
   };
 }
@@ -241,6 +243,12 @@ export interface DepRow {
   ratio: number | null;
   shareHere: number;
   shareLife: number;
+  /**
+   * Everything the firm won (`total`) includes equal shares of contracts with several winners, an estimate: the sums
+   * and the two shares of this relation stay on shares, so that the firms of an institution add up to its total, and
+   * say so (owner, 15 December 2026). Read from v_total_joint_part; false while the mart predates the column.
+   */
+  estimated?: boolean;
   /** The row's sums and shares are at the base year's prices (lib/sum-mode.ts); false or absent: as SEAP states them. */
   real?: boolean;
   /** The same supplier in the other reading, when the stored adjusted sums can be read (depRowBoth). */

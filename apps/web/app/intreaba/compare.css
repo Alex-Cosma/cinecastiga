@@ -13,7 +13,7 @@
 .cmp-big small { margin-left: 6px; font: 400 13px var(--font-body); letter-spacing: 0; color: var(--muted); }
 .cmp-split { display: flex; height: 8px; margin: 16px 0 8px; overflow: hidden; border-radius: 4px; background: var(--sunk); }
 .cmp-split i { display: block; background: var(--cmp-a); }
-.cmp-split i + i { opacity: 0.35; }
+.cmp-split i.cmp-split-da { opacity: 0.35; }
 .cmp-b .cmp-split i { background: var(--cmp-b); }
 .cmp-legend { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; margin: 0; font-size: 12.5px; color: var(--ink2); }
 .cmp-kv { margin: 14px 0 0; border-top: 1px solid var(--line); }
@@ -118,9 +118,9 @@ button.cmp-year[aria-pressed="true"] { background: var(--sunk); }
 .cmp-short { display: none; }
 .cmp-year-read { display: flex; flex-wrap: wrap; gap: 2px 16px; margin: 0; font-size: 13px; color: var(--ink2); font-variant-numeric: tabular-nums; }
 .cmp-mirror-a i, .cmp-mirror-b i { position: relative; overflow: hidden; }
-.cmp-mirror-a i b, .cmp-mirror-b i b { position: absolute; top: 0; bottom: 0; background-image: repeating-linear-gradient(135deg, transparent 0 3px, var(--surface) 3px 5px); }
-.cmp-mirror-a i b { left: 0; }
-.cmp-mirror-b i b { right: 0; }
+.cmp-mirror-a i b.cmp-hatch, .cmp-mirror-b i b.cmp-hatch { position: absolute; top: 0; bottom: 0; background-image: repeating-linear-gradient(135deg, transparent 0 3px, var(--surface) 3px 5px); }
+.cmp-mirror-a i b.cmp-hatch { left: 0; }
+.cmp-mirror-b i b.cmp-hatch { right: 0; }
 .cmp-key-joint::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; vertical-align: -1px;
   background: var(--ink2) repeating-linear-gradient(135deg, transparent 0 3px, var(--surface) 3px 5px); }
 @media (max-width: 760px) {
@@ -177,3 +177,45 @@ button.cmp-year[aria-pressed="true"] { background: var(--sunk); }
    that may have no signal at all. It is the palette's green-grey (--slate), apart from A's forest by lightness in both
    themes; the names beside every swatch keep A and B apart without colour. */
 .cmp { --cmp-b: var(--slate); }
+
+/* Contracts with several winners (owner, 15 December 2026; lib/consortium.ts). A firm's figure is its own total: what
+   it won alone is the side's solid colour, the whole value of the contracts won with other winners a lighter tint of
+   the same colour inside its outline (the pair of the firm's own page, entity.css), so it reads as part of the same
+   sum, never as another category; the outline keeps the two apart without relying on the tint. Each bar keeps its own
+   element, length and motion and holds the parts inside (.cmp-bar-own). An answer stored before has plain bars. */
+.cmp, .cmp-a { --cmp-own: var(--cmp-a); }
+.cmp-b, .cmp-bar-b, .cmp-mirror-b { --cmp-own: var(--cmp-b); }
+.cmp-key-with, .cmp-key-both { --cmp-own: var(--ink2); }
+.cmp-rest { --cmp-own: var(--line2); }
+.cmp i.cmp-bar-own { display: flex; overflow: hidden; background: none; }
+.cmp i.cmp-bar-own > b { flex: 0 0 0; min-width: 0; min-height: 0; background-color: var(--cmp-own); }
+.cmp .cmp-split i.cmp-with, .cmp i.cmp-bar-own > b.cmp-with, .cmp .cmp-sw.cmp-with { background-color: color-mix(in srgb, var(--cmp-own) 30%, var(--surface)); box-shadow: inset 0 0 0 1px var(--cmp-own); }
+.cmp-bars i.cmp-bar-own { flex-direction: column; }
+.cmp-bars i.cmp-bar-own.cmp-part { background-image: none; }
+.cmp-bars i.cmp-bar-own.cmp-part > b { background-image: repeating-linear-gradient(135deg, transparent 0 4px, var(--paper) 4px 7px); }
+/* The first firm's bar grows from the names to the left: alone stays beside the names on both sides. */
+.cmp-mirror-a i.cmp-bar-own { flex-direction: row-reverse; }
+/* „Doar clienții comuni”: of the part won with other winners, the contracts won with the other compared firm. */
+.cmp i.cmp-bar-own > b.cmp-both { background-image: repeating-linear-gradient(135deg, var(--cmp-own) 0 1.5px, transparent 1.5px 5px); }
+/* The card's two facts under its value; the swatches are the legend of the bars below. */
+.cmp-own { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 16px; margin: 8px 0 0; font-size: 13px; line-height: 1.5; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.cmp-own > span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.cmp-sw { flex: none; display: block; width: 10px; height: 10px; border-radius: 2px; background-color: var(--cmp-own); }
+.cmp-key { position: relative; align-items: center; }
+.cmp-key-with, .cmp-key-both { display: inline-flex; align-items: center; gap: 6px; }
+/* The "?" keeps its 24 px target without making its line taller than the words beside it. */
+.cmp-key-with > .term, .cmp-own .term { margin-block: -4px; }
+.cmp-key-with::before, .cmp-key-both::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: 2px;
+  background-color: color-mix(in srgb, var(--cmp-own) 30%, var(--surface)); box-shadow: inset 0 0 0 1px var(--cmp-own); }
+.cmp-key-both::before { background-image: repeating-linear-gradient(135deg, var(--cmp-own) 0 1.5px, transparent 1.5px 5px); }
+/* A figure divided between an institution's firms that includes estimated equal shares: the mark beside its name
+   (the entity page's .cons-tag), never in the amounts' column, so every row's bar and figure stay aligned. */
+.cmp-est { display: inline-flex; flex: none; padding: 0 7px; border: 1px solid var(--accent-line); border-radius: 999px; background: var(--accent-soft); color: var(--accent-ink);
+  font: 500 11.5px/1.6 var(--body); letter-spacing: 0; text-transform: none; white-space: nowrap; vertical-align: 1px; cursor: help; }
+span.cmp-mirror-name { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px 8px; }
+@media (max-width: 760px) {
+  /* Both bars start at the left here. */
+  .cmp-mirror-a i.cmp-bar-own { flex-direction: row; }
+  span.cmp-mirror-name { justify-content: flex-start; }
+  .cmp-est { font-size: 12px; }
+}

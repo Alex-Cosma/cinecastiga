@@ -17,6 +17,8 @@ import type { SnapshotCheck } from "./validate.js";
  *   v_da_real equal the rounded sums by year; v_all_real is its two parts; c_frame_real + c_plain_real, two rounded
  *   parts of one sum the rollup cannot split (it has no framework mark), agree with it within 0.01 leu (where
  *   c_frame + c_plain is not the rollup's window sum, which no twin can cause, only the factor bounds are asked).
+ *   The firm's portfolio in contracts with several winners (v_total_joint_part, v_total_joint_full; owner,
+ *   15 December 2026) and its two twins are checked in the same pass, exactly, against the rollup's vj_part and vj_full.
  * - entity_flags (rebuilt by full runs only): exactly, when this run rebuilt it. A daily run keeps the profiles of
  *   the last full run while the acquisitions move on, so there the check is what still holds: one base year on every
  *   row and each twin between its sum times the smallest and the largest factor. A base year other than the code's
@@ -62,18 +64,19 @@ export function coverageTwinProblems(dataset: keyof typeof COVERAGE_REAL_SUMS, o
   return problems;
 }
 
-async function tablesPresent(q: DbSql): Promise<Record<"dependency" | "pairs" | "flags" | "coverage", boolean>> {
+async function tablesPresent(q: DbSql): Promise<Record<"dependency" | "pairs" | "rollup" | "flags" | "coverage", boolean>> {
   // Probed first: a missing table must fail its check, not abort the validation's transaction.
   const [row] = await q`select
-    exists (select 1 from pg_attribute where attrelid = to_regclass('marts.supplier_dependency') and attname = 'price_base_year' and not attisdropped) dependency,
-    to_regclass('marts.agg_pair_year') is not null pairs,
+    (select count(*) = 2 from pg_attribute where attrelid = to_regclass('marts.supplier_dependency') and attname in ('price_base_year', 'v_total_joint_full_real') and not attisdropped) dependency,
+    exists (select 1 from pg_attribute where attrelid = to_regclass('marts.agg_pair_year') and attname = 'vj_full' and not attisdropped) pairs,
+    to_regclass('marts.agg_pair_year') is not null rollup,
     exists (select 1 from pg_attribute where attrelid = to_regclass('marts.entity_flags') and attname = 'price_base_year' and not attisdropped) flags,
     to_regclass('marts.data_coverage') is not null coverage`;
-  return row as unknown as Record<"dependency" | "pairs" | "flags" | "coverage", boolean>;
+  return row as unknown as Record<"dependency" | "pairs" | "rollup" | "flags" | "coverage", boolean>;
 }
 
 async function checkSupplierDependency(q: DbSql): Promise<SnapshotCheck> {
-  const scope = "every supplier_dependency row against the pair rollup by year (agg_pair_year); exact, the window's two parts within 0.01 leu";
+  const scope = "every supplier_dependency row against the pair rollup by year (agg_pair_year); exact, the window's two parts within 0.01 leu; the firm's contracts with several winners (share and whole value) and their twins, exact";
   const real = q`v * ${priceFactorSql(q, q`y`)}`;
   const round = (sum: ReturnType<DbSql>) => realRoundSql(q, sum);
   // One pass over the rollup: the unrounded sums of every pair (a firm's contracts without a known authority
@@ -85,13 +88,17 @@ async function checkSupplierDependency(q: DbSql): Promise<SnapshotCheck> {
         coalesce(sum(${real}) filter (where src = 'contracts'), 0) contracts_real,
         coalesce(sum(${real}) filter (where src = 'da'), 0) direct_real,
         coalesce(sum(v) filter (where src = 'contracts' and y::int between b.win_from and b.win_to), 0) window_sum,
-        coalesce(sum(${real}) filter (where src = 'contracts' and y::int between b.win_from and b.win_to), 0) window_real
+        coalesce(sum(${real}) filter (where src = 'contracts' and y::int between b.win_from and b.win_to), 0) window_real,
+        coalesce(sum(vj_part), 0) joint_part, coalesce(sum(vj_full), 0) joint_full,
+        coalesce(sum(vj_part * ${priceFactorSql(q, q`y`)}), 0) joint_part_real, coalesce(sum(vj_full * ${priceFactorSql(q, q`y`)}), 0) joint_full_real
       from marts.agg_pair_year cross join build b
       where supplier_id is not null group by 1, 2
     ), firm as (
       -- The firm's whole recorded portfolio: its contracts with any authority, its direct acquisitions with a known one.
       select s, ${round(q`sum(contracts_real) + coalesce(sum(direct_real) filter (where a is not null), 0)`)} v_total_real,
-        ${round(q`coalesce(sum(direct_real) filter (where a is not null), 0)`)} v_da_real
+        ${round(q`coalesce(sum(direct_real) filter (where a is not null), 0)`)} v_da_real,
+        sum(joint_part) joint_part, sum(joint_full) joint_full,
+        ${round(q`sum(joint_part_real)`)} joint_part_real, ${round(q`sum(joint_full_real)`)} joint_full_real
       from pair group by 1
     )
     select d.authority_id, d.supplier_id, d.v_all_real stored_v_all_real, ${round(q`p.contracts_real`)} + ${round(q`p.direct_real`)} expected_v_all_real,
@@ -100,6 +107,9 @@ async function checkSupplierDependency(q: DbSql): Promise<SnapshotCheck> {
         and d.v_here_real = ${round(q`p.contracts_real`)} and d.da_here_real = ${round(q`p.direct_real`)}
         and d.v_all_real = d.v_here_real + d.da_here_real
         and d.v_total_real = f.v_total_real and d.v_da_real = f.v_da_real
+        and d.v_total_joint_part = f.joint_part and d.v_total_joint_full = f.joint_full
+        and d.v_total_joint_part_real = f.joint_part_real and d.v_total_joint_full_real = f.joint_full_real
+        and d.v_total_joint_full >= d.v_total_joint_part and d.v_total_joint_part <= d.v_total
         -- The two parts of the window are judged against the rollup where their sums add up to the rollup window;
         -- a pair where they do not (the parts, not the twins, are then in question) keeps the factor bounds.
         and case when d.c_frame + d.c_plain = p.window_sum
@@ -177,8 +187,8 @@ export async function validatePriceTwins(q: DbSql, options: PriceTwinOptions): P
   const missing = (check: string, what: string): SnapshotCheck => ({ check, passed: false, scope: "the tables the check reads", details: { missing: what } });
   return [
     present.dependency && present.pairs ? await checkSupplierDependency(q)
-      : missing("price_twins_supplier_dependency", present.dependency ? "agg_pair_year" : "supplier_dependency with price_base_year"),
-    present.flags ? await checkEntityFlags(q, options.flagMartsRebuilt, present.pairs)
+      : missing("price_twins_supplier_dependency", present.dependency ? "agg_pair_year with vj_full" : "supplier_dependency with price_base_year and v_total_joint_full_real"),
+    present.flags ? await checkEntityFlags(q, options.flagMartsRebuilt, present.rollup)
       : missing("price_twins_entity_flags", "entity_flags with price_base_year"),
     present.coverage ? await checkCoverage(q) : missing("price_twins_coverage", "data_coverage"),
   ];

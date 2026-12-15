@@ -23,7 +23,8 @@ import { reloadsFor409 } from "@/lib/ask/source-csv";
 import { answerLabels, questionTitle } from "@/lib/ask/filters/title";
 import { askLink, entitySourceLink, entitySourceScope, yearSourceLink } from "@/lib/ask/source-spec";
 import { questionKey, type QuestionSpec } from "@/lib/ask/question-ui";
-import { ANSWER_ERROR, breakdownLead, countWords, entityNoun, fileSlug, formatChange, formatShare, isHumanError, rankingRest, rankingShare, shouldAutoRun, type RankingTotals } from "@/lib/ask/answer-text";
+import { ANSWER_ERROR, breakdownLead, countWords, entityNoun, fileSlug, formatChange, formatShare, isHumanError, ownLines, ownParts, ownRows, rankingRest, rankingShare, shouldAutoRun, type RankingTotals } from "@/lib/ask/answer-text";
+import { WITH_OTHERS_TIP } from "@/lib/consortium";
 import { employeesWords, localityName } from "@/lib/ask/filters/words";
 import type { IntentResult } from "@/lib/intent/types";
 import { countSentence, largestSentence } from "@/lib/intent/text";
@@ -74,13 +75,14 @@ import StatMix from "./answer/StatMix";
 import { useAnswerFact } from "./answer/use-answer-fact";
 import { answerListGroup, type DrawerListGroup } from "./drawer-group";
 import { PURCHASE_KIND_WORDS } from "@/lib/ask/purchase";
-import TotalLine, { RECORDED_VALUE, TotalMark } from "./answer/TotalLine";
+import TotalLine, { EstimateMark, OwnKey, OwnParts, RECORDED_VALUE, TotalMark, type FirmRows } from "./answer/TotalLine";
 import RankingLocate from "./answer/RankingLocate";
 import type { LocateMatch } from "@/lib/ask/facet-parts";
 import Locate from "./answer/Locate";
 import PhoneSelect from "./answer/PhoneSelect";
 import { FactTag } from "./answer/RowFacts";
 import { useRowFacts } from "./answer/use-row-facts";
+import { useHeldHeight } from "./answer/held-height";
 import { RANKING_PAGE_SIZE, rankedGroupLead, rowFactsWanted, winnerFactTags, type WinnerTag } from "@/lib/ask/winner-words";
 import type { WinnerFacts } from "@/lib/ask/winners";
 import CountedEmptyState from "./answer/CountedEmptyState";
@@ -109,7 +111,7 @@ import { AnswerEvidence, useAnswerEvidence, type EvidenceOpenOpts } from "./Answ
 import { CompareBlock } from "./CompareBlock";
 import { factLead } from "./FactCheckAnswer";
 import MapBlock, { MapGhost } from "./MapBlock";
-import { countyMetrics, mapFirm, mapLensOptions, mapLocalAdmin, metricWords, shownLens, type MapLensValue } from "./map-answer";
+import { countyMetrics, mapFirm, mapLensOptions, mapLocalAdmin, metricWords, recordShare, shownLens, type MapLensValue } from "./map-answer";
 import type { MapFacts } from "@/lib/ask/map-facts";
 import "./question-results.css";
 import DiscoveryIcon from "../DiscoveryIcon";
@@ -119,7 +121,7 @@ import { useFlag } from "../../components/motion/Done";
 import WorkLine from "../../components/motion/WorkLine";
 import { useChangedMark } from "../../components/motion/changed";
 import ShareMenu from "./answer/ShareMenu";
-import { splitCaveats } from "@/lib/ask/caveat-kinds";
+import { estimatedPart, estimateNote, splitCaveats } from "@/lib/ask/caveat-kinds";
 import { scatterNote } from "@/lib/ask/scatter-shared";
 import HowComputed from "./answer/HowComputed";
 import Term from "@/components/Term";
@@ -178,7 +180,7 @@ interface AskResponse {
 }
 export type PanelMode = "search" | "ask" | "build";
 /** „Harta arată” (map final §3.7): the lens changes the colours, never the selection. */
-const MAP_LENS_TIP = { title: "Harta arată", text: "Schimbă doar culoarea și ordinea. Selecția rămâne aceeași. „Înregistrări”: un rând per câștigător la asocieri." };
+const MAP_LENS_TIP = { title: "Harta arată", text: "Schimbă doar culoarea și ordinea. Selecția rămâne aceeași." };
 /** „Pe locuitor →” (map final §3.7). */
 const PER_INHABITANT_TIP = { title: "Pe locuitor", text: "Doar pentru primării și consilii județene: companiile și instituțiile naționale apar în județul sediului, nu unde locuiesc oamenii. Linkul schimbă cumpărătorii din propoziție." };
 /** The lens „Pe locuitor” itself (map final §3.8): the figure's words, in place of the lens's tip while it is chosen. */
@@ -186,8 +188,11 @@ const PER_INHABITANT_LENS_TIP = { title: "Pe locuitor", text: "Valoarea înregis
 /**
  * The lead of the total line (G8): the answer's total where it has one,
  * "Selecția" where its rows are not one sum (a comparison, a trend, relations).
+ * A list of firms' own totals (owner, 15 December 2026) is no sum either: a contract with several winners is whole
+ * in each of them. Its line says the selection's recorded value as its own fact; the list of one firm's institutions
+ * has only that firm's estimated part as the selection's sum, which is not said.
  */
-function totalLead(data: BlockData): ReactNode {
+function totalLead(data: BlockData, spec?: AskSpec): ReactNode {
   const sum = (rows: readonly { value: number; count: number }[]) => rows.reduce((t, r) => ({ value: t.value + r.value, count: t.count + r.count }), { value: 0, count: 0 });
   const total = data.block === "stat" ? data.stat
     : data.block === "timeseries" ? sum(data.series)
@@ -197,6 +202,10 @@ function totalLead(data: BlockData): ReactNode {
             : data.block === "sankey" && data.totals ? data.totals
               : null;
   if (!total) return "Selecția";
+  // A ranking of firms: the selection's value, never the sum of the firms' own totals. One firm's records by
+  // institution add up (each contract has one buyer): a plain total.
+  if (data.block === "table" && ownRows(data.rows) && spec?.dim === "supplier")
+    return <>Valoarea selecției: <span className="qb-num">{formatRonFull(total.value)}</span> · {countWords(total.count, "înregistrare", "înregistrări")}</>;
   return <>Total: <span className="qb-num">{formatRonFull(total.value)}</span> · {countWords(total.count, "înregistrare", "înregistrări")}</>;
 }
 const EXAMPLES = [
@@ -1651,17 +1660,18 @@ export default function AskPanel({
               : <AnswerReadingProvider key={answerSubject(applied)} value={adjusted}><AnswerSourceProvider value={adjusted ? source ?? null : null}><div className={`cq-result cq-result-${data.block}${twinPending ? " is-reading" : ""}`} aria-busy={twinPending || undefined}>
 
               {data.block === "stat" && <>
-                <StatBlock stat={data.stat} measure={applied.measure} />
+                <StatBlock stat={data.stat} measure={applied.measure} estimated={estimatedPart(applied, data) === "sums"} />
                 {/* „Din care” (F3): asked once the number is drawn; „Doar acestea ›” asks the total again with that row, a
                     restriction in a new history entry (plan §2.3), so "Înapoi" brings the whole total back. */}
-                <StatMix spec={applied} adjusted={adjusted} onOnly={(next, words) => { runWider(next); showToast(`${words}.`); }} />
+                <StatMix spec={applied} adjusted={adjusted} estimated={estimatedPart(applied, data) === "sums"} onOnly={(next, words) => { runWider(next); showToast(`${words}.`); }} />
               </>}
               {/* „câte firme…”: their number, in the total's own form, leads the ranking (owner, 23 November 2026). */}
               {data.block === "table" && countAsked && data.totals && (data.page ?? 0) === 0 && (applied.dim === "supplier" || applied.dim === "authority") &&
                 <div className="ask-bigstat">
                   <div className="v">{applied.dim === "supplier" ? countWords(data.totals.entities, "firmă", "firme")
                     : countWords(data.totals.entities, KIND_ONE[String(applied.filters.authorityKind)] ?? "instituție", KIND_WORDS[String(applied.filters.authorityKind)]?.bare ?? "instituții")}</div>
-                  <div className="d">{formatRonFull(data.totals.value)} · {countWords(data.totals.count, "înregistrare", "înregistrări")} · {RECORDED_VALUE.text}</div>
+                  <div className="d">{/* One firm's institutions: the selection's sum is that firm's estimated part, not its total. */}
+                    {formatRonFull(data.totals.value)} · {countWords(data.totals.count, "înregistrare", "înregistrări")} · {RECORDED_VALUE.text}</div>
                 </div>}
               {/* Z3-33: a ranking of one has nothing to find and one view: no search, no „Vizual | Tabel”. */}
               {data.block === "table" && data.rows.length === 1 && (data.page ?? 0) === 0 && (data.totals?.entities ?? data.total ?? 1) <= 1 ? null
@@ -1800,7 +1810,7 @@ export default function AskPanel({
             {/* G8: what changed the total outside the sentence; the ranking says it in its own total line. A risk
                 profile has no total in lei: its seat is the sentence's, and «nu plăți» would speak of sums it does not show. */}
             {totalWords.length > 0 && !empty && !isProfile && !(data.block === "table" && layout === "visual") && !(data.block === "trend" && data.composition) && data.block !== "network" && data.block !== "entity_card" && (
-              <div className="qb cq-total"><TotalLine conditions={totalWords} {...(data.block === "stat" ? { note: false as const } : {})}>{totalLead(data)}</TotalLine></div>
+              <div className="qb cq-total"><TotalLine conditions={totalWords} {...(data.block === "stat" ? { note: false as const } : {})}>{totalLead(data, applied)}</TotalLine></div>
             )}
             {/* How the number was built reads after the answer, not before it (owner, 19 November 2026). A note the
                 reader must not miss („Am ales „URBAN SCOPE”. Alte potriviri: …”, a year only partly in the data) is a
@@ -1809,10 +1819,12 @@ export default function AskPanel({
                 „Surse și date” are gone (lib/ask/caveat-kinds.ts). */}
             {(() => {
               const notes = splitCaveats(resp.caveats ?? []);
+              // A figure on screen that is a sum of estimated equal shares says so here (lib/ask/caveat-kinds.ts).
+              const estimated = estimatedPart(applied, data, mapLens);
               return <>
                 {notes.shown.map((c) => <p key={c} className="cq-caveat-shown">{c}</p>)}
                 {/* The risk map's own note (what its value is, that patterns are leads) goes first. */}
-                <HowComputed key={JSON.stringify(applied)} {...(unadjusted ? { flag: "neajustat" } : {})} notes={[...(adjusted ? [`Sume în ${REAL_UNIT}: fiecare an, adus la prețurile din ${PRICE_BASE_YEAR} cu indicele prețurilor de consum (INS, medie anuală).`] : []), ...(unadjusted ? ["Sumele acestui răspuns nu pot fi ajustate la inflație acum: sunt cele din SEAP."] : []), ...(data.block === "scatter" && "scatter" in data ? [scatterNote(data.scatter.version === 2), ...notes.calc] : notes.calc)]} sql={shown.displaySql ?? resp.displaySql} />
+                <HowComputed key={JSON.stringify(applied)} {...(unadjusted ? { flag: "neajustat" } : {})} notes={[...(adjusted ? [`Sume în ${REAL_UNIT}: fiecare an, adus la prețurile din ${PRICE_BASE_YEAR} cu indicele prețurilor de consum (INS, medie anuală).`] : []), ...(unadjusted ? ["Sumele acestui răspuns nu pot fi ajustate la inflație acum: sunt cele din SEAP."] : []), ...(estimated ? [estimateNote(estimated, estimated === "share" && applied.filters.adminName ? "Cota firmelor" : undefined)] : []), ...(data.block === "scatter" && "scatter" in data ? [scatterNote(data.scatter.version === 2), ...notes.calc] : notes.calc)]} sql={shown.displaySql ?? resp.displaySql} />
               </>;
             })()}
             {/* Z3-15: „Copiază linkul” is in „Trimite ▾”, „Exportă” in the head; the row stays for the AI mode's „Ajustează”. */}
@@ -1952,6 +1964,8 @@ function RankingGhost({ spec }: { spec: AskSpec }) {
   const toggle = <Segmented label="Cum arată răspunsul" size="sm" value="visual" options={[{ value: "visual", label: "Vizual" }, { value: "table", label: "Tabel" }]} />;
   const locate = (spec.dim === "supplier" || spec.dim === "authority") && spec.measure !== "value_per_capita";
   const conditions = totalConditionWords(spec);
+  // A list of firms' own totals (RankingBars): the bars' key above it, no rest row, the selection's value under it.
+  const own = spec.dim === "supplier" && spec.measure !== "value_per_capita";
   return <>
     {locate
       ? <div className="qb cq-locate g-quiet" inert data-only="complet">
@@ -1959,13 +1973,14 @@ function RankingGhost({ spec }: { spec: AskSpec }) {
         <span className="cq-locate-end">{toggle}</span>
       </div>
       : <div className="qb cq-layout-row g-quiet" inert data-only="complet">{toggle}</div>}
+    {own && spec.measure === "value" && spec.dataset !== "da" && <div className="g-quiet" inert><OwnKey /></div>}
     <div className="cq-ranking" inert>
       <G.Rows n={rows} as="div" className="cq-rank-row" cells={(i) => <>
         <div className="cq-rank-main">
           <span className="cq-rank-number">{String(i + 1).padStart(2, "0")}</span>
           <span className="cq-rank-name">
             <span className="cq-rank-title"><G.Line w={`${[26, 18, 12, 22, 34, 16, 20, 28, 14, 24][i % 10]}ch`} /></span>
-            {/* Most firms carry a fact („în asociere”, „din străinătate”): their line is held, so the rows do not grow (polish 20 Nov, M1). */}
+            {/* A firm may carry a fact („din străinătate”, a chip's): their line is held, so the rows do not grow (polish 20 Nov, M1). */}
             {rowFactsWanted(spec) && <span className="qb-tags cq-rank-facts is-held" />}
             <span className="cq-bar-track"><i className="g-block" style={{ width: rankWidth(i, 100, 9, 22), background: "var(--line)" }} /></span>
           </span>
@@ -1978,17 +1993,18 @@ function RankingGhost({ spec }: { spec: AskSpec }) {
         {spec.dim !== "county" && <span className="qb cq-rank-menu g-quiet" data-only="complet"><button type="button" className="qb-more">⋯</button></span>}
       </>} />
       {/* The rest of the selection after the rows shown (rankingRest). */}
-      <div className="cq-rank-rest">
+      {!own && <div className="cq-rank-rest">
         <span className="cq-rank-number">…</span>
         <span className="cq-rank-name"><strong>Alte <G.Line inline w="12ch" /></strong></span>
         <span className="cq-rank-value"><strong><G.Line inline w="15ch" /></strong><small><G.Line inline w="26ch" /></small></span>
-      </div>
+      </div>}
     </div>
     {conditions.length > 0
-      ? <div className="qb cq-total" inert><TotalLine conditions={conditions} joint={spec.dim === "supplier"}><G.Line inline w="44%" /></TotalLine></div>
+      ? <div className="qb cq-total" inert><TotalLine conditions={conditions} firms={own ? "own" : undefined}><G.Line inline w="44%" /></TotalLine></div>
       : <p className="ask-fine cq-total-line" inert>
-        {spec.measure !== "value_per_capita" && <>Total: <G.Line inline w="13ch" /> la <G.Line inline w="12ch" />{" "}</>}
-        {(spec.measure !== "value_per_capita" || spec.dim === "supplier") && <TotalMark joint={spec.dim === "supplier"} />}
+        {own ? <>Valoarea selecției: <G.Line inline w="13ch" /> · <G.Line inline w="12ch" />{" "}</>
+          : spec.measure !== "value_per_capita" && <>Total: <G.Line inline w="13ch" /> la <G.Line inline w="12ch" />{" "}</>}
+        {(spec.measure !== "value_per_capita" || spec.dim === "supplier") && <TotalMark firms={own ? "own" : undefined} />}
       </p>}
   </>;
 }
@@ -2067,14 +2083,25 @@ function RankingBars({
   conditions?: readonly string[];
   onSources: (spec: AskSpec, scope?: EvidenceScope, title?: string) => void;
 }) {
+  // Firms' own totals (owner, 15 December 2026; TableRow.joint): a row is what the firm won alone plus the whole value
+  // of the contracts it won with other winners, the second part drawn apart in its bar as on the firm's page. Such a
+  // contract is whole in each of its winners, so the rows are no parts of the selection's value: no "% din total", no
+  // rest row, and the line under the list says the selection's value as its own fact. Rows without the field (the
+  // institutions, the counties, an answer from before the rule) are sums of shares and are drawn as they were.
+  const own = spec.measure !== "value_per_capita" && ownRows(rows);
   // Shares are of money: a per-capita ranking has no meaningful "% din total".
-  const shareTotals = spec.measure === "value_per_capita" ? undefined : totals;
+  const selection = spec.measure === "value_per_capita" ? undefined : totals;
+  const shareTotals = own ? undefined : selection;
   // The rest row is the list's (the band's firms after the shown ones), its share of the whole selection.
   const rest = rankingRest(rows, group ?? shareTotals, group ? shareTotals : undefined);
-  const band = group && shareTotals && shareTotals.value > 0 ? employeesWords(spec.filters.minEmployees, spec.filters.maxEmployees) : null;
+  const band = group && selection && selection.value > 0 ? employeesWords(spec.filters.minEmployees, spec.filters.maxEmployees) : null;
   // F5: the list of a chip of the row says its own words ("177 de furnizori noi din 2024"); the band alone keeps F3's.
-  const lead = group && shareTotals && shareTotals.value > 0
+  const lead = group && selection && selection.value > 0
     ? rankedGroupLead(spec, group.entities) ?? (band ? `${entityNoun(spec.dim, group.entities)} ${band}` : null) : null;
+  // The bars draw the two parts where they measure the value (a count has no second part to show).
+  const twoPart = own && spec.measure === "value";
+  // What the total's (i) says of the rows: their two parts, or (rows of shares) that the split is an estimate.
+  const firmRows: FirmRows | undefined = own ? "own" : spec.dim === "supplier" ? "shares" : undefined;
   const metric = (r: TableRow) =>
     spec.measure === "count"
       ? r.count
@@ -2084,12 +2111,13 @@ function RankingBars({
           : 0
         : r.value;
   const max = Math.max(...rows.map(metric), 1);
-  const hasTotal = shareTotals !== undefined && shareTotals.value > 0;
+  const hasTotal = selection !== undefined && selection.value > 0;
   // P7 (F4): a row of an institution or a firm has its "⋯": its records, "Scoate din calcul".
   const answer = useAnswerEvidence();
   // The bars grow top down when the ranking first shows; a re-query or a measure tweens their widths where a row stays,
   // the rows take their new order at once (no sliding), a row the answer adds fades in (owner, 6 November 2026).
   const motion = useChartMotion();
+  const held = useHeldHeight<HTMLDivElement>();
   // Z3-07: the row found comes into view (where it is not already) and stays marked.
   const foundId = found?.rank != null ? found.id : null;
   useEffect(() => {
@@ -2105,9 +2133,17 @@ function RankingBars({
         largă.
       </p>
     );
+  // The selection's value under the list. Beside firms' own totals it is no "Total" of them; one firm's records by
+  // institution are that firm's own total (the engine sums the same whole contracts as the rows).
+  const selectionWords = (figure: ReactNode): ReactNode => !hasTotal ? null
+    : own && spec.dim === "supplier" ? <>Valoarea selecției: {figure} · {entityNoun(spec.dim, selection.entities)}</>
+      // Sums of shares, or one firm's own records by institution (they add up: a contract has one buyer).
+      : <>Total: {figure} la {entityNoun(spec.dim, selection.entities)}</>;
   return (
     <>
-      <div className="cq-ranking" {...motion.root}>
+      {/* The bars' two parts, named once above them. */}
+      {twoPart && rows.some((r) => (r.joint ?? 0) > 0) && <OwnKey />}
+      <div ref={held} className={`cq-ranking${twoPart ? " cq-own" : ""}`} {...motion.root}>
         {rows.map((r, i) => {
           // A county's row is named as the pages spell it (lib/counties.ts); its scope keeps the data's.
           const shown = r.entityId ? cleanName(r.name) : countyName(cleanName(r.name));
@@ -2116,6 +2152,7 @@ function RankingBars({
           // Z3-30: the "⋯" holds what the row does not show: „Scoate din calcul” (its records are the link beside the sum).
           const actions = entity && answer?.exclude ? entityRowActions(spec, entity, { exclude: () => answer.exclude!(entity, i) }) : [];
           const share = rankingShare(r.value, shareTotals);
+          const parts = twoPart && r.value > 0 ? ownParts(r) : null;
           const marked = foundId !== null && r.entityId === foundId;
           // The name opens the entity's page; its records are the line under the sum (owner, 2 November 2026).
           const row = (
@@ -2128,15 +2165,22 @@ function RankingBars({
               {r.entityId
                 ? <EntityName id={r.entityId} role={spec.dim === "authority" ? "authority" : spec.dim === "supplier" ? "supplier" : null} className="cq-rank-title">{shown}</EntityName>
                 : <strong>{shown}</strong>}
-              <FactTags tags={[...byNameTag(r), ...(r.entityId ? winnerFactTags(spec, facts?.[r.entityId], undefined, r.value) : [])]} hold={holdFacts && Boolean(r.entityId)} />
+              {/* An own total draws what the firm won with other winners in its bar: no tag says it again. */}
+              <FactTags tags={[...byNameTag(r), ...(r.entityId ? winnerFactTags(spec, facts?.[r.entityId], undefined, own ? null : r.value) : [])]} hold={holdFacts && Boolean(r.entityId)} />
               <span className="cq-bar-track">
-                <i
-                  className={`cm-tw ${motion.enter("cm-x")}`}
-                  style={{
-                    width: `${Math.max(0.5, (metric(r) / max) * 100)}%`,
-                    "--i": i,
-                  } as CSSProperties}
-                />
+                {parts
+                  // One bar of two parts, grown as one piece.
+                  ? <span className={`cq-bar-own cm-tw ${motion.enter("cm-x")}`} style={{ width: `${Math.max(0.5, (r.value / max) * 100)}%`, "--i": i } as CSSProperties}>
+                    {parts.alone > 0 && <i className="cq-bar-alone cm-tw" style={{ flexGrow: parts.alone / r.value }} />}
+                    {parts.joint > 0 && <i className="cq-bar-joint cm-tw" style={{ flexGrow: parts.joint / r.value }} />}
+                  </span>
+                  : <i
+                    className={`cm-tw ${motion.enter("cm-x")}`}
+                    style={{
+                      width: `${Math.max(0.5, (metric(r) / max) * 100)}%`,
+                      "--i": i,
+                    } as CSSProperties}
+                  />}
               </span>
             </span>
             {/* Z3-06: the sum and its share on one line with the row's records (the share left the records' button). */}
@@ -2144,7 +2188,10 @@ function RankingBars({
               <strong>
                 {spec.measure === "count"
                   ? countWords(r.count, "înregistrare", "înregistrări")
-                  : formatRonFull(metric(r))}
+                  // The sum says its two parts on hover, focus or a tap (as on the firm's page): the figures stay aligned.
+                  : parts && parts.joint > 0
+                    ? <Term tip hold="line" className="cq-own-val" title={titleName(shown)} text={`${ownLines(parts, formatRonFull)}\n${WITH_OTHERS_TIP.text}`}>{formatRonFull(r.value)}</Term>
+                    : formatRonFull(metric(r))}
                 {spec.measure === "value_per_capita" ? " / locuitor" : ""}
                 {spec.measure !== "count" && share !== null && <span className="cq-rank-share" data-only="complet"> · {formatShare(share)}<span className="cq-rank-share-of"> din total</span></span>}
               </strong>
@@ -2209,20 +2256,22 @@ function RankingBars({
           </div>;
         })()}
       </div>
-      {/* A consortium's value is split equally among its winners, so some firms show the same amount: the total's one (i)
-          says it with „valoare înregistrată, nu plăți” (owner, 17 November 2026: less small print). */}
-      {/* F3: the band of CÂȘTIGĂTORII narrows the list; its line says the list's sum against the whole selection's. */}
-      {lead && group && shareTotals ? (
-        <div className="qb cq-total"><TotalLine conditions={conditions} joint>
-          {lead}: <span className="qb-num">{formatRonFull(group.value)}</span>, {formatShare(group.value / shareTotals.value)} din{" "}
-          <span className="qb-num">{formatRonFull(shareTotals.value)}</span> ({entityNoun(spec.dim, shareTotals.entities)})
+      {/* What a firm's number is (its two parts, or shares of a contract with several winners) is in the total's one (i),
+          with „valoare înregistrată, nu plăți” (owner, 17 November 2026: less small print). */}
+      {/* F3: the band of CÂȘTIGĂTORII narrows the list; its line says the list's sum against the whole selection's: a
+          breakdown by something of the firm, so both are sums of equal shares, marked as an estimate where a contract
+          can have several winners. */}
+      {lead && group && selection ? (
+        <div className="qb cq-total"><TotalLine conditions={conditions} firms={own ? "own" : "shares"} estimated={own && spec.dataset !== "da"}>
+          {lead}: <span className="qb-num">{formatRonFull(group.value)}</span>, {formatShare(group.value / selection.value)} din{" "}
+          <span className="qb-num">{formatRonFull(selection.value)}</span> ({entityNoun(spec.dim, selection.entities)})
         </TotalLine></div>
       ) : conditions.length > 0 ? (
-        <div className="qb cq-total"><TotalLine conditions={conditions} joint={spec.dim === "supplier"}>{hasTotal ? <>Total: <span className="qb-num">{formatRonFull(shareTotals.value)}</span> la {entityNoun(spec.dim, shareTotals.entities)}</> : "Selecția"}</TotalLine></div>
+        <div className="qb cq-total"><TotalLine conditions={conditions} firms={firmRows}>{selectionWords(<span className="qb-num">{formatRonFull(selection?.value ?? 0)}</span>) ?? "Selecția"}</TotalLine></div>
       ) : (hasTotal || spec.dim === "supplier") && (
         <p className="ask-fine cq-total-line">
-          {hasTotal && <>Total: {formatRonFull(shareTotals.value)} la {entityNoun(spec.dim, shareTotals.entities)}{" "}</>}
-          <TotalMark joint={spec.dim === "supplier"} />
+          {hasTotal && <>{selectionWords(formatRonFull(selection.value))}{" "}</>}
+          <TotalMark firms={firmRows} />
         </p>
       )}
     </>
@@ -2248,12 +2297,17 @@ function ExactSeries({
   const parts = data.parts ?? [];
   const rows = [...data.series].sort((a, b) => barKey(a).localeCompare(barKey(b)));
   const complete = (year: number) => year > 2018 && !partial.some((p) => p.year === year);
+  // One firm's own totals (SeriesPoint.joint): its two parts in columns of their own, which a narrow screen leaves to
+  // the value's tip.
+  const own = rows.some((r) => (r.joint ?? 0) > 0);
   return (
     <table className="ask-table cq-exact-table">
       <thead>
         <tr>
           <th>{monthly ? "Luna" : "An"}</th>
           <th>Valoare înregistrată</th>
+          {own && <th className="cq-own-col">Singură</th>}
+          {own && <th className="cq-own-col"><span className="qb-tipwrap cq-own-th">Cu alți câștigători <span className="qb"><HelpTip tip={WITH_OTHERS_TIP} /></span></span></th>}
           <th>Înregistrări</th>
           {parts.map((part) => <th key={part.key}>{part.label}</th>)}
           {!monthly && <th>Față de anul anterior</th>}
@@ -2266,13 +2320,18 @@ function ExactSeries({
           const previous = monthly ? undefined : rows.find((p) => p.year === r.year - 1);
           const change = previous && previous.value > 0 && complete(r.year) && complete(r.year - 1) ? formatChange((r.value / previous.value - 1) * 100) : "—";
           const sources = barSources(spec, r);
+          const two = own ? ownParts(r) : null;
           return (
           <tr key={barKey(r)}>
             <th>
               {barName(r)}
               {part && <small className="ask-partial-note">{part.provisional ? "date parțiale sau provizorii" : "an acoperit parțial"}: {part.note}</small>}
             </th>
-            <td>{formatRonFull(r.value)}</td>
+            <td>{two && two.joint > 0
+              ? <Term tip hold="line" className="cq-own-val" title={barName(r)} text={`${ownLines(two, formatRonFull)}\n${WITH_OTHERS_TIP.text}`}>{formatRonFull(r.value)}</Term>
+              : formatRonFull(r.value)}</td>
+            {own && <td className="cq-own-col">{two && two.alone > 0 ? formatRonFull(two.alone) : "—"}</td>}
+            {own && <td className="cq-own-col">{two && two.joint > 0 ? formatRonFull(two.joint) : "—"}</td>}
             <td>{formatInt(r.count)}</td>
             {parts.map((p) => <td key={p.key}>{formatRonFull(r.parts?.[p.key]?.value ?? 0)}</td>)}
             {!monthly && <td>{change}</td>}
@@ -2311,6 +2370,8 @@ function CountyValues({
   const adjusted = useAdjustedReading();
   const lensColumn = lens === "value_per_capita" ? "Pe locuitor" : lens === "seat" ? "Firme din județ" : lens === "share" ? (spec.filters.adminName ? "Cota firmelor" : "Cota firmei") : null;
   const firm = mapFirm(spec);
+  // „Firme din județ” and „Cota firmei” divide a county's value by something of the firm: on equal shares, an estimate.
+  const estimated = (lens === "seat" || lens === "share") && spec.dataset !== "da";
   return (
     <div>
     <table className="ask-table cq-exact-table cq-map-table">
@@ -2319,7 +2380,7 @@ function CountyValues({
           <th>Județ</th>
           <th>Valoare înregistrată</th>
           <th>Înregistrări</th>
-          {lensColumn && <th>{lensColumn}</th>}
+          {lensColumn && <th>{lensColumn}{estimated && <> <EstimateMark /></>}</th>}
           {!firm && <th>Cel mai mare cumpărător</th>}
           <th>Cea mai mare înregistrare</th>
           <th>Surse</th>
@@ -2337,7 +2398,8 @@ function CountyValues({
               <td data-label="Înregistrări">{formatInt(r.count)}</td>
               {lensColumn && <td data-label={lensColumn}>{m?.metric !== null && m?.metric !== undefined ? `${metricWords(lens, m.metric)}${m.muted ? " ·" : ""}` : "—"}</td>}
               {!firm && <td data-label="Cel mai mare cumpărător">{f?.buyer ? <><EntityName id={f.buyer.id} role="authority">{f.buyer.name}</EntityName> · {formatShare(f.buyer.value / f.value)}</> : "—"}</td>}
-              <td data-label="Cea mai mare înregistrare">{f?.record ? adjusted ? formatRon(f.record.value) : `${formatRon(f.record.value)} · ${formatShare(f.record.value / f.value)}` : "—"}</td>
+              {/* The record is the whole contract: its share of the county's value on screen, only while that holds it (map-answer.ts recordShare). */}
+              <td data-label="Cea mai mare înregistrare">{f?.record ? `${formatRon(f.record.value)}${!adjusted && recordShare(f.record.value, r.value) !== null ? ` · ${formatShare(recordShare(f.record.value, r.value)!)}` : ""}` : "—"}</td>
               <td className="cq-map-src">
                 <button
                   type="button"
@@ -2371,13 +2433,18 @@ function CountyValues({
 function StatBlock({
   stat,
   measure,
+  estimated = false,
 }: {
   measure: string;
   stat: {
     value: number;
     count: number;
     byStream?: { src: "da" | "contracts"; value: number; count: number }[];
+    /** One firm's own total: of `value`, the whole value of the contracts won with other winners. */
+    joint?: number;
   };
+  /** The sum keeps records by something of the firm (its seat, its size): equal shares, an estimate. */
+  estimated?: boolean;
 }) {
   // The figure changed by a filter for the same question is marked once (M-05); another subject remounts it.
   const figure = useRef<HTMLDivElement>(null), shown = measure === "count" ? formatInt(stat.count) : formatRon(stat.value);
@@ -2389,8 +2456,10 @@ function StatBlock({
       </div>
       {/* Z3-27: one line under the figure, the caveat beside it; the channels are „Din care”'s first rows (StatMix). */}
       <div className="d">
-        {formatRonFull(stat.value)} · {countWords(stat.count, "înregistrare", "înregistrări")} · {RECORDED_VALUE.text}
+        {formatRonFull(stat.value)} · {countWords(stat.count, "înregistrare", "înregistrări")} · {RECORDED_VALUE.text}{estimated && <> <EstimateMark /></>}
       </div>
+      {/* One firm's total in its two parts, on a line of both readings: nothing moves when the adjustment turns. */}
+      <OwnParts parts={ownParts(stat)} />
     </div>
   );
 }
@@ -2422,7 +2491,10 @@ function TableBlock({
   const rowUrl = (r: TableRow) =>
     entitySourceLink(spec as AskSpec, r);
   const paged = Boolean(meta && onFetch);
-  const shareTotals = perCapita ? undefined : totals;
+  // Firms' own totals (RankingBars): no percentage of a total; the two parts in columns of their own, which a narrow
+  // screen leaves to the value's tip. „Valoare” sorts as the server does, by the whole of the two.
+  const own = !perCapita && ownRows(rows);
+  const shareTotals = perCapita || own ? undefined : totals;
   const page = meta?.page ?? 0;
   const pageSize = meta?.pageSize ?? rows.length;
   const pages = meta ? Math.max(1, Math.ceil(meta.total / meta.pageSize)) : 1;
@@ -2486,11 +2558,15 @@ function TableBlock({
             {perCapita && <Th k="percap" label="Pe locuitor (lei)" num />}
             <Th k="value" label="Valoare" num />
             {shareTotals && <th className="num cq-share-col">% din total</th>}
+            {own && <th scope="col" className="num cq-own-col">Singură</th>}
+            {own && <th scope="col" className="num cq-own-col"><span className="qb-tipwrap cq-own-th">Cu alți câștigători <span className="qb"><HelpTip tip={WITH_OTHERS_TIP} /></span></span></th>}
             <Th k="count" label="Achiziții" num />
           </tr>
         </thead>
         <tbody>
-          {rows.map((r, i) => (
+          {rows.map((r, i) => {
+            const parts = own ? ownParts(r) : null;
+            return (
             <tr key={r.entityId ?? r.name}>
               <td className="pos">{page * pageSize + i + 1}</td>
               <td>
@@ -2501,7 +2577,7 @@ function TableBlock({
                 ) : (
                   countyName(cleanName(r.name))
                 )}
-                <FactTags tags={[...byNameTag(r), ...(r.entityId && spec ? winnerFactTags(spec as AskSpec, facts?.[r.entityId], undefined, r.value) : [])]} />
+                <FactTags tags={[...byNameTag(r), ...(r.entityId && spec ? winnerFactTags(spec as AskSpec, facts?.[r.entityId], undefined, own ? null : r.value) : [])]} />
               </td>
               <td>{countyName(r.county) ?? "—"}</td>
               {perCapita && (
@@ -2516,8 +2592,12 @@ function TableBlock({
                     : "—"}
                 </td>
               )}
-              <td className="num">{formatRonFull(r.value)}</td>
+              <td className="num">{parts && parts.joint > 0
+                ? <Term tip hold="line" className="cq-own-val" title={titleName(r.name)} text={`${ownLines(parts, formatRonFull)}\n${WITH_OTHERS_TIP.text}`}>{formatRonFull(r.value)}</Term>
+                : formatRonFull(r.value)}</td>
               {shareTotals && <td className="num cq-share-col">{rankingShare(r.value, shareTotals) !== null ? formatShare(rankingShare(r.value, shareTotals)!) : "—"}</td>}
+              {own && <td className="num cq-own-col">{parts && parts.alone > 0 ? formatRonFull(parts.alone) : "—"}</td>}
+              {own && <td className="num cq-own-col">{parts && parts.joint > 0 ? formatRonFull(parts.joint) : "—"}</td>}
               <td className="num">
                 {(() => {
                   const u = rowUrl(r);
@@ -2531,7 +2611,8 @@ function TableBlock({
                 })()}
               </td>
             </tr>
-          ))}
+            );
+          })}
         </tbody>
       </table>
       {paged && pages > 1 && (

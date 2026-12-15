@@ -47,7 +47,7 @@ export default function ScopeConditions({ scope }: { scope: MonitoringScope }) {
   // distribution-2: a bar of the chart, the group's profiles with exactly that many criteria ("tipare").
   if (subgroup?.criteria !== undefined) selection.push({ label: "Tipare", value: `Doar profilurile cu ${countWords(subgroup.criteria, "tipar", "tipare")}` });
   // fact_check-2: the lines of a verification's answer, as it names them.
-  if (subgroup?.consortium) selection.push({ label: "Contracte", value: "Doar cele în asociere" });
+  if (subgroup?.consortium) selection.push({ label: "Contracte", value: "Doar cele cu mai mulți câștigători" });
   if (subgroup?.singleBid) selection.push({ label: "Concurență", value: "Doar licitațiile cu o singură ofertă (TED)" });
   // The institution or firm of the question by its name, a link to its page, without the raw id (owner, 7 November 2026).
   const f = spec.filters as { authorityId?: number | string; authorityName?: string; supplierId?: number | string; supplierName?: string } | undefined;

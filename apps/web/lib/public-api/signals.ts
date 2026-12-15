@@ -7,7 +7,7 @@ import { riskListLine } from "../risk-presentation";
 import { parseSignalState, signalUrl } from "../signals-shared";
 import { SITE_ORIGIN } from "../site";
 import type { ApiLocality, InstitutionSnapshot } from "./institutions";
-import { API_SIGNAL_CODES, signalSubject, type SignalSubject } from "./signal-types";
+import { API_SHARE_SIGNALS, API_SIGNAL_CODES, signalSubject, type SignalSubject } from "./signal-types";
 
 /*
  * The signals the API gives: the complete list the site's /semnale reads (marts.signal_lookup), with each signal's
@@ -31,6 +31,11 @@ export interface ApiSignal {
   summary: string | null;
   methodology_version: string;
   url: string;
+  /**
+   * Added on 15 December 2026, after every field the API had: the signal's figures count a contract with several
+   * winners as equal parts between them, an estimate (signal-types.ts). `value_ron` keeps its meaning.
+   */
+  uses_estimated_shares: boolean;
 }
 
 export interface SignalFilter {
@@ -77,6 +82,7 @@ export function signalOf(r: Row, snapshot: InstitutionSnapshot): ApiSignal | nul
     methodology_version: r.methodology_version,
     url: r.entity_id === null ? `${SITE_ORIGIN}/semnale/${r.id}`
       : `${SITE_ORIGIN}${signalUrl(parseSignalState({ tip: r.flag_code, rol: role, ent: r.entity_id }))}#caz-${r.id}`,
+    uses_estimated_shares: API_SHARE_SIGNALS.has(r.flag_code),
   };
 }
 

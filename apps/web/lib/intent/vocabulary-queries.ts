@@ -144,16 +144,19 @@ export function suggestSuppliers(sql: DbSql, q: string): Promise<EntityRow[]> {
     toks.length > 1
       ? sql`or lower(unaccent(ep.name_display)) like all(${textArray(sql, toks)}::text[])`
       : sql``;
+  // The largest first, by a firm's own total (owner, 15 December 2026): what it won alone plus the whole value of
+  // what it won with other winners. The two columns are 0 until the first run that fills them: the order is then
+  // the one it was.
   return sql`
     select entity_id, name_display, county from (
       select distinct on (lower(unaccent(ep.name_display)))
-             ep.entity_id, ep.name_display, ep.county, ep.total_ron_full
+             ep.entity_id, ep.name_display, ep.county, ep.total_ron_full - ep.joint_ron_part + ep.joint_ron_full own_total
       from marts.entity_profile ep
       where ep.role = 'supplier'
         and (lower(unaccent(ep.name_display)) like ${likeContains(q)} escape '\\' ${tokFrag})
-      order by lower(unaccent(ep.name_display)), ep.total_ron_full desc nulls last
+      order by lower(unaccent(ep.name_display)), own_total desc nulls last
     ) d
-    order by d.total_ron_full desc nulls last
+    order by d.own_total desc nulls last
     limit 5
   ` as unknown as Promise<EntityRow[]>;
 }

@@ -12,9 +12,10 @@ import "./export.css";
  * address. Persons are never in it; signals are a box to tick, never ticked for the reader (owner).
  */
 
-const SECTIONS: { key: ExportSection; label: (isAuth: boolean) => string; note: string }[] = [
+// A firm's institutions are ranked by what the firm won there, alone or with other winners: no part of a total.
+const SECTIONS: { key: ExportSection; label: (isAuth: boolean) => string; note: string; firmNote?: string }[] = [
   { key: "rezumat", label: () => "Rezumat cu grafice", note: "cifrele perioadei, anii, primii 10 parteneri" },
-  { key: "parteneri", label: (isAuth) => isAuth ? "Furnizorii, după valoare" : "Autoritățile, după valoare", note: "clasamentul, cu valoarea și partea din total" },
+  { key: "parteneri", label: (isAuth) => isAuth ? "Furnizorii, după valoare" : "Autoritățile, după valoare", note: "clasamentul, cu valoarea și partea din total", firmNote: "clasamentul, cu valoarea" },
   { key: "inregistrari", label: () => "Înregistrările", note: "achizițiile directe și contractele, una câte una" },
   { key: "afara", label: () => "În afara totalurilor", note: "acorduri-cadru și publicații cu tipul contrazis" },
   { key: "semnale", label: () => "Semnalele", note: "piste de verificat, nu dovezi" },
@@ -72,7 +73,7 @@ export default function ExportButton({ entityId, role, isAuth, years }: {
             {SECTIONS.map((s) => (
               <label key={s.key} className="export-check">
                 <input type="checkbox" checked={sections.includes(s.key)} onChange={() => toggle(s.key)} />
-                <span><b>{s.label(isAuth)}</b><small>{s.note}</small></span>
+                <span><b>{s.label(isAuth)}</b><small>{isAuth ? s.note : s.firmNote ?? s.note}</small></span>
               </label>
             ))}
           </fieldset>

@@ -214,8 +214,8 @@ describe.runIf(Boolean(connection))("entity_card-3: „Cine conduce?” (isolate
     const [alfa, beta, gama] = out.facts.places;
     // Alfa: 1000 of its 6200 in a contract of two winners; its largest record is the 5000 contract; 120 employees (2024).
     expect(alfa).toMatchObject({ entityId: id(1), joint: 1000, largest: { value: 5000, src: "contracts" }, employees: 120, employeesYear: 2024 });
-    // Beta: all of its 3000 in a joint contract; it is that one record.
-    expect(beta).toMatchObject({ entityId: id(2), joint: 3000, largest: { value: 3000, src: "contracts" }, employees: 0 });
+    // Beta: all of its 3000 are its share of a contract of three winners; the record is the contract, 9000 whole (owner, 15 December 2026).
+    expect(beta).toMatchObject({ entityId: id(2), joint: 3000, largest: { value: 9000, src: "contracts" }, employees: 0 });
     expect(gama).toMatchObject({ entityId: id(3), joint: 0, largest: { value: 2000, src: "da" }, employeesYear: 2020 });
     // Facts describe the value axis only.
     expect("error" in out.wrong).toBe(true);

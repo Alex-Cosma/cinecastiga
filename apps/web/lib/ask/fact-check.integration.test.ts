@@ -13,8 +13,12 @@ import { testDatabaseUrl, withAskFixture } from "./test-fixture";
 /*
  * fact_check-2 (F6a, plan §4.10, §6.2) on a rolled-back fixture of the
  * engine's tables: the profile adds up to the verdict's total (with the
- * undated contract); the answer, its sources and the CSV count the same
- * records, also by year, in association and with one offer; the rows outside
+ * undated contract), every sum at the whole value of the pair's contracts
+ * (owner, 15 December 2026: the firm's own total at this buyer, a contract
+ * won with another winner counted whole, once); the answer, its sources and
+ * the CSV count the same records, also by year, with other winners and with
+ * one offer; the firm's place among the buyer's suppliers stays on the equal
+ * shares, marked as an estimate; the rows outside
  * the sums (a direct acquisition above 2 mil. lei or without a positive value,
  * a contract of uncertain identity, above 1 mld. lei, of an unclear kind) say
  * "Da" and are never summed; a framework ceiling alone is "Acord-cadru"; a
@@ -59,10 +63,12 @@ async function seed(q: DbSql): Promise<void> {
     select (r->>'ref')::bigint, 'DA' || (r->>'ref'), (r->>'a')::bigint, 'A', (r->>'s')::bigint, 'S', 'Alba', r->>'cpv', 'Servicii', (r->>'value')::numeric,
       (r->>'estimated')::numeric, r->>'date', false
     from jsonb_array_elements(${JSON.stringify(das)}::jsonb) r`;
-  // Contracts in the sums: one in association (half of 2 mil. lei), an open tender with one confirmed offer; one without a plausible date.
+  // Contracts in the sums: one with two winners (2 mil. lei, a row per winner with its equal share), an open tender with one confirmed
+  // offer; one without a plausible date.
   await q`insert into marts.contract_transactions (contract_id, supplier_id, contract_no, ca_notice_id, authority_id, authority_name, supplier_name, county, cpv_code, cpv_name,
       procedure_type, closing_value, contract_value_full, n_winners, finalization_date, tenders_received, is_single_bidder, also_in_ted)
     values (101, ${id(S)}, 'C101', 1101, ${id(A)}, 'A', 'S', 'Alba', '45200000', 'Lucrări', 'Licitatie deschisa', 1000000, 2000000, 2, '2024-09-01', 1, true, true),
+           (101, ${id(S_OTHER)}, 'C101', 1101, ${id(A)}, 'A', 'EPSILON SRL', 'Alba', '45200000', 'Lucrări', 'Licitatie deschisa', 1000000, 2000000, 2, '2024-09-01', 1, true, true),
            (102, ${id(S)}, 'C102', 1102, ${id(A)}, 'A', 'S', 'Alba', '45200000', 'Lucrări', 'Procedura simplificata', 700000, 700000, 1, null, null, null, false)`;
   // The source contracts of the pair: the two above, a framework ceiling (title rule), one above 1 mld. lei, one of an unclear kind,
   // one of uncertain identity; and a firm with a framework ceiling only.
@@ -105,7 +111,7 @@ async function sources(q: DbSql, spec: AskSpec, scope?: Record<string, unknown>)
 }
 
 describe.runIf(Boolean(connection))("the verification (fact_check-2, isolated PostgreSQL)", () => {
-  it("adds its profile up to the verdict, counted as its sources and CSV count them, by year, in association and with one offer", async () => {
+  it("adds its profile up to the verdict at whole contract values, counted as its sources and CSV count them, by year, with other winners and with one offer", async () => {
     const out = await withAskFixture(connection!.sql, "fact_profile", seed, async (q) => {
       const { spec, fact } = await answer(q, { filters: pair(S) });
       const all = await sources(q, spec);
@@ -121,18 +127,23 @@ describe.runIf(Boolean(connection))("the verification (fact_check-2, isolated Po
     expect(f.state).toBe("yes");
     // Three direct acquisitions and two contracts; the 3,5 mil. lei and the 0 lei ones stay out.
     expect(f.count).toBe(5);
-    expect(f.value).toBe(1_880_000);
-    expect(out.all).toEqual({ n: 5, v: "1880000.00", csv: 5 });
+    // The firm's own total at this buyer: 880.000 lei won alone and the whole 2 mil. lei of the contract won with EPSILON.
+    expect(f.value).toBe(2_880_000);
+    expect(f.joint).toEqual({ count: 1, value: 2_000_000 });
+    expect(out.all).toEqual({ n: 5, v: "2880000.00", csv: 5 });
     // The profile adds up to the verdict: dated years plus the undated contract, both channels, every division.
     expect(f.undated).toEqual({ count: 1, value: 700_000 });
-    expect(f.years).toEqual([{ year: 2024, count: 3, value: 1_150_000 }, { year: 2025, count: 1, value: 30_000 }]);
+    expect(f.years).toEqual([{ year: 2024, count: 3, value: 2_150_000 }, { year: 2025, count: 1, value: 30_000 }]);
     expect(f.years!.reduce((n, y) => n + y.count, 0) + f.undated!.count).toBe(f.count);
-    expect(f.channels).toEqual({ da: { count: 3, value: 180_000 }, contracts: { count: 2, value: 1_700_000 } });
+    expect(f.years!.reduce((n, y) => n + y.value, 0) + f.undated!.value).toBe(f.value);
+    expect(f.channels).toEqual({ da: { count: 3, value: 180_000 }, contracts: { count: 2, value: 2_700_000 } });
+    expect(f.domains!.reduce((n, d) => n + d.value, 0)).toBe(f.value);
     expect(f.domains!.reduce((n, d) => n + d.count, 0)).toBe(f.count);
     expect(f.domains![0]).toMatchObject({ code: "45", count: 3, name: "Lucrări de construcţii" });
-    expect(out.y2024).toEqual({ n: f.years![0]!.count, v: "1150000.00" });
+    expect(out.y2024).toEqual({ n: f.years![0]!.count, v: "2150000.00" });
     expect(out.domain).toBe(3);
-    // Association: the firm's share of the whole contract; one open tender with one known offer, the other contract unknown.
+    // The contract with two winners: its whole value and, for readers of the old shape, the firm's equal share of it; one open
+    // tender with one known offer, the other contract unknown.
     expect(f.consortium).toEqual({ count: 1, share: 1_000_000, full: 2_000_000 });
     expect(out.consortium).toBe(1);
     expect(f.competition).toEqual({ single: 1, multiple: 0, unknown: 1 });
@@ -143,15 +154,19 @@ describe.runIf(Boolean(connection))("the verification (fact_check-2, isolated Po
     expect(f.excluded!.rows.find((r) => r.category === "da_above")).toMatchObject({ code: "DA4", value: 3_500_000, estimated: 35_000 });
     expect(f.frameworks).toMatchObject({ count: 1, ceiling: 9_000_000, inSums: 0 });
     expect(f.frameworks!.rows[0]).toMatchObject({ nid: "900103", date: "2023-03-03" });
-    // The weight: among the firm's clients (this one and Orasul Fixture), among the buyer's suppliers (with EPSILON's 0,4 mil. and its half).
-    expect(f.share!.ofSupplier).toMatchObject({ rank: 1, of: 2 });
-    expect(f.share!.ofAuthority).toMatchObject({ rank: 1, of: 2 });
+    // The weight. Among the firm's clients, its own totals: 2,88 mil. lei here of 3,88 mil. lei with Orasul Fixture. Among the
+    // buyer's suppliers, the buyer's money by firm: the equal shares (1,88 mil. lei against EPSILON's 0,4 mil. and its half), an estimate.
+    expect(f.share!.ofSupplier).toEqual({ rank: 1, of: 2, share: 2_880_000 / 3_880_000 });
+    expect(f.share!.ofAuthority).toEqual({ rank: 1, of: 2, share: 1_880_000 / 3_280_000, estimated: true });
     expect(f.authority).toMatchObject({ cui: id(A), county: "Alba" });
     // The list: the five largest and no other most recent one (there are five records).
-    expect(f.samples.map((s) => s.value)).toEqual([1_000_000, 700_000, 100_000, 50_000, 30_000]);
-    expect(f.samples[0]).toMatchObject({ src: "contracts", nWinners: 2, fullValue: 2_000_000, bids: 1, procedure: "Licitatie deschisa", kind: "contract", nid: "900101" });
+    // Each at the contract's whole value, the other winner named.
+    expect(f.samples.map((s) => s.value)).toEqual([2_000_000, 700_000, 100_000, 50_000, 30_000]);
+    expect(f.samples[0]).toMatchObject({ src: "contracts", nWinners: 2, fullValue: 2_000_000, bids: 1, procedure: "Licitatie deschisa", kind: "contract", nid: "900101",
+      coWinners: [{ id: id(S_OTHER), name: "EPSILON SRL" }] });
+    expect(f.samples[1]!.coWinners).toBeUndefined();
     expect(f.relation).toBeNull();
-    expect(sumDecimalStrings(["1150000.00", "700000.00", "30000.00"])).toBe(out.all.v);
+    expect(sumDecimalStrings(["2150000.00", "700000.00", "30000.00"])).toBe(out.all.v);
   });
 
   it("says „Acord-cadru” for a ceiling alone, „Da · nu intră în sume” for a row outside them, „Nu” with the relation for a narrower question", async () => {
@@ -169,7 +184,7 @@ describe.runIf(Boolean(connection))("the verification (fact_check-2, isolated Po
     expect(out.excluded.excluded!.rows[0]).toMatchObject({ category: "da_above", value: 135_000_000, estimated: 135_000, date: "2023-06-22" });
     // 2023 holds the framework ceiling of the pair, nothing else: "Acord-cadru" there, with the whole relation beside it.
     expect(out.in2023).toMatchObject({ state: "framework", restricted: true, relation: { count: 5, frameworks: 1, excluded: 5 } });
-    expect(out.in2026).toMatchObject({ state: "no", reason: "choices", count: 0, relation: { count: 5, value: 1_880_000, yearFirst: 2024, yearLast: 2025 } });
+    expect(out.in2026).toMatchObject({ state: "no", reason: "choices", count: 0, relation: { count: 5, value: 2_880_000, joint: 2_000_000, yearFirst: 2024, yearLast: 2025 } });
     // Direct acquisitions of 2025: one in the sums; the 0 lei one is outside them, the contracts are not of this channel.
     expect(out.da2025).toMatchObject({ state: "yes", count: 1, value: 30_000, excluded: { count: 1 } });
     expect(out.da2025.excluded!.rows[0]!.category).toBe("da_nonpositive");
@@ -232,7 +247,7 @@ describe.runIf(Boolean(connection))("the verification (fact_check-2, isolated Po
     // No firm of the fixture has a filing or a single offer: nothing is selected, not even outside the sums.
     expect(fact).toMatchObject({ state: "no", reason: "legacy", count: 0, excluded: { count: 0 }, frameworks: { count: 0 } });
     // The band is the pair alone: every record, ceiling and row outside the sums of the relation.
-    expect(fact.relation).toEqual({ count: 5, value: 1_880_000, yearFirst: 2024, yearLast: 2025, frameworks: 1, excluded: 5 });
+    expect(fact.relation).toEqual({ count: 5, value: 2_880_000, joint: 2_000_000, yearFirst: 2024, yearLast: 2025, frameworks: 1, excluded: 5 });
   });
 
   it("„Nu” in the whole archive names the same-named entity with records and each side's partners, never a similar name", async () => {

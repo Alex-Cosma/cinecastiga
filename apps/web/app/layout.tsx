@@ -42,6 +42,7 @@ import Reveal from "./Reveal";
 import MotionKit from "@/components/motion/MotionKit";
 import { CoverageSummary, CoverageSummaryGhost } from "@/components/DataCoverage";
 import Term from "@/components/Term";
+import { JOINT_FOOTNOTE } from "@/lib/consortium";
 import { SITE_DESCRIPTION, SITE_NAME, pageTitle } from "@/lib/site";
 
 // Coverage and account state are runtime data; builds have no database.
@@ -99,7 +100,13 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               <p className="d-footer-motto">Date publice. Surse la vedere. Curiozitatea e suficientă.</p>
               {/* The sources are named once, in „Date” (owner, 19 November 2026). */}
               <p className="d-footer-note">
-                Proiect deschis, necomercial.<br />Valori înregistrate, nu plăți. Consorții: cote <span className="d-footer-keep">egale <Term id="consortiu" tip /></span>
+                Proiect deschis, necomercial.<br />Valori înregistrate, nu plăți.{" "}
+                <span className="d-footer-joint">Mai mulți <span className="d-footer-keep">câștigători <Term id="consortiu" tip /></span></span>
+                {/* On an entity's page the note follows the role's rule (owner, 15 December 2026); approved.css shows one. */}
+                {(["supplier", "authority"] as const).map((role) => (
+                  <span key={role} className="d-footer-joint" data-for={role}>{JOINT_FOOTNOTE[role].words}{" "}
+                    <span className="d-footer-keep">{JOINT_FOOTNOTE[role].last} <Term tip title={JOINT_FOOTNOTE[role].title} text={JOINT_FOOTNOTE[role].text} /></span></span>
+                ))}
               </p>
             </div>
             <div>

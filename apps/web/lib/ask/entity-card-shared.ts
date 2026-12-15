@@ -9,7 +9,11 @@ import { RISK_BAND_WORD, riskBand } from "../risk-score";
  *
  * By value the question is the ranking "Cine câștigă?" stopped at place 1: the
  * podium holds places 1–3 with the whole selection's total, from which the
- * answer says the share of each, the distance from place 2 and the rest. On the
+ * answer says the share of each, the distance from place 2 and the rest. A
+ * place of a ranking of firms is the firm's own total (owner, 15 December
+ * 2026; lib/consortium.ts): what it won alone plus the whole value of the
+ * contracts it won with other winners (`joint`). Such totals do not add up
+ * over firms, so these places have no share of a total and leave no rest. On the
  * risk axis (entity_card-3, rf-2026.18, owner decision of 1 November 2026) it
  * is the first profiles of the question's group by the risk score: the
  * unrounded score, then the value, then the id; the profiles that share the
@@ -37,6 +41,12 @@ export interface PodiumPlace {
   county: string | null;
   value: number;
   count: number;
+  /**
+   * On a firm's own total: of `value`, the whole value of the contracts it won with other winners (`value - joint` it
+   * won alone). Absent where `value` is a sum of shares that add up to the total: an institution's place, and a firm's
+   * in an answer stored before 15 December 2026 or computed before the rollups had the columns.
+   */
+  joint?: number;
 }
 export interface PodiumTotals { value: number; count: number; entities: number }
 export interface Podium {
@@ -45,7 +55,8 @@ export interface Podium {
   places: PodiumPlace[];
   /**
    * The denominator of „% din total”: the whole selection's; under a band of CÂȘTIGĂTORII the band's own (owner decision
-   * entity_card 4: „din valoarea celor 23 de firme fără angajați”); null where nothing gives it.
+   * entity_card 4: „din valoarea celor 23 de firme fără angajați”); null where nothing gives it. Always a sum of shares
+   * (the institutions' side): beside places that are firms' own totals it is the selection's size, never their sum.
    */
   total: PodiumTotals | null;
   /** The whole selection under a band, when `total` is the band's. */
@@ -124,10 +135,18 @@ export interface LegacyTies {
 /** The facts of the podium's places, asked once the answer is on screen (POST /api/ask/facets, part `podium`). */
 export interface PodiumFact {
   entityId: string;
-  /** Of the place's value, the contract shares with more than one winner (n_winners > 1, divided equally). */
+  /**
+   * The place's equal shares in contracts with more than one winner (n_winners > 1), summed: a part of a place whose
+   * value is a sum of shares. A firm's own total carries its second part itself (PodiumPlace.joint).
+   */
   joint: number;
-  /** Its largest record in the selection, and the channel. */
+  /** Its largest record in the selection at the contract's whole value, and the channel. */
   largest: { value: number; src: "da" | "contracts" } | null;
+  /**
+   * A firm's largest record by its share of the contract: what a place that is a sum of shares is measured against
+   * (placeLargest). Absent for institutions, whose records are whole contracts, and in facts kept before it.
+   */
+  largestShare?: { value: number; src: "da" | "contracts" } | null;
   /** The firm's latest filing: employees and the year of the balance sheet (marts.entity_profile). */
   employees: number | null;
   employeesYear: number | null;
@@ -163,12 +182,23 @@ export function podiumPlaceIds(data: { card: { entityId: string }; podium?: Pick
   return data.podium?.places.length ? data.podium.places.map((place) => place.entityId) : [data.card.entityId];
 }
 
-/** The share of a place in the total; null without one. */
-export function placeShare(place: Pick<PodiumPlace, "value">, total: PodiumTotals | null): number | null {
-  return total && total.value > 0 ? place.value / total.value : null;
+/** A place that is a firm's own total (PodiumPlace.joint): its two parts, what it won alone and with other winners. */
+export function placeParts(place: Pick<PodiumPlace, "value" | "joint">): { alone: number; joint: number } | null {
+  if (place.joint === undefined) return null;
+  const joint = Math.max(0, Math.min(place.value, place.joint));
+  // To the ban: the difference of two sums read as numbers.
+  return { alone: Math.round((place.value - joint) * 100) / 100, joint };
 }
 
-/** Place 1's lead over place 2, in lei; null with a single place. */
+/** The places are firms' own totals: they are not parts of the total, so no share of it and no rest are said. */
+export const ownTotals = (podium: Pick<Podium, "places">): boolean => podium.places.some((place) => place.joint !== undefined);
+
+/** The share of a place in the total; null without one, and for a firm's own total (it is no part of a sum of shares). */
+export function placeShare(place: Pick<PodiumPlace, "value" | "joint">, total: PodiumTotals | null): number | null {
+  return place.joint === undefined && total && total.value > 0 ? place.value / total.value : null;
+}
+
+/** Place 1's lead over place 2, in lei (between two firms, the difference of their own totals); null with a single place. */
 export function leadOverSecond(podium: Pick<Podium, "places">): number | null {
   const [first, second] = podium.places;
   return first && second ? first.value - second.value : null;
@@ -176,11 +206,11 @@ export function leadOverSecond(podium: Pick<Podium, "places">): number | null {
 
 /**
  * What the three places leave of the total: the other firms or institutions and their value. Null when the total is
- * unknown or the three places are all of it.
+ * unknown or the three places are all of it, and beside firms' own totals, which the total is not the sum of.
  */
 export function podiumRest(podium: Pick<Podium, "places" | "total">): { entities: number; value: number; share: number } | null {
   const { total, places } = podium;
-  if (!total || total.entities <= places.length) return null;
+  if (!total || total.entities <= places.length || ownTotals(podium)) return null;
   const value = Math.max(0, total.value - places.reduce((sum, place) => sum + place.value, 0));
   return { entities: total.entities - places.length, value, share: total.value > 0 ? value / total.value : 0 };
 }
@@ -189,17 +219,29 @@ export function podiumRest(podium: Pick<Podium, "places" | "total">): { entities
 export const JOINT_TAG_FROM = 0.25;
 export const ONE_RECORD_FROM = 0.5;
 
-/** The share of a place's value that comes from contracts with several winners; null below the tag's bar or without value. */
+/**
+ * The share of a place's value that is equal shares in contracts with several winners; null below the tag's bar or
+ * without value. Only for a place that is a sum of shares: a firm's own total shows its two parts instead (placeParts).
+ */
 export function jointShare(value: number, fact: Pick<PodiumFact, "joint"> | undefined): number | null {
   if (!fact || value <= 0 || fact.joint <= 0) return null;
   const share = fact.joint / value;
   return share >= JOINT_TAG_FROM ? Math.min(1, share) : null;
 }
+/**
+ * The largest record of a place, in the measure of its value: the contract's whole value beside a firm's own total and
+ * for an institution; a firm's share of it beside a firm's sum of shares (an answer stored before 15 December 2026).
+ */
+export function placeLargest(place: Pick<PodiumPlace, "joint">, fact: Pick<PodiumFact, "largest" | "largestShare"> | undefined): PodiumFact["largest"] {
+  if (!fact) return null;
+  return place.joint === undefined && fact.largestShare !== undefined ? fact.largestShare : fact.largest;
+}
 /** The share of the largest record in the place's value, from half of it (a place of one record: 100%, final §3.9). */
-export function oneRecordShare(place: Pick<PodiumPlace, "value" | "count">, fact: Pick<PodiumFact, "largest"> | undefined): { share: number; src: "da" | "contracts" } | null {
-  if (!fact?.largest || place.value <= 0 || place.count < 1) return null;
-  const share = fact.largest.value / place.value;
-  return share >= ONE_RECORD_FROM ? { share: Math.min(1, share), src: fact.largest.src } : null;
+export function oneRecordShare(place: Pick<PodiumPlace, "value" | "count" | "joint">, fact: Pick<PodiumFact, "largest" | "largestShare"> | undefined): { share: number; src: "da" | "contracts" } | null {
+  const largest = placeLargest(place, fact);
+  if (!largest || place.value <= 0 || place.count < 1) return null;
+  const share = largest.value / place.value;
+  return share >= ONE_RECORD_FROM ? { share: Math.min(1, share), src: largest.src } : null;
 }
 
 /**

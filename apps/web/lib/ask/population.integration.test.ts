@@ -38,24 +38,34 @@ describe.runIf(Boolean(connection))("investigative population SQL (dedicated rol
           { operator:"and", conditions:[{ field:"authority", op:"in", values:["1"] },{ field:"cpv", op:"in", values:["7731"] }] },
         ] } };
         const aggregate = await runSpec(q,nested,{}), sources = await runRows(q,nested,{},0,{ limit:100 });
-        expect(aggregate).toMatchObject({ data:{ stat:{ value:60.61, count:6 } } });
-        expect(sources).toMatchObject({ total:6, sourceTotal:6, sourceValue:"60.6100" });
+        // Three direct acquisitions and the contract of three firms, one record at its whole value (owner, 15 December
+        // 2026): the answer's sum of the three shares is that value to the last decimal.
+        expect(aggregate).toMatchObject({ data:{ stat:{ value:60.61, count:4 } } });
+        expect(sources).toMatchObject({ total:4, sourceTotal:4, sourceValue:"60.61" });
         if ("error" in sources) throw new Error(sources.error);
-        expect(sumDecimalStrings(sources.rows.map(r => r.valueExact))).toBe("60.6100");
+        expect(sumDecimalStrings(sources.rows.map(r => r.valueExact))).toBe("60.61");
         const csv = evidenceCsv(sources.rows);
-        expect(csv).toContain("0.0033"); expect(csv).toContain("notices/ca-notices/view-c/999");
-        const fractional:AskSpec = { ...base, population:{ operator:"and", groups:[{ operator:"and", conditions:[{ field:"value", op:"lte", value:"0.0033" }] }] } };
-        expect(await runRows(q,fractional,{},0)).toMatchObject({ total:2, sourceValue:"0.0066" });
+        expect(csv).toContain(",0.01,"); expect(csv).toContain("notices/ca-notices/view-c/999");
+        // The record's value is the contract's; the winner's estimated share stands in its own column, after the other winners.
+        expect(csv).toContain(',3,"Supplier B; Supplier C","11; 12",0.0033,');
+        expect(csv.split("0.0033")).toHaveLength(2);
+        // A bound on the value reads the whole purchase, not a winner's share: the contract is 0.01, never 0.0033.
+        const value = (bound:string):AskSpec => ({ ...base, population:{ operator:"and", groups:[{ operator:"and", conditions:[{ field:"value", op:"lte", value:bound }] }] } });
+        expect(await runRows(q,value("0.0034"),{},0)).toMatchObject({ total:0, rows:[] });
+        expect(await runRows(q,value("0.01"),{},0)).toMatchObject({ total:1, sourceValue:"0.01" });
+        expect(await runSpec(q,value("0.01"),{})).toMatchObject({ data:{ stat:{ value:0.01, count:1 } } });
         const exclude:AskSpec = { ...base, population:{ operator:"and", groups:[{ operator:"and", conditions:[{ field:"cpv", op:"not_in", values:["45"] }] }] } };
         expect(await runRows(q,exclude,{},0)).toMatchObject({ total:2, sourceValue:"80.80" });
         const minimum:AskSpec = { ...base, minimumRecords:{ role:"supplier", count:2 } };
-        expect(await runSpec(q,minimum,{})).toMatchObject({ data:{ stat:{ count:6 } } });
-        expect(await runRows(q,minimum,{},0)).toMatchObject({ total:6, sourceValue:"101.0066" });
-        expect(await runRows(q,minimum,{},0,{ scope:{ role:"authority", entityIds:["1"] } })).toMatchObject({ total:4, sourceValue:"30.3066" });
+        // The firms with two records: A and B hold the contract, C (one record) does not. It is one record, listed
+        // whole; the answer adds the two firms' shares, which the list says beside its own sum (shareValue).
+        expect(await runSpec(q,minimum,{})).toMatchObject({ data:{ stat:{ count:5 } } });
+        expect(await runRows(q,minimum,{},0)).toMatchObject({ total:5, sourceValue:"101.01", shareValue:"101.0066" });
+        expect(await runRows(q,minimum,{},0,{ scope:{ role:"authority", entityIds:["1"] } })).toMatchObject({ total:3, sourceValue:"30.31", shareValue:"30.3066" });
         const grounding:Grounding = { authority:{ entityId:"1",nameDisplay:"Authority A",query:"A",county:"Cluj",alternatives:[] }, compare:{ entityId:"2",nameDisplay:"Authority B",query:"B",county:"Cluj",alternatives:[] } };
         const compare:AskSpec = { ...base, block:"compare", comparisonMode:"transactions", filters:{ ...base.filters,authorityId:1,compareWithId:2 } };
-        expect(await runSpec(q,compare,grounding)).toMatchObject({ data:{ entities:[{ entityId:"1",value:90.91,count:6,cri:null },{ entityId:"2",value:70.7,count:2,cri:null }] } });
-        expect(await runRows(q,compare,grounding,0)).toMatchObject({ profile:false,total:8,sourceValue:"161.6100" });
+        expect(await runSpec(q,compare,grounding)).toMatchObject({ data:{ entities:[{ entityId:"1",value:90.91,count:4,cri:null },{ entityId:"2",value:70.7,count:2,cri:null }] } });
+        expect(await runRows(q,compare,grounding,0)).toMatchObject({ profile:false,total:6,sourceValue:"161.61" });
         expect(await runRows(q,compare,grounding,0,{ scope:{ role:"authority",entityIds:["2"] } })).toMatchObject({ profile:false,total:2,sourceValue:"70.70" });
         // A contract above the DA plausibility ceiling must count in full. It
         // changes the winning authority despite having fewer than 20 records.
@@ -82,10 +92,12 @@ describe.runIf(Boolean(connection))("investigative population SQL (dedicated rol
         expect(await runSpec(q,{ ...leader, dataset:"contracts" },{})).toMatchObject({data:{card:{entityId:"2",value:3000000,count:1}}});
         expect(await runSpec(q,{ ...leader, dim:"supplier" },{})).toMatchObject({data:{card:{entityId:"12",value:3000000.0034,count:2}}});
         const supplierEvidence = await runRows(q,{ ...leader, dim:"supplier" },{},0);
-        expect(supplierEvidence).toMatchObject({sourceValue:"3000000.0034",total:2});
+        // The leading firm's own list: its contract of three winners whole (0.01), not its share (0.0034).
+        expect(supplierEvidence).toMatchObject({sourceValue:"3000000.01",total:2});
         const january:AskSpec = { ...leader, filters:{...leader.filters,monthFrom:1,monthTo:1}, minimumRecords:{role:"supplier",count:2} };
         expect(await runSpec(q,january,{})).toMatchObject({data:{card:{entityId:"1",value:30.3033,count:3}}});
-        expect(await runRows(q,january,{},0)).toMatchObject({sourceValue:"30.3033",total:3});
+        // Only one of the contract's three winners has two records: the list holds the contract whole, and says the selected firm's share beside.
+        expect(await runRows(q,january,{},0)).toMatchObject({sourceValue:"30.31",shareValue:"30.3033",total:3});
         const cpvLeader:AskSpec = { ...leader, filters:{...leader.filters,cpvTerm:"7731"} };
         const cpvGround:Grounding = {cpv:{term:"7731",prefixes:["7731"],matchedNames:[],method:"code"}};
         expect(await runSpec(q,cpvLeader,cpvGround)).toMatchObject({data:{card:{entityId:"1",value:20.2,count:1}}});

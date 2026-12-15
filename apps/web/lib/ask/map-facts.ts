@@ -2,7 +2,7 @@
 import { adjusting, mart, recordValue } from "./adjusted";
 import type { DbSql } from "@seap/db";
 import { txAggFragment } from "./compile";
-import { andAll, fullValueUnion, groupPredicates, rowPredicates, seatOf, type PredicateCtx } from "./predicates";
+import { andAll, groupPredicates, rowPredicates, seatOf, type PredicateCtx } from "./predicates";
 import { COUNTY_POPULATION, type PerCapitaPopulations } from "./per-capita";
 import { LOCAL_ADMIN_KIND, type Dataset } from "./spec";
 
@@ -152,7 +152,11 @@ export function mapRows(sql: DbSql, o: {
       grouped: false,
     };
   }
-  const source = txAggFragment(sql, dataset, false, fullValueUnion(ctx)) as unknown as Fragment;
+  // The largest record is a contract at its whole value (owner, 15 December 2026), as agg_map_year keeps `mx`: the
+  // union of the two channels carries contract_value_full for it. As SEAP states it in both readings (the rollup's
+  // mx_src): contract_value_full is never adjusted, and a direct acquisition's value is its own.
+  const source = txAggFragment(sql, dataset, false, true) as unknown as Fragment;
+  const record: Fragment = dataset === "da" ? recordValue(sql) : sql`coalesce(d.contract_value_full, ${recordValue(sql)})`;
   const base = andAll(sql, rowPredicates(ctx));
   const where = andAll(sql, [base, ...groupPredicates(ctx, source, base)]);
   const src: Fragment = dataset === "all" ? sql`d.src` : sql`${dataset}::text`;
@@ -161,7 +165,7 @@ export function mapRows(sql: DbSql, o: {
   return {
     rows: sql`
       select ${county} c, d.authority_id a, ${seatClassSql(sql, o.seat, sql`d.county`)} s, ${src} src,
-             sum(d.closing_value) v, count(*) n, max(${recordValue(sql)}) mx
+             sum(d.closing_value) v, count(*) n, max(${record}) mx
       from ${source} d ${join}
       left join marts.entity_profile ep on ep.entity_id = d.supplier_id and ep.role = 'supplier'
       where ${where}

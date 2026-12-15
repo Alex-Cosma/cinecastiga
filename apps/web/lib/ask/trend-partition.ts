@@ -1,5 +1,5 @@
 // An adjusted run reads the marts through their twins and conditions on the source's value (adjusted.ts).
-import { adjusting, martAs, sourceValueColumn } from "./adjusted";
+import { adjusting, martAs, sourceValueColumn, wholeValue } from "./adjusted";
 import type { DbSql } from "@seap/db";
 import { trendGroupSql, type TrendGroup } from "./predicates";
 import { changeYear, type TrendList, type TrendRowFacts } from "./trend-shared";
@@ -19,7 +19,24 @@ export { TREND_LISTS, changeYear, trendGroupOfRow, trendRowLabels, type TrendLis
  * share of contracts with several winners, the main partner), and a third
  * their profile (name, county, first and last record, valid CUI). The group
  * conditions and orders are trendGroupSql's, shared with the sources.
+ *
+ * A trend of firms reads each firm's own total of a year (owner, 15 December
+ * 2026): what it won alone plus the whole value of the contracts it won with
+ * other winners, so the groups, their order and the percent base follow it.
+ * Own totals do not add up across firms (a contract is in each winner's), so
+ * the sums of a group stay the sums of the equal shares (`sa`, `sb` of the
+ * grouped input, `shares`): what the institutions contracted from the group.
  */
+
+/**
+ * Whether trends of firms read the firms' own totals: what the last trend answer found (the build holds the rollups'
+ * columns, rollups.ts jointRollupReady). The grouping is built without a query of its own, so a caller that does not
+ * say (the sources of a group whose members are no longer kept) groups as the answer before it did. One value per
+ * process, whatever copy of this module a route holds (as adjusted.ts's store).
+ */
+const kept = globalThis as unknown as { __seapTrendOwnTotals?: boolean };
+export const noteTrendOwnTotals = (ready: boolean): void => { kept.__seapTrendOwnTotals = ready; };
+export const trendOwnTotals = (): boolean => kept.__seapTrendOwnTotals === true;
 
 type Fragment = ReturnType<DbSql>;
 
@@ -77,11 +94,14 @@ export const trendListOf = (group: TrendGroup): TrendList => group.change === "n
  * "Prima dată". The growths, the new, the decreases, the gone and the equal
  * ones add up to `all`. The same statement gives each part's records per
  * channel and the members of each part a drawer lists (group-ids.ts keeps
- * them): a group's sources need no second grouping.
+ * them): a group's sources need no second grouping. `shares`: the grouped
+ * input holds the firms' own totals in va and vb and the sums of their shares
+ * in sa and sb, which the composition adds up instead.
  */
 export async function trendPartition(sql: DbSql, grouped: Fragment,
-  o: { group: TrendGroup; topN: number; first: { role: "authority" | "supplier"; yearB: number } | null; attribute?: TrendAttribute | null }): Promise<TrendPartition> {
+  o: { group: TrendGroup; topN: number; first: { role: "authority" | "supplier"; yearB: number } | null; attribute?: TrendAttribute | null; shares?: boolean }): Promise<TrendPartition> {
   const va: Fragment = sql`k.va`, vb: Fragment = sql`k.vb`;
+  const sums: Fragment = o.shares ? sql`coalesce(sum(k.sa), 0)::text, coalesce(sum(k.sb), 0)::text` : sql`coalesce(sum(k.va), 0)::text, coalesce(sum(k.vb), 0)::text`;
   const kid: Fragment = sql`k.id`;
   const at = (group: Partial<TrendGroup> & Pick<TrendGroup, "change">) =>
     trendGroupSql(sql, va, vb, { order: "lei", minBase: null, firstOnly: false, ...group }, o.first ? { id: kid, role: o.first.role, yearB: o.first.yearB } : undefined, adjusting() ? sql`k.va_src` : va);
@@ -112,7 +132,7 @@ export async function trendPartition(sql: DbSql, grouped: Fragment,
   // selection's totals and, per list, the entities without a filing it leaves out (same pass, same HAVINGs on k.*).
   const attribute = o.attribute ?? null;
   const unfiled: Fragment[] = !attribute ? [] : [
-    sql`(select 'selection'::text, null::text, coalesce(sum(k.va), 0)::text, coalesce(sum(k.vb), 0)::text, count(*), null::bigint,
+    sql`(select 'selection'::text, null::text, ${sums}, count(*), null::bigint,
       json_build_object('da', ${channel("n_da", "v_da", "f_da", "l_da")}, 'contracts', ${channel("n_ct", "v_ct", "f_ct", "l_ct")}), null::text from g k)`,
     ...lists.map(([list, { having }]): Fragment => sql`(
       select ${`none:${list}`}::text, null::text, null::text, null::text, count(*), null::bigint, null::json, null::text
@@ -125,7 +145,7 @@ export async function trendPartition(sql: DbSql, grouped: Fragment,
       select ${list}::text part, x.id, x.va, x.vb, null::bigint n, row_number() over () r, null::json x, null::text ids from (
         select k.id::text id, k.va::text va, k.vb::text vb from k ${where(having)} order by ${order} desc, k.id limit ${o.topN}) x)`),
     ...parts.map(([part, having]): Fragment => sql`(
-      select ${`sum:${part}`}::text, null::text, coalesce(sum(k.va), 0)::text, coalesce(sum(k.vb), 0)::text, count(*), null::bigint,
+      select ${`sum:${part}`}::text, null::text, ${sums}, count(*), null::bigint,
         json_build_object('da', ${channel("n_da", "v_da", "f_da", "l_da")}, 'contracts', ${channel("n_ct", "v_ct", "f_ct", "l_ct")}),
         ${memberParts.has(part) ? sql`string_agg(k.id::text, chr(31) order by k.id)` : sql`null::text`}
       from k ${where(having)})`),
@@ -169,7 +189,7 @@ export interface TrendMembersFigures { rows: TrendPartitionRow[]; totals: Pick<T
  * the group's condition still selects, for the watch's note only.
  */
 export async function trendMembersFigures(sql: DbSql, grouped: Fragment,
-  o: { group: TrendGroup; topN: number; first: { role: "authority" | "supplier"; yearB: number } | null }): Promise<TrendMembersFigures> {
+  o: { group: TrendGroup; topN: number; first: { role: "authority" | "supplier"; yearB: number } | null; /** As trendPartition's. */ shares?: boolean }): Promise<TrendMembersFigures> {
   const va: Fragment = sql`k.va`, vb: Fragment = sql`k.vb`;
   const { having, order } = trendGroupSql(sql, va, vb, o.group, o.first ? { id: sql`k.id`, role: o.first.role, yearB: o.first.yearB } : undefined, adjusting() ? sql`k.va_src` : va);
   const ranked: Fragment = o.group.order === "percent" ? sql`case when k.va > 0 then ${order} end` : order;
@@ -177,7 +197,7 @@ export async function trendMembersFigures(sql: DbSql, grouped: Fragment,
     with k as materialized (${grouped})
     (select 'row'::text part, x.id, x.va, x.vb, null::bigint n, row_number() over () r from (
       select k.id::text id, k.va::text va, k.vb::text vb from k order by ${ranked} desc nulls last, k.id limit ${o.topN}) x)
-    union all (select 'sum', null, coalesce(sum(k.va), 0)::text, coalesce(sum(k.vb), 0)::text, count(*), null from k)
+    union all (select 'sum', null, ${o.shares ? sql`coalesce(sum(k.sa), 0)::text, coalesce(sum(k.sb), 0)::text` : sql`coalesce(sum(k.va), 0)::text, coalesce(sum(k.vb), 0)::text`}, count(*), null from k)
     union all (select 'stayed', null, null, null, count(*), null from k ${having ? sql`where ${having}` : sql``})
   `) as unknown as { part: string; id: string | null; va: string | null; vb: string | null; n: string | null; r: string | null }[];
   const sum = rows.find((r) => r.part === "sum");
@@ -235,6 +255,8 @@ export interface TrendFactsRow {
   id: string; y: string; v: string; joint: string;
   largest: string | null; largest_src: "da" | "contracts" | null;
   partner: string | null; partner_v: string | null;
+  /** The partner's value holds shares of contracts with several winners (absent on rows read before the column). */
+  partner_joint?: boolean | null;
 }
 
 /**
@@ -256,30 +278,35 @@ export function factsYears(rows: readonly TrendPartitionRow[], yearA: number, ye
  * months, `id` and `partner` the columns of the ranked role and of the other
  * one. Each year's finalization_date range bounds its index scan (substr() in
  * `where` hides the column from it); the groups key on the ids and byte-order
- * text, not on collated text.
+ * text, not on collated text. `whole`: the source carries the contracts' whole
+ * value (factsSource with `f3`) and the largest record is read at it, a
+ * record being its contract; `own` (with `whole`): the ids are firms read as
+ * their own numbers, so every sum is of whole contracts too.
  */
-export async function trendFactsRows(sql: DbSql, o: { source: Fragment; where: Fragment; id: Fragment; partner: Fragment; byYear: readonly { year: number; ids: readonly string[] }[] }):
-  Promise<TrendFactsRow[]> {
+export async function trendFactsRows(sql: DbSql, o: { source: Fragment; where: Fragment; id: Fragment; partner: Fragment; byYear: readonly { year: number; ids: readonly string[] }[];
+  whole?: boolean; own?: boolean }): Promise<TrendFactsRow[]> {
   const wanted = o.byYear.filter((b) => b.ids.length > 0);
   if (wanted.length === 0) return [];
+  const record: Fragment = o.whole ? wholeValue(sql, true) : sql`d.closing_value`;
+  const value: Fragment = o.whole && o.own ? record : sql`d.closing_value`;
   const ofYear = wanted.map(({ year, ids }): Fragment => sql`(${o.id} = any(${sql.array([...ids])}::bigint[])
     and d.finalization_date >= ${String(year)} and d.finalization_date < ${String(year + 1)})`);
   return (await sql`
     with x as materialized (
       select ${o.id} id, substr(d.finalization_date, 1, 4) collate "C" y, d.src collate "C" src, ${o.partner} partner,
-             sum(d.closing_value) v, max(d.closing_value) mx,
-             coalesce(sum(d.closing_value) filter (where d.n_winners > 1), 0) joint
+             sum(${value}) v, max(${record}) mx,
+             coalesce(sum(${value}) filter (where d.n_winners > 1), 0) joint
       from ${o.source} d
       where ${o.where} and (${ofYear.reduce((a, b): Fragment => sql`${a} or ${b}`)})
       group by 1, 2, 3, 4
     ), t as (select id, y, sum(v) v, sum(joint) joint from x group by 1, 2),
     l as (select distinct on (id, y) id, y, src, mx from x order by id, y, mx desc, src),
     p as (
-      select distinct on (id, y) id, y, partner, v
-      from (select id, y, partner, sum(v) v from x where partner is not null group by 1, 2, 3) z
+      select distinct on (id, y) id, y, partner, v, j
+      from (select id, y, partner, sum(v) v, sum(joint) > 0 j from x where partner is not null group by 1, 2, 3) z
       order by id, y, v desc, partner
     )
-    select t.id::text id, t.y, t.v::text v, t.joint::text joint, l.mx::text largest, l.src largest_src, p.partner::text partner, p.v::text partner_v
+    select t.id::text id, t.y, t.v::text v, t.joint::text joint, l.mx::text largest, l.src largest_src, p.partner::text partner, p.v::text partner_v, p.j partner_joint
     from t left join l on l.id = t.id and l.y = t.y left join p on p.id = t.id and p.y = t.y
   `) as unknown as TrendFactsRow[];
 }
@@ -342,19 +369,26 @@ export async function trendProfiles(sql: DbSql, wanted: { role: "authority" | "s
 /** Seat counties the marts keep as text for "no county". */
 const UNKNOWN_COUNTY = /^(na|necunoscut)$/i;
 
-/** A row's facts from its rows of factsRows and its profiles (`role:id` keys of trendProfiles). */
+/**
+ * A row's facts from its rows of factsRows and its profiles (`role:id` keys of trendProfiles). `ownTotals`: the rows
+ * are firms read as their own numbers (trendFactsRows `own`).
+ */
 export function factsOfRow(row: { entityId: string; valueA: number; valueB: number }, years: { yearA: number; yearB: number },
-  facts: readonly TrendFactsRow[], profiles: ReadonlyMap<string, TrendProfile>, roles: { own: "authority" | "supplier"; partner: "authority" | "supplier" }): TrendRowFacts {
+  facts: readonly TrendFactsRow[], profiles: ReadonlyMap<string, TrendProfile>, roles: { own: "authority" | "supplier"; partner: "authority" | "supplier" },
+  ownTotals = false): TrendRowFacts {
   const year = changeYear(row, years.yearA, years.yearB);
   const f = facts.find((x) => x.id === row.entityId && x.y === String(year));
   const own = profiles.get(`${roles.own}:${row.entityId}`);
   const partner = f?.partner ? profiles.get(`${roles.partner}:${f.partner}`) : undefined;
   return {
+    ...(ownTotals && roles.own === "supplier" ? { own: true as const } : {}),
     year,
     value: year === years.yearB ? row.valueB : row.valueA,
     largest: f?.largest && f.largest_src ? { value: Number(f.largest), src: f.largest_src } : null,
     joint: Number(f?.joint ?? 0),
-    partner: f?.partner ? { entityId: f.partner, name: partner?.name ?? "(fără nume)", value: Number(f.partner_v) } : null,
+    // An institution's main firm is a part of its money: an estimate where it holds shares of contracts with several winners.
+    partner: f?.partner ? { entityId: f.partner, name: partner?.name ?? "(fără nume)", value: Number(f.partner_v),
+      ...(roles.own === "authority" && f.partner_joint === true ? { estimated: true as const } : {}) } : null,
     firstActivity: own?.firstActivity ?? null,
     lastActivity: own?.lastActivity ?? null,
     cuiValid: own ? own.cuiValid : null,

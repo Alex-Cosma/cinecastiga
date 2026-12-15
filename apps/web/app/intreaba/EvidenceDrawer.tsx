@@ -1,7 +1,7 @@
 "use client";
 
 import { countyName } from "../../lib/counties";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import EntityName from "../../components/EntityName";
 import Lei from "../../components/Lei";
@@ -10,9 +10,11 @@ import { leiRounded } from "../../lib/lei";
 import type { AskSpec } from "@/lib/ask/spec";
 import type { PeerEvidenceSelection } from "@/lib/peers-evidence-shared";
 import type { ConnectionEvidenceSelection } from "@/lib/connection-evidence-shared";
-import type { DrillResult, DrillSort } from "@/lib/ask/compile";
+import type { DrillResult, DrillRow, DrillSort } from "@/lib/ask/compile";
 import { EVIDENCE_CSV_LIMIT, evidenceLinks, formatEvidenceAmount, type EvidenceScope, type EvidenceFilters } from "@/lib/ask/evidence";
 import { isHistoricalProfile } from "@/lib/ask/population";
+import { coWinnerParts, coWinnersMore, ESTIMATED_SHARES, ESTIMATED_SHARES_TIP, jointRecordTip } from "@/lib/consortium";
+import { tidyName } from "@/lib/tidy-name";
 import { countWords } from "@/lib/ask/answer-text";
 import { flagLabel } from "@/lib/flags";
 import { RISK_CRITERIA, riskFact, riskScoreText, riskPoints } from "@/lib/risk-score";
@@ -29,7 +31,7 @@ import {requestSourceCsv,downloadSourceCsv,sourceRefusal,SourceRequestError} fro
 import { drawerWatchBlocked, trendGroupHeader } from "./trend-answer";
 import { listGroupHeader, type DrawerListGroup } from "./drawer-group";
 import { ProfileSourceNote } from "./ProfileNotes";
-import { countyFixed, cpvRepeatsTitle, drawerDate as date, kindCounts, recordExactValue, records, savedKind, splitScopeLabel, stateNote, summaryParts } from "./drawer-text";
+import { countyFixed, cpvRepeatsTitle, drawerDate as date, drawerSort, firmList, kindCounts, recordExactValue, recordKey, records, savedKind, SELECTION_SHARE, selectionShare, splitScopeLabel, stateNote, summaryParts, wholeContractValue } from "./drawer-text";
 
 export interface EvidenceDrawerProps {
   spec: AskSpec;
@@ -50,8 +52,11 @@ export interface EvidenceDrawerProps {
    * drawer lists nothing), false when the answer on screen is already that reload (the drawer says so).
    */
   onStale?: (() => boolean) | undefined;
-  /** The first order, where the part opened asks for it (a bar's largest record, F3): by value, largest first. */
-  initialSort?: "value" | undefined;
+  /**
+   * The first order, where the part opened asks for it (a bar's largest record, F3): by value, largest first. `whole`
+   * (the contract's full value, from an older link) is the same order since a record is the whole contract (drawerSort).
+   */
+  initialSort?: "value" | "whole" | undefined;
   /**
    * A group of the answer whose records the drawer lists (S4 review; plan §4.2 Surse, §6.3): a ranking's
    * CÂȘTIGĂTORII band, a network's group or „Cu semnale”. Its members and the selection's value it is part of
@@ -114,6 +119,31 @@ function SourcesGhost({ listGroup, streams, toolsOpen }: { listGroup: boolean; s
   </Ghost>;
 }
 
+/**
+ * The other winners of a contract, in one line under the row's firm: „cu Y”, „cu Y și Z”, „cu Y și încă 3”, each name
+ * a link to its page, then the row's one explanation of whose the value is, as an entity's records say them
+ * (app/entitati/[id]/TxTable.tsx CoWinners). The line never wraps: a long name is cut with „…” (evidence-drawer.css)
+ * and the explanation lists the winners whole: all of them on a list of an institution, a territory or a selection,
+ * the others on one firm's list (`ofFirm`).
+ */
+function CoWinners({ row, ofFirm }: { row: DrillRow; ofFirm: boolean }) {
+  const others = row.coWinners ?? [];
+  const parts = coWinnerParts(others, row.nWinners);
+  if (!parts || row.nWinners == null) return null;
+  const names = others.map((m) => tidyName(m.name));
+  const explained = jointRecordTip(row.nWinners, ofFirm ? names : [tidyName(row.supplier ?? ""), ...names], ofFirm ? "others" : "all");
+  return <div className="ev-with">
+    {/* The pieces are spaced by the line's gap; the spaces between them are for a screen reader and a copy. */}
+    <span>cu</span>{" "}
+    {parts.named.map((m, k) => <Fragment key={k}>
+      {k > 0 && <><span>și</span>{" "}</>}
+      <EntityName id={m.id} role="supplier" className="ev-with-name">{m.name}</EntityName>{" "}
+    </Fragment>)}
+    {parts.more > 0 && <><span>{parts.named.length > 0 ? "și " : ""}{coWinnersMore(parts.more, parts.named.length > 0)}</span>{" "}</>}
+    <Term tip className="ev-with-tip" title={explained.title} text={explained.text} />
+  </div>;
+}
+
 export default function EvidenceDrawer({ spec, title: questionTitle, scopeLabel, scope, onClose, onSave, initialFilters, connection, peer, months, onStale, initialSort, listGroup }: EvidenceDrawerProps) {
   // Saved and followed selections keep both the question and the part opened.
   const title = scopeLabel ? `${questionTitle} · ${scopeLabel}` : questionTitle;
@@ -134,7 +164,7 @@ export default function EvidenceDrawer({ spec, title: questionTitle, scopeLabel,
   // No state control: a saved state is read as its kind (savedKind); one it cannot read stays, cleared with the filters.
   const [state, setState] = useState(() => savedKind(initialFilters).state);
   const [stream, setStream] = useState<string>(() => savedKind(initialFilters).stream);
-  const [sort, setSort] = useState<DrillSort>(() => initialSort ?? (!isHistoricalProfile(spec) && !spec.filters.authorityId && !spec.filters.authorityName && !spec.filters.supplierId && !spec.filters.supplierName ? "source" : "value"));
+  const [sort, setSort] = useState<DrillSort>(() => drawerSort(initialSort) ?? (!isHistoricalProfile(spec) && !spec.filters.authorityId && !spec.filters.authorityName && !spec.filters.supplierId && !spec.filters.supplierName ? "source" : "value"));
   const [dir, setDir] = useState<"asc" | "desc">("desc");
   const [page, setPage] = useState(0);
   // On a phone search, filters and order fold behind „Caută / filtrează”; a saved drawer's filters open it.
@@ -160,6 +190,10 @@ export default function EvidenceDrawer({ spec, title: questionTitle, scopeLabel,
   // While the list loads, the phone's count keeps its place in the title (a line), so the header does not grow after.
   // The question fixes the buyers' county (a county, a locality, one institution): the rows leave it out (Z3-03).
   const sameCounty = countyFixed(spec, scope);
+  // One firm's own list: its rows name the other winners; any other list names all of a contract's winners.
+  const ofFirm = firmList(spec, scope);
+  // Firms kept by something of theirs: the list adds whole contracts, the answer the kept firms' estimated shares.
+  const share = result ? selectionShare(result) : null;
   const titleCount = (result || busy) && <span className="ev-title-count"> <span>· {result ? records(result.sourceTotal) : <G.Line inline w="19ch" />}</span></span>;
   /*
    * Esențial (lib/view-mode.ts, owner 18 November 2026): the list keeps its search, kind and order (the table's filters
@@ -268,13 +302,13 @@ export default function EvidenceDrawer({ spec, title: questionTitle, scopeLabel,
       <div className="ev-source-summary" aria-live="polite">
         <p className="ev-summary-line">{summaryParts(result.sourceTotal, result.sourceValue, result.dateFrom, result.dateTo).map((part, i) => i === 0
           ? <strong key={i} className="ev-summary-count">{part}</strong>
-          : <span key={i}><span className={i === 1 ? "ev-summary-sep" : undefined}>{" · "}</span>{i === 1 ? <strong className="ev-money">{part}{result.profile ? " în profil" : ""}</strong> : <span>{part}</span>}</span>)}</p>
+          : <span key={i}><span className={i === 1 ? "ev-summary-sep" : undefined}>{" · "}</span>{i === 1 ? <><strong className="ev-money">{part}{result.profile ? " în profil" : ""}</strong>{share && <span className="ev-summary-share">, {SELECTION_SHARE} <strong>{share}</strong> <Term tip hold="line" title={ESTIMATED_SHARES_TIP.title} text={ESTIMATED_SHARES_TIP.text}>{ESTIMATED_SHARES}</Term></span>}</> : <span>{part}</span>}</span>)}</p>
       </div>
       {result?.profile && <ProfileSourceNote reconciled={result.profileReconciled} profileCount={result.profileCount} />}
       {/* How the result is reached floats over the drawer (owner, 20 November 2026; before: a fold that pushed the list down). */}
       {result && <p className="how-note ev-how"><Term tip hold="line" title="Cum ajungem la acest rezultat" text={<>
           <span className="how-n">Numărul reprezintă rândurile incluse. Totalul însumează valorile înregistrate ale acelor rânduri, înainte de rotunjirea pentru afișare. Căutarea, starea și pagina din această listă nu schimbă întrebarea aplicată.</span>
-          <span className="how-n ev-exact-total">Suma în precizia stocată: <strong>{formatEvidenceAmount(result.sourceValue, true)}</strong>. Afișarea principală este rotunjită la leu; CSV păstrează toate zecimalele, inclusiv cotele firmelor în asociere.</span>
+          <span className="how-n ev-exact-total">Suma în precizia stocată: <strong>{formatEvidenceAmount(result.sourceValue, true)}</strong>. Afișarea principală este rotunjită la leu; CSV păstrează toate zecimalele.</span>
           {filtered && <span className="how-n ev-exact-total">Suma exactă a listei filtrate: <strong>{formatEvidenceAmount(result.value, true)}</strong>.</span>}
           {result.scopeNotes.map((note, i) => <span className="how-n" key={i}>{note}</span>)}
           {result.profile && <span className="ev-how-profiles" data-only="complet">
@@ -300,7 +334,7 @@ export default function EvidenceDrawer({ spec, title: questionTitle, scopeLabel,
         <label className="ev-search"><span>Caută în această listă</span><input type="search" value={search} maxLength={200} placeholder="Firmă, instituție, cod sau obiect…" onChange={(e) => { setSearch(e.target.value); setPage(0); }} /></label>
         {!result?.profile && (spec.dataset ?? "all") === "all" && <label><span>Ce fel de achiziții</span><select value={stream} onChange={(e) => { setStream(e.target.value); setPage(0); }}><option value="">Toate achizițiile</option><option value="da">Achizițiile directe{kinds && ` · ${count(kinds.da)}`}</option><option value="contracts">Contractele din proceduri{kinds && ` · ${count(kinds.contracts)}`}</option></select></label>}
         {/* The order beside the search and the kind, one row (Z3-03); the list's own line is only for a filtered list. */}
-        <label className="ev-sort" id="ev-sort"><span>Ordonează</span><select value={`${sort}:${dir}`} onChange={(e) => { const [key, direction] = e.target.value.split(":"); setSort(key as DrillSort); setDir(direction as "asc" | "desc"); setPage(0); }}>
+        <label className="ev-sort" id="ev-sort"><span>Ordonează</span><select value={`${drawerSort(sort)}:${dir}`} onChange={(e) => { const [key, direction] = e.target.value.split(":"); setSort(key as DrillSort); setDir(direction as "asc" | "desc"); setPage(0); }}>
           <option value="source:desc">Ordinea sursei</option><option value="value:desc">Valoare ↓</option><option value="value:asc">Valoare ↑</option><option value="date:desc">Cele mai recente</option><option value="date:asc">Cele mai vechi</option><option value="supplier:asc">Furnizor A–Z</option><option value="authority:asc">Instituție A–Z</option>
         </select></label>
       </div>
@@ -317,16 +351,17 @@ export default function EvidenceDrawer({ spec, title: questionTitle, scopeLabel,
           <thead><tr><th>Înregistrare</th><th>Instituție → furnizor</th><th>Valoare (lei)</th><th>Sursă</th></tr></thead>
           {/* The selection's contracts held out of the totals come first, marked (owner, 26 November 2026): beside the
               counted records, never among them; the figures above and the pages count only the rows after them. */}
-          <tbody>{[...(result.held?.rows ?? []), ...result.rows].map((r) => {
+          <tbody>{[...(result.held?.rows ?? []), ...result.rows].map((r, i) => {
             const links = evidenceLinks(r), exact = recordExactValue(r), note = stateNote(r), cpv = r.cpvName ?? "Categorie CPV neprecizată";
             const heading = r.title || r.cpvName || r.daCode || `Înregistrarea ${r.refId}`;
-            return <tr key={`${r.valueHeld ? "held:" : ""}${r.src}:${r.refId}:${r.supplierId}`} className={r.valueHeld ? "ev-held" : undefined}>
+            return <tr key={recordKey(r, i)} className={r.valueHeld ? "ev-held" : undefined}>
               {/* Z3-03: the code joins the date line; the domain line goes when it repeats the title. */}
               <td data-label="Înregistrare">{r.refId ? <Link className="ev-contract-title" href={r.src === "contracts" ? `/contracte/i/${r.refId}` : `/achizitii/${r.refId}`}>{heading}</Link> : null}<span className="ev-muted ev-record-line">{r.daCode ?? `#${r.refId ?? "?"}`} · {r.src === "contracts" && !r.date ? "Dată sursă improbabilă" : date(r.date)} · {r.src === "da" ? "Achiziție directă" : "Contract"}</span>{!cpvRepeatsTitle(r.refId ? heading : null, cpv) && <span>{r.cpvCode ? <span className="ev-hint" data-hint={`CPV ${r.cpvCode}`}>{cpv}</span> : cpv}</span>}</td>
-              {/* Z3-03: the buyer one quiet line, „→” the firm under it; the county only when the question leaves it open. */}
-              <td data-label="Instituție și furnizor"><div className="ev-party ev-party-buyer"><EntityName id={r.authorityId} role="authority">{r.authorityId ? r.authority ?? `Instituție #${r.authorityId}` : r.authority ?? "Instituție neprecizată"}</EntityName></div>{r.county && !sameCounty && <small className="ev-muted">Județul instituției: {countyName(r.county)}</small>}<div className="ev-party ev-party-supplier"><span className="ev-party-arrow" aria-hidden="true">→</span><EntityName id={r.supplierId} role="supplier">{r.supplierId ? r.supplier ?? `Furnizor #${r.supplierId}` : r.supplier ?? "Furnizor neprecizat"}</EntityName></div></td>
-              <td data-label="Valoare"><strong className="ev-row-value">{r.valueHeld ? <><ValueHeldMark /><span className="value-held-figure"><Lei value={r.valueExact} /></span></> : <Lei value={r.valueExact} />}</strong>{r.valueHeld && <span className="ev-muted">În afara totalului</span>}{r.valueSuspect && <span className="ev-warning">Valoare de verificat</span>}{r.nWinners && r.nWinners > 1 ? <span className="ev-muted">Cotă 1/{r.nWinners} din contract</span> : null}
-                <details className="ev-record-details" data-only="complet"><summary>Detalii importate</summary><dl><dt>ID SEAP</dt><dd>{r.src === "da" ? r.refId : r.caNoticeId ?? "Lipsește"}</dd>{r.cpvCode && <><dt>Cod CPV</dt><dd>{r.cpvCode}</dd></>}{r.src !== "da" && <><dt>ID rând</dt><dd>{r.refId}</dd></>}{exact && <><dt>Valoare exactă</dt><dd>{exact}</dd></>}{r.contractValueFull !== null && <><dt>Contract integral</dt><dd><Lei value={r.contractValueFull} /></dd><dt>Câștigători</dt><dd>{r.nWinners}</dd></>}{r.estimatedValueRon !== null && <><dt>Valoare estimată</dt><dd><Lei value={r.estimatedValueRon} /></dd></>}</dl></details>
+              {/* Z3-03: the buyer one quiet line, „→” the firm under it; the county only when the question leaves it open.
+                  A contract with several winners is one row: the others on a line under the firm (15 December 2026). */}
+              <td data-label="Instituție și furnizor"><div className="ev-party ev-party-buyer"><EntityName id={r.authorityId} role="authority">{r.authorityId ? r.authority ?? `Instituție #${r.authorityId}` : r.authority ?? "Instituție neprecizată"}</EntityName></div>{r.county && !sameCounty && <small className="ev-muted">Județul instituției: {countyName(r.county)}</small>}<div className="ev-party ev-party-supplier"><span className="ev-party-arrow" aria-hidden="true">→</span><EntityName id={r.supplierId} role="supplier">{r.supplierId ? r.supplier ?? `Furnizor #${r.supplierId}` : r.supplier ?? "Furnizor neprecizat"}</EntityName></div><CoWinners row={r} ofFirm={ofFirm} /></td>
+              <td data-label="Valoare"><strong className="ev-row-value">{r.valueHeld ? <><ValueHeldMark /><span className="value-held-figure"><Lei value={r.valueExact} /></span></> : <Lei value={r.valueExact} />}</strong>{r.valueHeld && <span className="ev-muted">În afara totalului</span>}{r.valueSuspect && <span className="ev-warning">Valoare de verificat</span>}
+                <details className="ev-record-details" data-only="complet"><summary>Detalii importate</summary><dl><dt>ID SEAP</dt><dd>{r.src === "da" ? r.refId : r.caNoticeId ?? "Lipsește"}</dd>{r.cpvCode && <><dt>Cod CPV</dt><dd>{r.cpvCode}</dd></>}{r.src !== "da" && <><dt>ID rând</dt><dd>{r.refId}</dd></>}{exact && <><dt>Valoare exactă</dt><dd>{exact}</dd></>}{wholeContractValue(r) !== null && <><dt>Contract integral</dt><dd><Lei value={r.contractValueFull} /></dd></>}{r.contractValueFull !== null && <><dt>Câștigători</dt><dd>{r.nWinners}</dd></>}{r.estimatedValueRon !== null && <><dt>Valoare estimată</dt><dd><Lei value={r.estimatedValueRon} /></dd></>}</dl></details>
               </td>
               <td data-label="Sursă">{note && <span className="ev-state">{note}</span>}{links.seap ? <a className="ev-seap" href={links.seap} target="_blank" rel="noopener noreferrer" aria-label={`Deschide ${r.daCode ?? r.refId} în SEAP`}>SEAP ↗</a> : <span className="ev-source-missing">Fără ID SEAP în import</span>}{links.ted && <a className="ev-ted" href={links.ted} target="_blank" rel="noopener noreferrer" aria-label="Același anunț în TED">TED ↗</a>}</td>
             </tr>;

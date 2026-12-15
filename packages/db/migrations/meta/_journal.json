@@ -890,6 +890,13 @@
       "when": 1796896800000,
       "tag": "0126_price_real_twins",
       "breakpoints": true
+    },
+    {
+      "idx": 127,
+      "version": "7",
+      "when": 1797328800000,
+      "tag": "0127_joint_contract_values",
+      "breakpoints": true
     }
   ]
 }

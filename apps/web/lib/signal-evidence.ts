@@ -69,7 +69,7 @@ export async function readSignalEvidence(sql: DbSql, id: string): Promise<Source
       context.membership = "recorded_contract_ids";
       context.contractLotPairs = pairs;
       if (new Set(records.map(row => row.refId)).size !== ids.length || !ids.length) warnings.push("Nu toate contractele semnalului sunt disponibile în populația analitică actuală. Asocierile înregistrate cu loturile TED sunt păstrate în context.");
-      warnings.push("Lista arată cotele furnizorilor din contractele identificate în semnal. Numărul de oferte se referă la loturile TED asociate, nu la toate loturile anunțului.");
+      warnings.push("Lista arată contractele identificate în semnal; la un contract cu mai mulți câștigători, partea fiecăruia e estimată. Numărul de oferte se referă la loturile TED asociate, nu la toate loturile anunțului.");
     } else if (award) records = await readContractEvidence(sql, sql`ct.ca_notice_id = ${award.id}`);
     warnings.push("Valoarea anunțului și suma contractelor disponibile au definiții diferite. Verifică și anunțul SEAP original; nu presupune că sumele trebuie să coincidă.");
     // Audit F14: one signal per published notice; a ceiling is never spending.

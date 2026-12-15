@@ -18,6 +18,8 @@ import { countWords } from "@/lib/ask/answer-text";
 import { useEntityTable } from "../useEntityTable";
 import { recordWords, sharePct } from "./supplier-words";
 import Pager from "../Pager";
+import Term from "@/components/Term";
+import { ESTIMATED_SHARES_TIP } from "@/lib/consortium";
 
 /**
  * The relation table under the chart (owner, 2 November 2026, mockup B „Față în față”): every supplier of the
@@ -218,7 +220,11 @@ export default function SupplierTable({ authorityId, suppliers, maxValue, select
                     onClick={(e) => { e.stopPropagation(); onSelect(r); }}><Duel row={r} enter={enter} /></button>
                 </td>
                 <td className="c-val">
-                  <span className="v">{formatRon(r.all)}</span>
+                  {/* A firm whose sums include equal shares of contracts with several winners: the value says so on
+                      hover, focus or a tap, its dotted line the only mark, so the figures stay aligned and the row no taller. */}
+                  {r.estimated
+                    ? <span onClick={(e) => e.stopPropagation()}><Term tip hold="line" className="v rv-est" title={ESTIMATED_SHARES_TIP.title} text={ESTIMATED_SHARES_TIP.text}>{formatRon(r.all)}</Term></span>
+                    : <span className="v">{formatRon(r.all)}</span>}
                   {/* The stacked bar grows as one; its two parts never one after the other. */}
                   <span className={enter ? "rv-stack cm-tw cm-x" : "rv-stack cm-tw"} style={{ width: `${Math.max(4, maxValue > 0 ? (r.all / maxValue) * 100 : 0)}%`, ...enterStyle(enter) }} title={`${formatRon(r.here)} din contracte · ${formatRon(r.daHere)} din achiziții directe`}>
                     <i className="cm-tw" style={{ flexGrow: r.here }} /><i className="cm-tw" style={{ flexGrow: r.daHere }} />
