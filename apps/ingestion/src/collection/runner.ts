@@ -9,7 +9,7 @@ import {daAwardFilter} from './da-award.js';
 import {listDaAwardNotices,searchCpvs,getDirectAcquisitionDetail,getNoticeContracts,getNoticeDetailPart,type NoticeDetailParams,ScrapeError,listContractingAuthorities,listDirectAcquisitions,listNotices,NOTICE_TYPE_IDS,type ElicitatieClient} from '@seap/scraper-clients';
 import {archiveDocumentsSql} from '../scrape/archive.js';
 import {isoDaysAgo} from '../scrape/window.js';
-import {planResponse,task,noticePageSize,NoticePageOverlapError,BACKGROUND_PRIORITY,type Task,type PageResult} from './plan.js';
+import {planResponse,task,noticePageSize,NoticePageOverlapError,PageTotalChangedError,TOTAL_RESTART_LIMIT,BACKGROUND_PRIORITY,type Task,type PageResult} from './plan.js';
 import {compareNoticeInventory} from './inventory.js';
 import type {NoticeListItem} from '@seap/scraper-clients';
 export const RECOVERY_LOCK=[729114,5] as const;
@@ -76,6 +76,25 @@ export async function scheduleNoticeOverlapRecovery(q:DbSql,t:Task,total:number)
   await tx`update app.collection_retries set status='resolved',retry_at=null,updated_at=clock_timestamp() where task_id=${t.id!} and status='pending'`;
  });
  return true;
+}
+/** A day's list whose total moved between pages is listed again from its first page, under its own partition; the
+ * superseded pages stay audited. A recent day still growing at the source is the usual cause, so this is no reason to
+ * stop the collection. Returns false (and the caller stops as before) when the partition is not in a clean state. */
+export async function scheduleTotalRestart(q:DbSql,t:Task){
+ if(!['list','catalogue','da','da-award'].includes(t.kind)||t.params.singlePageTotal!==undefined)return false;
+ const attempt=Number(t.params.totalRestart??0);
+ if(attempt>=TOTAL_RESTART_LIMIT)return false;
+ const replacement=task(t.batch_id,t.stream,t.kind,{...t.params,page:0,totalRestart:attempt+1},t.priority);
+ return q.begin(async tx=>{
+  const rows=await tx`select id,key,status from app.collection_tasks where batch_id=${t.batch_id} and partition=${t.partition} for update`;
+  if(!rows.some(r=>String(r.id)===String(t.id)&&r.status==='running')||rows.some(r=>!['complete','running'].includes(r.status)))return false;
+  if((await tx`select id from app.collection_tasks where batch_id=${t.batch_id} and key=${replacement.key}`).length)return false;
+  await insertTasks(tx as unknown as DbSql,[replacement]);
+  await tx`insert into app.collection_audit(actor_id,actor_name,action,before,after) values('system:collector','Reluarea listei zilei','list-total-restart',${JSON.stringify({tasks:rows.map(r=>({id:String(r.id),key:r.key,status:r.status}))})}::jsonb,${JSON.stringify({replacement:replacement.key,attempt:attempt+1,limit:TOTAL_RESTART_LIMIT})}::jsonb)`;
+  await tx`update app.collection_tasks set status='split',finished_at=coalesce(finished_at,clock_timestamp()),error='Totalul s-a modificat între pagini; lista zilei se reia de la prima pagină.',result=coalesce(result,'{}'::jsonb)||${JSON.stringify({supersededBy:replacement.key})}::jsonb where batch_id=${t.batch_id} and partition=${t.partition}`;
+  await tx`update app.collection_retries set status='resolved',retry_at=null,updated_at=clock_timestamp() where task_id=${t.id!} and status='pending'`;
+  return true;
+ });
 }
 /** Caller holds RECOVERY_LOCK for the entire worker lifetime, including archive commits. */
 export async function recoverInterrupted(q:DbSql){
@@ -185,12 +204,15 @@ export async function recoveryStep(q:DbSql,fetcher:(t:Task)=>Promise<unknown>,la
   const daDetailGap=t.kind==='da-detail'&&t.params.backfill===true&&t.priority>=BACKGROUND_PRIORITY&&(rejected||unavailable);
   // The award-notice list's item shape is not known yet: a rejected answer or a refused day is that day's gap.
   const daAwardGap=t.kind==='da-award'&&(rejected||unavailable);
-  const isolatedDetailFailure=tedGap||auditGap||daDetailGap||daAwardGap||t.kind==='detail'&&(error instanceof NoticeDetailValidationError||unavailable);
+  // A day whose total kept moving after TOTAL_RESTART_LIMIT fresh listings is that day's gap; a later scan lists it again.
+  const totalGap=error instanceof PageTotalChangedError&&Number(t.params.totalRestart??0)>=TOTAL_RESTART_LIMIT;
+  const isolatedDetailFailure=tedGap||auditGap||daDetailGap||daAwardGap||totalGap||t.kind==='detail'&&(error instanceof NoticeDetailValidationError||unavailable);
   if(t.kind==='ted-package'&&response&&typeof response==='object'){const {candidates,...rest}=response as TedPackageFetch;response={...rest,candidates:candidates?.map(c=>c.name)};}
   const message=daAwardGap&&error instanceof ScrapeError?`SEAP: lista anunțurilor de atribuire AD nu este disponibilă (HTTP ${error.status}); celelalte liste continuă.`:auditGap&&error instanceof ScrapeError?`SEAP: contractele anunțului nu sunt disponibile (HTTP ${error.status}); verificarea continuă.`:isolatedDetailFailure&&error instanceof ScrapeError?`Detaliu SEAP indisponibil (HTTP ${error.status}); celelalte anunțuri continuă.`:error instanceof Error?error.message:'Eroare de colectare';
   const safe=/^(Structur|Detaliu|Identitatea|O singură|Fereastra|Dimensiunea|Totalul|Lipsește|Lista|SEAP|TED|Numărul|Data|Filtrul|Tip de|Anunț)/.test(message)?message:'Cererea sau arhivarea nu a fost confirmată. Verifică jurnalul înainte de reluare.';
   await q`update app.collection_requests set diagnostics=coalesce(diagnostics,'{}'::jsonb)||${JSON.stringify(sanitizeDiagnostics({taskFailure:{taskId:t.id,exception:diagnosticError(error),...(response===undefined?{}:{response})}}))}::jsonb where id=(select id from app.collection_requests where diagnostics->'context'->>'taskId'=${String(t.id)} order by id desc limit 1)`;
   if(error instanceof NoticePageOverlapError&&await scheduleNoticeOverlapRecovery(q,t,error.total)){console.log(JSON.stringify({event:'notice-pagination-recovery',task:t.id,total:error.total}));return true;}
+  if(error instanceof PageTotalChangedError&&await scheduleTotalRestart(q,t)){console.log(JSON.stringify({event:'list-total-restart',task:t.id,attempt:Number(t.params.totalRestart??0)+1}));return true;}
   await q.begin(async tx=>{await tx`update app.collection_retries set status='stopped',retry_at=null,updated_at=clock_timestamp() where task_id=${t.id!} and status='pending'`;await tx`update app.collection_tasks set status='failed',error=${safe.slice(0,500)},finished_at=clock_timestamp() where id=${t.id!}`;if(isolatedDetailFailure)return;
    // A TED problem stops only the TED stream (audited, alerted); SEAP keeps collecting.
    if(t.stream==='ted')await pauseCollectionStreamInTransaction(tx as unknown as DbSql,'ted',`Sarcina ${t.id}: ${safe}`);

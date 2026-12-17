@@ -36,6 +36,22 @@ export function retryableProxyTransport(error:unknown):boolean {
  }
  return false;
 }
+/** The first error code in a cause chain (e.g. UND_ERR_SOCKET), never a message: messages can name the proxy. */
+export function transportErrorCode(error:unknown):string|undefined {
+ for(let depth=0;depth<6&&error instanceof Error;depth++,error=error.cause){
+  const code=(error as Error&{code?:unknown}).code;
+  if(typeof code==='string'&&/^[A-Z][A-Z0-9_]{1,40}$/.test(code))return code;
+ }
+ return undefined;
+}
+/** How a failed SEAP API request through a proxy is treated. A known transport code is the proxy's retryable
+ * failure. An unrecognised failure before SEAP answered anything is attributed to the proxy too, as for documents:
+ * the per-proxy circuit isolates it, the task is retried, and runCollectionRequest stops all collection when several
+ * proven proxies fail alike. Without a proxy, or after SEAP answered, nothing changes. */
+export function classifyProxyTransport(error:unknown,{proxy,status}:{proxy:boolean;status?:number|undefined}):{retryableProxyTransport:boolean;unclassifiedTransport?:true;transportCode?:string} {
+ const code=transportErrorCode(error),known=proxy&&retryableProxyTransport(error),unclassified=proxy&&!known&&status===undefined;
+ return {retryableProxyTransport:known||unclassified,...(unclassified?{unclassifiedTransport:true as const}:{}),...(code?{transportCode:code}:{})};
+}
 /** SEAP reports its own database failures (EnlistTransaction, a closed reader, a mapping
  * error) as HTTP 400 with an "Eroare de sistem <code>" body. They pass on a later attempt. */
 export function seapSystemError(diagnostics: CollectionDiagnostics|undefined): boolean {

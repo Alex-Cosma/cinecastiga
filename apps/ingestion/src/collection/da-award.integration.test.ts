@@ -35,6 +35,30 @@ describe.skipIf(!url)('award notices of direct acquisitions, raw list (isolated 
   await q`insert into app.collection_batches(id,end_day,next_stream,follow_latest,da_strategy) values('fixture','2026-12-10',0,true,${DA_STRATEGY})`;
  });
 
+ it('lists a day again from its first page when its total moves, and never stops the collection for it (17 December 2026)',async()=>{
+  let calls=0;
+  const {client}=fakeClient(b=>{calls++;const total=calls===1?150:151;return {total,items:b.pageIndex===0?rows(100,0,'33690000-3'):rows(total-100,100,'33141000-0'),searchTooLong:false};});
+  await insertTasks(q,[daAwardTask('fixture',day,scan,10)]);
+  await drain(t=>fetchTask(client,t));
+  expect((await q`select blocked_reason from app.collection_control`)[0]!.blocked_reason).toBeNull();
+  const tasks=await q`select status,params from app.collection_tasks order by id`;
+  expect(tasks.map(t=>[t.status,t.params.page,t.params.totalRestart??0])).toEqual([['split',0,0],['split',1,0],['complete',0,1],['complete',1,1]]);
+  const [audit]=await q`select after from app.collection_audit where action='list-total-restart'`;
+  expect(audit!.after).toMatchObject({attempt:1});
+ });
+
+ it('leaves a day whose total never settles as that day\'s gap after the restarts, without a block',async()=>{
+  let calls=0;
+  const {client}=fakeClient(b=>{calls++;const total=150+calls;return {total,items:b.pageIndex===0?rows(100,0,'33690000-3'):rows(total-100,100,'33141000-0'),searchTooLong:false};});
+  await insertTasks(q,[daAwardTask('fixture',day,scan,10)]);
+  await drain(t=>fetchTask(client,t));
+  expect((await q`select blocked_reason from app.collection_control`)[0]!.blocked_reason).toBeNull();
+  const tasks=await q`select status,params,error from app.collection_tasks order by id`;
+  expect(tasks.map(t=>t.status)).toEqual(['split','split','split','split','split','split','complete','failed']);
+  expect(tasks.at(-1)!.params.totalRestart).toBe(3);
+  expect(tasks.at(-1)!.error).toMatch(/^Totalul s-a modificat/);
+ });
+
  it('runs a day through the runner: request, split on searchTooLong, pages, archive, no detail tasks',async()=>{
   // The whole day is too long; prefix 33 has two pages; every other prefix is empty.
   const {client,seen}=fakeClient(b=>b.cpvCodeText===null?{total:2000,items:rows(100,0,'33690000-3'),searchTooLong:true}

@@ -1,6 +1,6 @@
 import {daAwardNoticeListBody,type DaAwardNoticeListFilter} from '@seap/scraper-clients';
 import {cpvChildren,isCataloguePrefix} from './da-partition.js';
-import {task,type PageResult,type Task,type TaskPlan} from './plan.js';
+import {PageTotalChangedError,task,type PageResult,type Task,type TaskPlan} from './plan.js';
 
 /*
  * Award notices of direct acquisitions (SEAP's "anunțuri de atribuire" list, DaAwardNoticeCommon), stage 1: the raw
@@ -59,17 +59,18 @@ export function planDaAward(t:Task,value:unknown,previous:PageResult[]):TaskPlan
  if(p.awardCpv&&coded.some(i=>!String(i.cpvCode).includes(p.awardCpv!)))throw Error('Filtrul CPV nu este respectat.');
  const doc={source:'elicitatie',externalId:daAwardArchiveKey(t),endpointVersion:DA_AWARD_VERSION,payload:{request:daAwardNoticeListBody(daAwardFilter(t)),answer:value}};
  if(e.searchTooLong===true||total>=DA_AWARD_WINDOW){
-  if(p.page!==0)throw Error('Totalul s-a modificat în timpul paginării; necesită reverificare.');
+  if(p.page!==0)throw new PageTotalChangedError();
   if(p.awardCpv?.length===8)throw Error('O singură zi și un singur cod CPV depășesc plafonul SEAP; necesită o partiționare verificată.');
   // Going below the first level needs evidence that SEAP applies the CPV filter here; codes outside the catalogue
   // would fall between the catalogue's children.
   if(p.awardCpv&&!coded.length)throw Error('Filtrul CPV nu poate fi verificat în răspuns; nu se împarte mai departe.');
   if(coded.some(i=>!isCataloguePrefix(leadingCode(i)!)))throw Error('Lista conține coduri CPV în afara nomenclatorului; necesită verificare.');
-  const children=cpvChildren(p.awardCpv).map(awardCpv=>task(t.batch_id,'da','da-award',{...p,awardCpv,page:0},t.priority));
+  const {totalRestart:_,...scope}=p;
+  const children=cpvChildren(p.awardCpv).map(awardCpv=>task(t.batch_id,'da','da-award',{...scope,awardCpv,page:0},t.priority));
   return {status:'split',result:{total,ids:[]},docs:[doc],children};
  }
  if(previous.length!==p.page)throw Error('Lipsește o pagină anterioară din jurnal.');
- if(previous.some(r=>r.total!==total))throw Error('Totalul s-a modificat în timpul paginării; necesită reverificare.');
+ if(previous.some(r=>r.total!==total))throw new PageTotalChangedError();
  if(items.length!==Math.min(DA_AWARD_PAGE_SIZE,Math.max(0,total-p.page*DA_AWARD_PAGE_SIZE)))throw Error('Numărul de înregistrări nu corespunde totalului SEAP.');
  const more=(p.page+1)*DA_AWARD_PAGE_SIZE<total;
  return {status:'complete',result:{total,ids:[]},docs:[doc],children:more?[task(t.batch_id,'da','da-award',{...p,page:p.page+1},t.priority)]:[]};

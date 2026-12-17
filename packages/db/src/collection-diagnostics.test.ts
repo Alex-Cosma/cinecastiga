@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {diagnosticError,sanitizeDiagnostics,responseDiagnosticBody,retryableProxyTransport,seapInternalErrorLocation,seapInternalErrorRedirect,seapSystemError} from './collection-diagnostics.js';
+import {classifyProxyTransport,transportErrorCode,diagnosticError,sanitizeDiagnostics,responseDiagnosticBody,retryableProxyTransport,seapInternalErrorLocation,seapInternalErrorRedirect,seapSystemError} from './collection-diagnostics.js';
 describe('failure diagnostic preservation',()=>{
  it('recognizes SEAP system errors answered as HTTP 400, nothing else',()=>{
   expect(seapSystemError({response:{body:['Eroare de sistem 261019-49','\r\nThe underlying provider failed on EnlistTransaction.']}})).toBe(true);
@@ -25,6 +25,19 @@ describe('failure diagnostic preservation',()=>{
   expect(retryableProxyTransport(new SyntaxError('Invalid JSON response'))).toBe(false);
   expect(retryableProxyTransport(new Error('Source response exceeds budget'))).toBe(false);
   expect(retryableProxyTransport(new Error('unknown failure'))).toBe(false);
+ });
+ it('treats an unrecognised proxy failure before any SEAP answer as the proxy\'s, never one after SEAP answered (17 December 2026)',()=>{
+  const socket=Object.assign(new Error('socket at https://user:secret@proxy.example'),{code:'UND_ERR_SOCKET'});
+  const unknown=new TypeError('fetch failed',{cause:Object.assign(new Error('tunnel to https://user:secret@proxy.example'),{code:'some-code'})});
+  expect(classifyProxyTransport(new TypeError('fetch failed',{cause:socket}),{proxy:true})).toEqual({retryableProxyTransport:true,transportCode:'UND_ERR_SOCKET'});
+  expect(classifyProxyTransport(unknown,{proxy:true})).toEqual({retryableProxyTransport:true,unclassifiedTransport:true});
+  // SEAP answered (a status is known): an invalid or oversized answer is not a proxy failure.
+  expect(classifyProxyTransport(new SyntaxError('Invalid JSON response'),{proxy:true,status:200})).toEqual({retryableProxyTransport:false});
+  expect(classifyProxyTransport(new Error('Source response exceeds budget'),{proxy:true,status:200})).toEqual({retryableProxyTransport:false});
+  // Without a proxy nothing changes.
+  expect(classifyProxyTransport(unknown,{proxy:false})).toEqual({retryableProxyTransport:false});
+  expect(transportErrorCode(unknown)).toBeUndefined();
+  expect(JSON.stringify(classifyProxyTransport(unknown,{proxy:true}))).not.toContain('secret');
  });
  it('retains causes, stack and socket error codes without credentials',()=>{
   const cause=Object.assign(new Error('connect failed https://user:private@host/path'),{code:'ECONNRESET',syscall:'read'});
