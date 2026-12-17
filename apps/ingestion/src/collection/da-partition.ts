@@ -8,12 +8,16 @@ export const DA_STRATEGY='cpv-day-v1' as const;
 const codes=(JSON.parse(readFileSync(new URL('../../../../packages/db/seed/cpv_2008.json',import.meta.url),'utf8')) as {code:string}[]).map(r=>r.code.slice(0,8));
 // SEAP also exposes internal id10000: '00000000 Coduri CPV'. Do not omit it.
 const catalogue=new Set([...codes,'00000000']);
+/** A CPV prefix (2 to 8 digits) that leads at least one code of the vendored catalogue, or SEAP's placeholder code. */
+export function isCataloguePrefix(prefix:string){return /^\d{2,8}$/.test(prefix)&&[...catalogue].some(c=>c.startsWith(prefix));}
+/** The nightly DA scan lists the last closed day and the days before it, this many in all. */
+export const DA_RESCAN_DAYS=7;
 export function cpvChildren(prefix=''){const length=prefix?prefix.length+1:2;return prefix?[...new Set(codes.filter(c=>c.startsWith(prefix)).map(c=>c.slice(0,length)))]:[...new Set(codes.map(c=>c.slice(0,2))),'00000000'];}
 export function validateDaScope(t:Pick<Task,'kind'|'stream'|'params'>){
  const p=t.params;
  if(p.daStrategy===undefined){if(p.cpvPrefix!==undefined||p.daScan!==undefined||p.daFallback)throw Error('Fereastra CPV necesită strategia explicită.');return;}
  if(p.daStrategy!==DA_STRATEGY||!['da','catalogue','da-detail'].includes(t.kind)||!p.from||p.from!==p.to||!/^\d{4}-\d{2}-\d{2}$/.test(p.from)||!p.daScan||!/^\d{4}-\d{2}-\d{2}$/.test(p.daScan)||p.page!==0&&t.kind!=='catalogue')throw Error('Fereastra națională DA trebuie să fie o singură zi.');
- if(p.cpvPrefix!==undefined&&(!/^\d{2,8}$/.test(p.cpvPrefix)||![...catalogue].some(c=>c.startsWith(p.cpvPrefix!))))throw Error('Filtrul CPV nu aparține nomenclatorului verificat.');
+ if(p.cpvPrefix!==undefined&&!isCataloguePrefix(p.cpvPrefix))throw Error('Filtrul CPV nu aparține nomenclatorului verificat.');
 }
 /** Disjoint ownership by leading code; the source substring queries themselves overlap. */
 export function planNationalDa(t:Task,value:unknown):TaskPlan{

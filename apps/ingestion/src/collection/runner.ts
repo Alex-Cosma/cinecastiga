@@ -5,7 +5,8 @@ import {searchTedNotices,tedCountryWindowQuery,type TedClient} from '@seap/scrap
 import {fetchTedDailyPackage,getTedCollectionClient,type TedPackageResponse} from '../scrape/ted/collection-client.js';
 import {readTedDailyPackage} from '../scrape/ted/package.js';
 import {LEGACY_TED_TASK,TED_NOTICE_TYPE,TED_PAGE_SIZE,TedVerificationError,verifyTedDay,type TedPackageFetch} from './ted.js';
-import {searchCpvs,getDirectAcquisitionDetail,getNoticeContracts,getNoticeDetailPart,type NoticeDetailParams,ScrapeError,listContractingAuthorities,listDirectAcquisitions,listNotices,NOTICE_TYPE_IDS,type ElicitatieClient} from '@seap/scraper-clients';
+import {daAwardFilter} from './da-award.js';
+import {listDaAwardNotices,searchCpvs,getDirectAcquisitionDetail,getNoticeContracts,getNoticeDetailPart,type NoticeDetailParams,ScrapeError,listContractingAuthorities,listDirectAcquisitions,listNotices,NOTICE_TYPE_IDS,type ElicitatieClient} from '@seap/scraper-clients';
 import {archiveDocumentsSql} from '../scrape/archive.js';
 import {isoDaysAgo} from '../scrape/window.js';
 import {planResponse,task,noticePageSize,NoticePageOverlapError,BACKGROUND_PRIORITY,type Task,type PageResult} from './plan.js';
@@ -52,6 +53,7 @@ export async function fetchTask(client:ElicitatieClient,t:Task,ted:()=>TedClient
   if(t.kind==='cpv-catalogue')return searchCpvs(client,{pageIndex:p.page,pageSize:50});
   if(t.kind==='catalogue')return listContractingAuthorities(client,{pageIndex:p.page,pageSize:2000});
   if(t.kind==='da-detail')return (await getDirectAcquisitionDetail(client,p.noticeId!)).data;
+  if(t.kind==='da-award')return (await listDaAwardNotices(client,daAwardFilter(t))).data;
   if(t.kind==='da')return (await listDirectAcquisitions(client,{finalizationDateStart:p.from!,finalizationDateEnd:p.to!,contractingAuthorityId:p.authorityId??null,...(p.cpvPrefix?{cpvCodeText:p.cpvPrefix}:{}),pageIndex:p.page,pageSize:2000})).data;
   if(t.kind==='list')return (await listNotices(client,{sysNoticeTypeIds:t.stream==='tenders'?NOTICE_TYPE_IDS.participation:NOTICE_TYPE_IDS.award,startPublicationDate:p.from!,endPublicationDate:p.to!,pageIndex:p.page,pageSize:noticePageSize(t)})).data;
   if(t.kind==='detail')return (await getNoticeDetailPart(client,p as NoticeDetailParams)).data;
@@ -181,9 +183,11 @@ export async function recoveryStep(q:DbSql,fetcher:(t:Task)=>Promise<unknown>,la
   const auditGap=t.kind==='contracts'&&!!t.params.audit&&(rejected||unavailable);
   // A historical direct-award detail is one award's lines: a rejected or missing one is that award's gap.
   const daDetailGap=t.kind==='da-detail'&&t.params.backfill===true&&t.priority>=BACKGROUND_PRIORITY&&(rejected||unavailable);
-  const isolatedDetailFailure=tedGap||auditGap||daDetailGap||t.kind==='detail'&&(error instanceof NoticeDetailValidationError||unavailable);
+  // The award-notice list's item shape is not known yet: a rejected answer or a refused day is that day's gap.
+  const daAwardGap=t.kind==='da-award'&&(rejected||unavailable);
+  const isolatedDetailFailure=tedGap||auditGap||daDetailGap||daAwardGap||t.kind==='detail'&&(error instanceof NoticeDetailValidationError||unavailable);
   if(t.kind==='ted-package'&&response&&typeof response==='object'){const {candidates,...rest}=response as TedPackageFetch;response={...rest,candidates:candidates?.map(c=>c.name)};}
-  const message=auditGap&&error instanceof ScrapeError?`SEAP: contractele anunțului nu sunt disponibile (HTTP ${error.status}); verificarea continuă.`:isolatedDetailFailure&&error instanceof ScrapeError?`Detaliu SEAP indisponibil (HTTP ${error.status}); celelalte anunțuri continuă.`:error instanceof Error?error.message:'Eroare de colectare';
+  const message=daAwardGap&&error instanceof ScrapeError?`SEAP: lista anunțurilor de atribuire AD nu este disponibilă (HTTP ${error.status}); celelalte liste continuă.`:auditGap&&error instanceof ScrapeError?`SEAP: contractele anunțului nu sunt disponibile (HTTP ${error.status}); verificarea continuă.`:isolatedDetailFailure&&error instanceof ScrapeError?`Detaliu SEAP indisponibil (HTTP ${error.status}); celelalte anunțuri continuă.`:error instanceof Error?error.message:'Eroare de colectare';
   const safe=/^(Structur|Detaliu|Identitatea|O singură|Fereastra|Dimensiunea|Totalul|Lipsește|Lista|SEAP|TED|Numărul|Data|Filtrul|Tip de|Anunț)/.test(message)?message:'Cererea sau arhivarea nu a fost confirmată. Verifică jurnalul înainte de reluare.';
   await q`update app.collection_requests set diagnostics=coalesce(diagnostics,'{}'::jsonb)||${JSON.stringify(sanitizeDiagnostics({taskFailure:{taskId:t.id,exception:diagnosticError(error),...(response===undefined?{}:{response})}}))}::jsonb where id=(select id from app.collection_requests where diagnostics->'context'->>'taskId'=${String(t.id)} order by id desc limit 1)`;
   if(error instanceof NoticePageOverlapError&&await scheduleNoticeOverlapRecovery(q,t,error.total)){console.log(JSON.stringify({event:'notice-pagination-recovery',task:t.id,total:error.total}));return true;}

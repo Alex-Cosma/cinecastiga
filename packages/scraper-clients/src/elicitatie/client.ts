@@ -19,6 +19,8 @@ function refererForPath(path: string): string {
   const id = (p: string) => p.split("/").filter(Boolean).pop() ?? "";
   if (path.includes("DirectAcquisitionCommon/GetDirectAcquisitionList"))
     return `${base}/direct-acquisitions/list/1`;
+  if (path.includes("DaAwardNoticeCommon/GetDaAwardNoticeList"))
+    return `${base}/da-award-notices/list/1`;
   if (path.includes("PublicDirectAcquisition/getView/") || path.includes("DirectAcquisitionCommon/getQuickView/"))
     return `${base}/direct-acquisition/view/${id(path)}`;
   if (path.includes("Participants/GetParticipants")) return `${base}/participants`;

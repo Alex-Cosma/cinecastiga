@@ -2,6 +2,7 @@ import {activateNationalDa} from '../collection/da-activation.js';
 import {advanceRecovery} from '../collection/advance.js';
 import {enqueueAwardDetailBackfill,refillAwardBackfill,retryFailedAwardBackfill,retryFailedOrdinaryAwardDetails,setBackgroundLanes} from '../collection/award-backfill.js';
 import {enqueueDaDetailBackfill,pruneDaDetailTasks,refillDaDetailBackfill,retryFailedDaDetails} from '../collection/da-detail-backfill.js';
+import {enqueueDaAwardBackfill} from '../collection/da-award-backfill.js';
 import {enableTedCollection} from '../collection/ted-activation.js';
 import {advertiseCollectorCapabilities,cancelContractsAudit,collectorCapability,enqueueContractsAudit,parseAuditNoticeIds,parseContractsAuditArgs} from '../collection/contracts-audit.js';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -36,6 +37,12 @@ try{
   const limitArg=args.find(a=>a.startsWith('--limit=')),fromArg=args.find(a=>a.startsWith('--from='));if(!limitArg)throw Error('--limit=N is required');
   if(args.slice(1).some(a=>!a.startsWith('--limit=')&&!a.startsWith('--from=')&&a!=='--pilot'&&a!=='--restart'))throw Error('Usage: collection backfill-da-details --limit=N [--pilot] [--from=YYYY-MM-DD] [--restart] | --retry-failed');
   console.log(JSON.stringify({...await enqueueDaDetailBackfill(q,{limit:Number(limitArg.split('=')[1]),pilot:args.includes('--pilot'),restart:args.includes('--restart'),...(fromArg?{floor:fromArg.split('=')[1]!}:{})}),networkRequests:0}));
+ }
+ else if(args[0]==='backfill-da-awards'){
+  // Award notices of direct acquisitions, raw list per publication day, as background work. No source traffic here.
+  const fromArg=args.find(a=>a.startsWith('--from=')),toArg=args.find(a=>a.startsWith('--to='));
+  if(!fromArg||!toArg||args.length!==3)throw Error('Usage: collection backfill-da-awards --from=YYYY-MM-DD --to=YYYY-MM-DD');
+  console.log(JSON.stringify({...await enqueueDaAwardBackfill(q,{from:fromArg.split('=')[1]!,to:toArg.split('=')[1]!,actor:process.env['SEAP_OPERATOR']||'operator'}),networkRequests:0}));
  }
  else if(args[0]==='background-lanes'){
   if(args.length!==2||!/^\d{1,2}$/.test(args[1]!)||Number(args[1])>SEAP_MAX_IN_FLIGHT)throw Error(`Usage: collection background-lanes <0..${SEAP_MAX_IN_FLIGHT}>`);
@@ -89,5 +96,5 @@ try{
    const failed=results.find(r=>r.status==='rejected');if(failed?.status==='rejected')throw failed.reason;
    console.log(JSON.stringify({event:'recovery-worker-exit',tasks:attempts,bounded:bound!==Infinity}));
   }finally{await lock`select pg_advisory_unlock(${RECOVERY_LOCK[0]},${RECOVERY_LOCK[1]})`.catch(()=>{});lock.release();}
- }else throw Error('Usage: collection seed [closed-end-day] | follow-latest | national-da | ted-enable | backfill-award-details --limit=N [--pilot] | backfill-award-details --retry-failed | retry-failed-award-details | backfill-da-details --limit=N [--pilot] [--from=YYYY-MM-DD] [--restart] | backfill-da-details --retry-failed | background-lanes <0..30> | contracts-audit --tag=<tag> < ids | contracts-audit --cancel --tag=<tag> | contracts-audit --capability | run [--max-tasks=N]');
+ }else throw Error('Usage: collection seed [closed-end-day] | follow-latest | national-da | ted-enable | backfill-award-details --limit=N [--pilot] | backfill-award-details --retry-failed | retry-failed-award-details | backfill-da-details --limit=N [--pilot] [--from=YYYY-MM-DD] [--restart] | backfill-da-details --retry-failed | backfill-da-awards --from=YYYY-MM-DD --to=YYYY-MM-DD | background-lanes <0..30> | contracts-audit --tag=<tag> < ids | contracts-audit --cancel --tag=<tag> | contracts-audit --capability | run [--max-tasks=N]');
 }finally{await closeSharedDb();}

@@ -115,6 +115,51 @@ export interface DirectAcquisitionListItem {
   [key: string]: unknown;
 }
 
+/**
+ * Filter of the public list of award notices for direct acquisitions
+ * (`DaAwardNoticeCommon/GetDaAwardNoticeList`, portal page
+ * /pub/da-award-notices/list). Field names are the ones the portal's list
+ * page sends; none has been checked against a live answer yet. `isOnline`
+ * left null lists both the notices of catalogue acquisitions and the ones
+ * made outside the catalogue.
+ */
+export interface DaAwardNoticeListFilter {
+  pageIndex: number;
+  pageSize: number;
+  publicationDateStart?: IsoDate | null;
+  publicationDateEnd?: IsoDate | null;
+  noticeNo?: string | null;
+  contractObject?: string | null;
+  sysNoticeStateId?: number | null;
+  contractingAuthorityId?: number | null;
+  supplierId?: number | null;
+  cpvCodeId?: number | null;
+  /** Free-text CPV filter, as on the DA list. */
+  cpvCodeText?: string | null;
+  cpvCategoryId?: number | null;
+  awardedValueStart?: number | null;
+  awardedValueEnd?: number | null;
+  isOnline?: boolean | null;
+  isEuFunded?: boolean | null;
+  sysEuropeanFundId?: number | null;
+}
+
+/**
+ * One row of the award-notice list. The shape has never been observed: every
+ * field is optional and the rest passes through untouched. The names below
+ * are guesses from the filter and from the other SEAP lists.
+ */
+export interface DaAwardNoticeListItem {
+  noticeNo?: string;
+  contractObject?: string;
+  publicationDate?: string;
+  cpvCode?: string;
+  isOnline?: boolean;
+  awardedValue?: number | null;
+  sysNoticeState?: { id: number; text: string };
+  [key: string]: unknown;
+}
+
 /** Family-agnostic notice id (cNoticeId for participation, caNoticeId for awards). */
 export function noticeIdOf(item: NoticeListItem): number {
   const id = item.caNoticeId ?? item.cNoticeId;

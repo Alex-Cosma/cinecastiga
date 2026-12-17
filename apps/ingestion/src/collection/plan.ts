@@ -1,13 +1,14 @@
 import {DA_STRATEGY,validateDaScope,planNationalDa,planDaVerification,planDaDetailBackfill,planCpvCatalogue} from './da-partition.js';
 import {planNoticeDetail} from './notice-details.js';
 import {planTedTask,validateTedScope} from './ted.js';
+import {planDaAward,validateDaAwardScope} from './da-award.js';
 import {NOTICE_TYPE_IDS, noticeIdOf, participationKey,noticeArchiveKey, type NoticeDetailParams, type NoticeListItem} from '@seap/scraper-clients';
 import {addDays,bucharestDayOf} from '../scrape/window.js';
 import {redactPayload} from '../scrape/redact.js';
 import type {ArchivableDocument} from '../scrape/archive.js';
 import {isDeepStrictEqual} from 'node:util';
 export type Stream='da'|'tenders'|'awards'|'catalogue'|'ted';
-export interface Task {id?:number;batch_id:string;key:string;partition:string;stream:Stream;kind:'da'|'list'|'detail'|'contracts'|'catalogue'|'da-detail'|'cpv-catalogue'|'ted-list'|'ted-package'|'ted-xml';params:{from?:string;to?:string;page:number;publicationNumber?:string;publicationDate?:string;tedScan?:string;ojs?:string;authorityId?:number;noticeId?:number;inventoryOnly?:boolean;singlePageTotal?:number;daStrategy?:typeof DA_STRATEGY;cpvPrefix?:string;daScan?:string;daFallback?:boolean;metadataRawId?:number;backfill?:boolean;audit?:string}&Partial<NoticeDetailParams>;status?:string;priority:number;error?:string}
+export interface Task {id?:number;batch_id:string;key:string;partition:string;stream:Stream;kind:'da'|'list'|'detail'|'contracts'|'catalogue'|'da-detail'|'cpv-catalogue'|'ted-list'|'ted-package'|'ted-xml'|'da-award';params:{from?:string;to?:string;page:number;publicationNumber?:string;publicationDate?:string;tedScan?:string;ojs?:string;authorityId?:number;noticeId?:number;inventoryOnly?:boolean;singlePageTotal?:number;daStrategy?:typeof DA_STRATEGY;cpvPrefix?:string;daScan?:string;daFallback?:boolean;metadataRawId?:number;backfill?:boolean;audit?:string;awardScan?:string;awardCpv?:string}&Partial<NoticeDetailParams>;status?:string;priority:number;error?:string}
 /** Priority at or above this is background work: claimed only by enabled background lanes once ordinary work is empty. */
 export const BACKGROUND_PRIORITY=50;
 /** F27 record-level verification: contract pages fetched again and archived under their own
@@ -79,10 +80,11 @@ export function task(batch:string,stream:Stream,kind:Task['kind'],params:Task['p
  if(params.inventoryOnly&&(kind!=='list'||!['tenders','awards'].includes(stream)))throw Error('Inventory mode supports notice lists only');
  noticePageSize({kind,params});
  validateDaScope({stream,kind,params});
+ validateDaAwardScope({stream,kind,params});
  validateTedScope({stream,kind,params});
  validateContractsAudit({stream,kind,params});
  const identity=stream==='tenders'&&kind==='detail'?participationKey(params.noticeId!,params.noticeType):params.authorityId??params.noticeId??params.publicationNumber??params.ojs??'';
- const partition=[stream,kind,identity,params.from??'',params.to??''].join(':')+(kind==='detail'&&params.part&&params.part!=='root'?`:${params.part}:${params.lotId??''}`:'')+(params.inventoryOnly?':inventory':'')+(params.singlePageTotal===undefined?'':`:single:${params.singlePageTotal}`)+(params.daStrategy?`:cpv-day:${params.daScan}:${params.cpvPrefix??'all'}:${params.daFallback?'fallback':'national'}`:'')+(params.tedScan?`:scan:${params.tedScan}`:'')+(params.audit?`:audit:${params.audit}`:'');
+ const partition=[stream,kind,identity,params.from??'',params.to??''].join(':')+(kind==='detail'&&params.part&&params.part!=='root'?`:${params.part}:${params.lotId??''}`:'')+(params.inventoryOnly?':inventory':'')+(params.singlePageTotal===undefined?'':`:single:${params.singlePageTotal}`)+(params.daStrategy?`:cpv-day:${params.daScan}:${params.cpvPrefix??'all'}:${params.daFallback?'fallback':'national'}`:'')+(params.tedScan?`:scan:${params.tedScan}`:'')+(params.audit?`:audit:${params.audit}`:'')+(kind==='da-award'?`:award:${params.awardScan}:${params.awardCpv??'all'}${params.backfill?':backfill':''}`:'');
  return {batch_id:batch,key:`${partition}:${params.page}`,partition,stream,kind,params,priority};
 }
 const document=(stream:Stream,id:number,version:string,payload:unknown):ArchivableDocument=>({source:'elicitatie',externalId:`${stream==='tenders'?'tender':stream==='awards'?'award':'da'}:${id}`,endpointVersion:version,payload});
@@ -92,6 +94,7 @@ export function planResponse(t:Task,value:unknown,previous:PageResult[],batchEnd
  noticePageSize(t);
  validateContractsAudit(t);
  if(t.stream==='ted')return planTedTask(t,value,previous);
+ if(t.kind==='da-award')return planDaAward(t,value,previous);
  if(t.kind==='cpv-catalogue')return planCpvCatalogue(t,value,previous);
  if(t.kind==='da-detail')return t.params.backfill===true&&t.params.daStrategy===undefined?planDaDetailBackfill(t,value):planDaVerification(t,value);
  if(t.kind==='da'&&t.params.daStrategy===DA_STRATEGY)return planNationalDa(t,value);

@@ -12,6 +12,10 @@ import {
   listDirectAcquisitions,
 } from "../src/elicitatie/direct-acquisitions.js";
 import { searchCpvs } from "../src/elicitatie/cpv.js";
+import {
+  daAwardNoticeListBody,
+  listDaAwardNotices,
+} from "../src/elicitatie/da-award-notices.js";
 import { NOTICE_TYPE_IDS } from "../src/elicitatie/types.js";
 
 interface Seen {
@@ -160,6 +164,63 @@ describe("elicitatie clients", () => {
     expect(body["showOngoingDa"]).toBe(false);
     expect(body).not.toHaveProperty("publicationDateStart");
     expect(body).not.toHaveProperty("publicationDateEnd");
+  });
+
+  it("DA award-notice list posts the full filter with the list page as referer", async () => {
+    const { baseUrl, requests } = await startRecordingServer(() => ({
+      total: 3,
+      items: [{ noticeNo: "ADV1" }],
+      searchTooLong: false,
+    }));
+    const client = makeClient(baseUrl);
+
+    const result = await listDaAwardNotices(client, {
+      pageIndex: 1,
+      pageSize: 100,
+      publicationDateStart: "2026-12-16",
+      publicationDateEnd: "2026-12-16",
+      cpvCodeText: "33",
+    });
+
+    expect(requests[0]!.method).toBe("POST");
+    expect(requests[0]!.url).toBe(
+      "/api-pub/DaAwardNoticeCommon/GetDaAwardNoticeList/",
+    );
+    expect(requests[0]!.headers.referer).toBe(
+      "https://e-licitatie.ro/pub/da-award-notices/list/1",
+    );
+    expect(requests[0]!.headers["user-agent"]).toContain("seap-analytics");
+    expect(requests[0]!.body).toEqual({
+      pageIndex: 1,
+      pageSize: 100,
+      noticeNo: null,
+      contractObject: null,
+      sysNoticeStateId: null,
+      contractingAuthorityId: null,
+      supplierId: null,
+      cpvCodeId: null,
+      cpvCodeText: "33",
+      cpvCategoryId: null,
+      publicationDateStart: "2026-12-16",
+      publicationDateEnd: "2026-12-16",
+      awardedValueStart: null,
+      awardedValueEnd: null,
+      isOnline: null,
+      isEuFunded: null,
+      sysEuropeanFundId: null,
+    });
+    expect(requests[0]!.body).toEqual(
+      daAwardNoticeListBody({
+        pageIndex: 1,
+        pageSize: 100,
+        publicationDateStart: "2026-12-16",
+        publicationDateEnd: "2026-12-16",
+        cpvCodeText: "33",
+      }),
+    );
+    // Unknown item fields pass through.
+    expect(result.data.items[0]).toEqual({ noticeNo: "ADV1" });
+    expect(result.data.total).toBe(3);
   });
 
   it("passes searchTooLong through verbatim", async () => {

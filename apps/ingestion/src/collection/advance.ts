@@ -1,4 +1,5 @@
-import {DA_STRATEGY} from './da-partition.js';
+import {DA_RESCAN_DAYS,DA_STRATEGY} from './da-partition.js';
+import {daAwardTask} from './da-award.js';
 import {task} from './plan.js';
 import {insertTasks} from './runner.js';
 import {TED_OVERLAP_DAYS,tedPackageCandidates,tedPackageTask,tedReverifications,tedVerifyTask} from './ted.js';
@@ -57,12 +58,15 @@ export async function advanceRecovery(q:DbSql,{enable=false,now}:{enable?:boolea
   const [range]=await tx`select (${b.end_day}::date+1)::text start`;
   const from=String(range!.start);
   // Include catalogue-discovered authorities even if nightly core processing has not published them yet.
-  let da:{id:unknown}[]=[];
+  let da:{id:unknown}[]=[],daAward:{id:unknown}[]=[];
   if(b.da_strategy===DA_STRATEGY){
    // Revisit the trailing week: source values/states change without changing dates.
-   const days=await tx`select d::date::text unit_day from generate_series(least(${from}::date,greatest('2026-07-01'::date,${target}::date-6)),${target}::date,interval '1 day') d`;
+   const days=await tx`select d::date::text unit_day from generate_series(least(${from}::date,greatest('2026-07-01'::date,${target}::date-${DA_RESCAN_DAYS-1}::int)),${target}::date,interval '1 day') d`;
    const tasks=days.map(d=>task(String(b.id),'da','da',{from:String(d.unit_day),to:String(d.unit_day),daStrategy:DA_STRATEGY,daScan:target,page:0},10));
    await insertTasks(tx as unknown as DbSql,tasks);da=tasks.map(t=>({id:t.key}));
+   // The award notices of direct acquisitions (online and offline), raw list only: the same days, the same scan.
+   const awards=days.map(d=>daAwardTask(String(b.id),String(d.unit_day),target,10));
+   await insertTasks(tx as unknown as DbSql,awards);daAward=awards.map(t=>({id:t.key}));
    const [week]=await tx`select date_trunc('week',${target}::date)::date::text unit_day`;
    await insertTasks(tx as unknown as DbSql,[task(String(b.id),'catalogue','cpv-catalogue',{from:String(week!.unit_day),to:String(week!.unit_day),page:0},0)]);
   }else da=await tx`with authorities as (
@@ -78,9 +82,9 @@ export async function advanceRecovery(q:DbSql,{enable=false,now}:{enable?:boolea
   const catalogue=await tx`insert into app.collection_tasks(batch_id,key,partition,stream,kind,params,priority)
    values(${b.id},${`catalogue:catalogue::${from}:${target}:0`},${`catalogue:catalogue::${from}:${target}`},'catalogue','catalogue',${JSON.stringify({from,to:target,page:0})}::jsonb,10)
    on conflict(batch_id,key) do nothing returning id`;
-  const added=da.length+notices.length+catalogue.length+tedTasks;
+  const added=da.length+daAward.length+notices.length+catalogue.length+tedTasks;
   await tx`update app.collection_batches set seed_end_day=coalesce(seed_end_day,end_day),end_day=${target},follow_latest=true,status='collecting' where id=${b.id}`;
-  await tx`insert into app.collection_audit(actor_id,actor_name,action,before,after) values('system:recovery-scope','Colector','recovery-scope',${JSON.stringify({batchId:b.id,endDay:b.end_day,followLatest:b.follow_latest})}::jsonb,${JSON.stringify({batchId:b.id,from,endDay:target,followLatest:true,added,direct:da.length,noticeDays:notices.length,catalogue:catalogue.length})}::jsonb)`;
+  await tx`insert into app.collection_audit(actor_id,actor_name,action,before,after) values('system:recovery-scope','Colector','recovery-scope',${JSON.stringify({batchId:b.id,endDay:b.end_day,followLatest:b.follow_latest})}::jsonb,${JSON.stringify({batchId:b.id,from,endDay:target,followLatest:true,added,direct:da.length,directAwardNotices:daAward.length,noticeDays:notices.length,catalogue:catalogue.length})}::jsonb)`;
   return {batchId:b.id,from,endDay:target,added,...(tedTasks?{tedTasks}:{})};
  });
 }

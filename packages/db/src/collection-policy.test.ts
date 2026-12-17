@@ -26,6 +26,7 @@ it('admits exactly the two TED resources and never another host',()=>{
  for(const ojs of ['../x','2026200','202600000','2026002000'])expect(()=>tedDailyPackageUrl(ojs)).toThrow();
  expect(safeCollectionParameters({publicationDate:'2026-10-15',page:2,limit:100,query:'buyer-country="ROU"',publicationNumber:'506645-2026'})).toEqual({publicationDate:'2026-10-15',page:2,limit:100,publicationNumber:'506645-2026'});
  expect(safeCollectionParameters({ojs:'202600200'})).toEqual({ojs:'202600200'});
+ expect(safeCollectionParameters({pageIndex:0,pageSize:100,publicationDateStart:'2026-12-16',publicationDateEnd:'2026-12-16',cpvCodeText:'33',contractObject:'free text',isOnline:null})).toEqual({pageIndex:0,pageSize:100,publicationDateStart:'2026-12-16',publicationDateEnd:'2026-12-16',cpvCodeText:'33'});
  expect(safeCollectionParameters({publicationNumber:'x; drop',ojs:'2026/200'})).toEqual({});
 });
 
