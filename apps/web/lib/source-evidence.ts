@@ -38,8 +38,8 @@ export async function readRecordTitles(sql: DbSql, records: readonly Pick<DrillR
   const daIds = records.filter((r) => r.src === "da" && r.refId).map((r) => r.refId!);
   const contractIds = records.filter((r) => r.src === "contracts" && r.refId).map((r) => r.refId!);
   const titles = new Map<string, string>();
-  if (daIds.length) for (const row of await sql`select da.sicap_da_id::text id, raw.payload->>'directAcquisitionName' title
-    from core.direct_acquisitions da left join raw.raw_documents raw on raw.id = da.raw_id where da.sicap_da_id = any(${daIds}::bigint[])`)
+  if (daIds.length) for (const row of await sql`select da.sicap_da_id::text id, coalesce(nullif(btrim(da.contract_object), ''), raw.payload->>'directAcquisitionName') title
+    from core.direct_acquisitions da left join raw.raw_documents raw on raw.id = da.raw_id and da.award_notice_id is null where da.sicap_da_id = any(${daIds}::bigint[])`)
     if (row.title) titles.set(`da:${row.id}`, String(row.title));
   if (contractIds.length) for (const row of await sql`select ca_notice_contract_id::text id, title from core.contracts where ca_notice_contract_id = any(${contractIds}::bigint[])`)
     if (row.title) titles.set(`contracts:${row.id}`, String(row.title));

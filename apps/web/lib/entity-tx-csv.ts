@@ -27,6 +27,8 @@ export const ENTITY_CSV_MAX = 20_000;
  * The last column (owner, 26 November 2026): „eroare_probabila” on a contract held out of the totals by the value
  * review, so that a sum over the file can leave it out as the site's totals do; empty on every other row.
  * After it (owner, 3 December 2026): „da” on a direct purchase of goods written as packages, without products or prices.
+ * „tip” (owner, 17 December 2026): „achizitie_directa_offline” for a direct acquisition made outside the catalogue, known
+ * from its award notice; its „data” is the notice's publication day.
  */
 export const ENTITY_CSV_HEADER = "data,tip,partener,id_partener,cod_cpv,domeniu_cpv,titlu,valoare_ron,numar_castigatori,alti_castigatori,id_alti_castigatori,parte_egala_estimata_ron,semnale,numar,link_seap,link_site,in_afara_totalurilor,pachet_fara_detalii";
 
@@ -39,7 +41,9 @@ export function entityTxCsv(rows: readonly DaTx[], origin: string): string {
     // The record's value: the whole contract's where the row is one winner's share of it.
     const value = t.src === "contract" ? t.contractValueFullExact ?? t.contractValueFull ?? t.closingValueExact ?? t.closingValue ?? "" : t.closingValueExact ?? t.closingValue ?? "";
     return [
-      evidenceCsvText(t.finalizationDate?.slice(0, 10) ?? ""), t.src === "da" ? "achizitie_directa" : "contract",
+      // An offline acquisition (an award notice outside the catalogue; its key is negative, migration 0128): its date is
+      // the notice's publication, its number the notice's.
+      evidenceCsvText(t.finalizationDate?.slice(0, 10) ?? ""), t.src === "da" ? t.sicapDaId.startsWith("-") ? "achizitie_directa_offline" : "achizitie_directa" : "contract",
       evidenceCsvText(t.partnerName), evidenceCsvText(t.partnerId), evidenceCsvText(t.cpvCode), evidenceCsvText(t.cpvName),
       evidenceCsvText(t.title ?? ""), value, t.nWinners ?? "",
       evidenceCsvText(joint ? t.coWinners.map((m) => m.name).join("; ") : ""), evidenceCsvText(joint ? t.coWinners.map((m) => m.id).join("; ") : ""),

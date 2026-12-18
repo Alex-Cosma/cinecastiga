@@ -1,4 +1,4 @@
-import { calloffCeilingScale, scaledCalloffValue, withoutNestedLoops, contractReportable, contractDatePlausible, cuiCorroborated, refreshCuiCorroborations } from '@seap/db';
+import { countedDa, daActivityDate, calloffCeilingScale, scaledCalloffValue, withoutNestedLoops, contractReportable, contractDatePlausible, cuiCorroborated, refreshCuiCorroborations } from '@seap/db';
 import { buildContractsOutsideTotals, contractRonValue, canonicalContract, assertContractIdentityQuality, assertContractExclusionsQuality, CONTRACT_VALUE_CAP_RON, buildContractValueReview, buildNoticeFrameworks, contractValueAdmitted, contractValueHeld, winnerIsSupplier, ensureTransactionMartIndexes, SEAT_ABROAD_LABEL, SEAT_UNKNOWN_LABEL } from "@seap/db";
 import type { DbSql, SnapshotHashCache } from "@seap/db";
 import { applyFirmRegistry, type FirmRegistryReport } from "./firm-registry.js";
@@ -238,10 +238,10 @@ export async function runMarts(
       select da.authority_entity_id authority_id,
              nullif(da.supplier_entity_id, da.authority_entity_id) supplier_id,
              'da'::text src, da.id record_id, da.closing_value ron_full,
-             da.closing_value ron_split, da.finalization_date activity_date,
+             da.closing_value ron_split, ${daActivityDate(q)} activity_date,
              null::numeric joint_part, null::numeric joint_full
       from core.direct_acquisitions da
-      where da.state = 'Oferta acceptata'
+      where ${countedDa(q)}
         and da.closing_value > 0 and da.closing_value <= ${daBound}
       union all
       select auth, winner, 'award', contract_id, share, share, dt,
@@ -262,10 +262,10 @@ export async function runMarts(
                case when ron_contract_value <= ${awBound} then ron_contract_value end
           from core.awards
         union all
-        select 'da', extract(year from finalization_date)::int,
+        select 'da', extract(year from ${daActivityDate(q)})::int,
                case when closing_value <= ${daBound} then closing_value end
-          from core.direct_acquisitions
-          where state = 'Oferta acceptata' and closing_value > 0 and closing_value <= ${daBound}
+          from core.direct_acquisitions da
+          where ${countedDa(q)} and closing_value > 0 and closing_value <= ${daBound}
       ) s
       group by grouping sets ((kind, y), (kind))
     `;
@@ -283,8 +283,8 @@ export async function runMarts(
         union all
         select 'da', acquisition_type,
                case when closing_value <= ${daBound} then closing_value end
-          from core.direct_acquisitions
-          where state = 'Oferta acceptata' and closing_value > 0 and closing_value <= ${daBound}
+          from core.direct_acquisitions da
+          where ${countedDa(q)} and closing_value > 0 and closing_value <= ${daBound}
       )
       select 'all', atype, count(*)::int, sum(val) from s group by atype
       union all
@@ -304,8 +304,8 @@ export async function runMarts(
         union all
         select left(cpv_code, 2), 'da',
                case when closing_value <= ${daBound} then closing_value end
-          from core.direct_acquisitions
-          where state = 'Oferta acceptata' and cpv_code is not null
+          from core.direct_acquisitions da
+          where ${countedDa(q)} and cpv_code is not null
             and closing_value > 0 and closing_value <= ${daBound}
       ),
       agg as (

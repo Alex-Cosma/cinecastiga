@@ -309,6 +309,8 @@ export default function TxTable({
                   {t.src === "da" && t.title && <span className="tx-title" title={t.title}>{t.title}</span>}
                   {/* Goods written as packages (owner, 3 December 2026): a description of the row, not a signal. */}
                   {t.package && <Term tip hold="box" id="pachet-fara-detalii" className="package-tag sm">pachet</Term>}
+                  {/* Outside the catalogue (owner, 17 December 2026): known from its award notice; its key is negative. */}
+                  {t.src === "da" && t.sicapDaId.startsWith("-") && <Term tip hold="box" id="achizitie-offline" className="package-tag sm">offline</Term>}
                 </td>
                 {/* Struck through only when the value stays out of the totals (zero, or over 2 million lei); a suspect value that still counts is not. */}
                 <td className={`num c-val${t.valueSuspect ? " val-suspect" : ""}${t.valueSuspect && !(value != null && value > 0 && value <= 2000000) ? " val-out" : ""}`}>

@@ -353,6 +353,11 @@ export const GLOSSARY = {
     title: "Pachet fără detalii",
     text: "Instituția a trecut în SEAP un singur „pachet”. Nu se vede ce produse conține și la ce preț. Lista se poate cere instituției, prin Legea 544/2001.",
   },
+  // Owner, 17 December 2026: direct acquisitions outside the catalogue, from their award notices (migration 0128).
+  "achizitie-offline": {
+    title: "Achiziție directă offline",
+    text: "Făcută în afara catalogului electronic SEAP; instituția a publicat doar anunțul de atribuire. Intră în totaluri. Fără listă de produse și fără semnale.",
+  },
   "inregistrari-consortiu": {
     title: "Mai mulți câștigători",
     text: "Un contract cu mai mulți câștigători are câte o înregistrare pentru fiecare dintre ei. De aceea înregistrările pot fi mai multe decât contractele.",

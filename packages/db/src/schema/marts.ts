@@ -426,6 +426,9 @@ export const daTransactions = martsSchema.table(
     /** „Pachet fără detalii” (owner, 3 December 2026; src/opaque-packages.ts): goods bought as packages, whose
      *  products and prices the record does not show. A description, not a signal; the value counts as any other. */
     package: boolean("package").notNull().default(false),
+    /** An offline direct acquisition (award notice outside the catalogue, migration 0128): its SEAP notice id, and
+     *  sicap_da_id is its negative. NULL for a catalogue record. */
+    awardNoticeId: bigint("award_notice_id", { mode: "bigint" }),
   },
   (t) => [
     index("da_tx_authority_idx").on(t.authorityId, t.finalizationDate),

@@ -45,6 +45,13 @@ describe("the entity table's CSV", () => {
     expect(packaged!.endsWith('"https://cinecastiga.ro/achizitii/114737259",,da')).toBe(true);
     expect(plain!.endsWith('"https://cinecastiga.ro/achizitii/114737259",,')).toBe(true);
   });
+  it("types an offline acquisition and links its award notice (owner, 17 December 2026)", () => {
+    const csv = entityTxCsv([row({ sicapDaId: "-101718070", daCode: "DAN1" })], "https://cinecastiga.ro");
+    const [, line] = csv.trim().split("\r\n");
+    expect(line).toContain(",achizitie_directa_offline,");
+    expect(line).toContain('"https://e-licitatie.ro/pub/direct-acquisition/award-notice/view/101718070","https://cinecastiga.ro/achizitii/-101718070"');
+  });
+
   it("names the file, and says when it was cut", () => {
     expect(entityCsvName("2146445", 120, 120)).toBe("inregistrari-2146445.csv");
     expect(entityCsvName("2146445", 20000, 31234)).toBe("inregistrari-2146445-primele-20000-din-31234.csv");

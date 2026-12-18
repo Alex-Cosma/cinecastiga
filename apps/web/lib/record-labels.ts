@@ -53,6 +53,8 @@ const DA_STATES: Record<string, [string, DaStateKind]> = {
   "conditii refuzate": ["Condiții refuzate", "refused"],
   "oferta neacceptata in termen": ["Ofertă neacceptată în termen", "unaccepted"],
   "conditii neacceptate la termen": ["Condiții neacceptate la termen", "unaccepted"],
+  // The state of an award notice (an offline acquisition, owner 17 December 2026): the award is made and published.
+  "publicat": ["Anunț de atribuire publicat", "accepted"],
 };
 /** A direct acquisition's state in Romanian and what it means: only an accepted offer is a purchase. */
 export function daState(raw: string | null | undefined): { label: string; kind: DaStateKind } {

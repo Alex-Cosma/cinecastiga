@@ -3,18 +3,18 @@ import {cpvChildren,isCataloguePrefix} from './da-partition.js';
 import {PageTotalChangedError,task,type PageResult,type Task,type TaskPlan} from './plan.js';
 
 /*
- * Award notices of direct acquisitions (SEAP's "anunțuri de atribuire" list, DaAwardNoticeCommon), stage 1: the raw
- * list only. A task lists one publication day, online and offline together, pages through the answer and archives
- * every answer whole, with the exact request body, under `da-award-list:<day>:<cpv prefix|all>:<page>`
- * (endpoint version DA_AWARD_VERSION). The item shape is unknown: nothing reads these documents yet (no normalizer,
- * no mart; normalize selects by exact endpoint version), and the task plans no detail requests.
+ * Award notices of direct acquisitions (SEAP's "anunțuri de atribuire" list, DaAwardNoticeCommon). A task lists one
+ * publication day, online and offline together, pages through the answer and archives every answer whole, with the
+ * exact request body, under `da-award-list:<day>:<cpv prefix|all>:<page>` (endpoint version DA_AWARD_VERSION). A
+ * second task per day (`awardOnline`) lists only the notices SEAP marks as from the catalogue (isOnline), archived under
+ * `da-award-list:<day>:online:<cpv prefix|all>:<page>`: the normalizer keeps those out of the totals, where the
+ * catalogue's own record is counted (normalize/da-award-notices.ts). No task plans detail requests.
  *
  * When SEAP says the day is too long (searchTooLong, or a total at the window), the day is split by CPV prefix with
  * the DA list's catalogue partition: the source filter is a substring match, so each child is a superset of the codes
- * it leads and the children together cover the day. Answers of different prefixes overlap; stage 2 must deduplicate
- * by the notice's own id.
- */
-export const DA_AWARD_VERSION='da-award-list:v1';
+ * it leads and the children together cover the day. Answers of different prefixes overlap; the normalizer
+ * deduplicates by the notice's own id.
+ */export const DA_AWARD_VERSION='da-award-list:v1';
 /** The largest page size the portal's own list page offers. */
 export const DA_AWARD_PAGE_SIZE=100;
 /** A total at or above this is treated like searchTooLong: the result window may be cut. */
@@ -25,25 +25,28 @@ export const isDay=(s:unknown):s is string=>typeof s==='string'&&DAY.test(s)&&ne
 
 export function validateDaAwardScope({stream,kind,params:p}:Pick<Task,'stream'|'kind'|'params'>){
  if(kind!=='da-award'){
-  if(p.awardScan!==undefined||p.awardCpv!==undefined)throw Error('Filtrele listei de anunțuri de atribuire AD aparțin doar acelei liste.');
+  if(p.awardScan!==undefined||p.awardCpv!==undefined||p.awardOnline!==undefined)throw Error('Filtrele listei de anunțuri de atribuire AD aparțin doar acelei liste.');
   return;
  }
  if(stream!=='da'||!isDay(p.from)||p.from!==p.to||!isDay(p.awardScan)||!Number.isSafeInteger(p.page)||p.page<0)throw Error('Fereastra anunțurilor de atribuire AD trebuie să fie o singură zi.');
  if(p.daStrategy!==undefined||p.cpvPrefix!==undefined||p.daScan!==undefined||p.daFallback!==undefined||p.authorityId!==undefined||p.noticeId!==undefined||p.singlePageTotal!==undefined||p.inventoryOnly!==undefined||p.audit!==undefined||(p.backfill!==undefined&&p.backfill!==true))throw Error('Fereastra anunțurilor de atribuire AD nu primește alte filtre.');
  if(p.awardCpv!==undefined&&!isCataloguePrefix(p.awardCpv))throw Error('Filtrul CPV nu aparține nomenclatorului verificat.');
+ if(p.awardOnline!==undefined&&p.awardOnline!==true)throw Error('Filtrul anunțurilor din catalog are o valoare nevalidă.');
 }
 
-/** One publication day; `scan` is the day the scan was planned, so each nightly or backfill scan has its own tasks. */
-export function daAwardTask(batch:string,day:string,scan:string,priority:number,{backfill=false}:{backfill?:boolean}={}):Task{
- return task(batch,'da','da-award',{from:day,to:day,awardScan:scan,page:0,...(backfill?{backfill:true}:{})},priority);
+/** One publication day; `scan` is the day the scan was planned, so each nightly or backfill scan has its own tasks.
+ * `online` lists only the notices SEAP marks as coming from the catalogue (isOnline): the normalizer uses their ids to
+ * keep those notices out of the totals, where the catalogue's own record is already counted. */
+export function daAwardTask(batch:string,day:string,scan:string,priority:number,{backfill=false,online=false}:{backfill?:boolean;online?:boolean}={}):Task{
+ return task(batch,'da','da-award',{from:day,to:day,awardScan:scan,page:0,...(online?{awardOnline:true as const}:{}),...(backfill?{backfill:true}:{})},priority);
 }
 
 export function daAwardFilter(t:Pick<Task,'params'>):DaAwardNoticeListFilter{
  const p=t.params;
- return {pageIndex:p.page,pageSize:DA_AWARD_PAGE_SIZE,publicationDateStart:p.from!,publicationDateEnd:p.to!,...(p.awardCpv?{cpvCodeText:p.awardCpv}:{})};
+ return {pageIndex:p.page,pageSize:DA_AWARD_PAGE_SIZE,publicationDateStart:p.from!,publicationDateEnd:p.to!,...(p.awardCpv?{cpvCodeText:p.awardCpv}:{}),...(p.awardOnline?{isOnline:true}:{})};
 }
 
-export const daAwardArchiveKey=(t:Pick<Task,'params'>)=>`da-award-list:${t.params.from}:${t.params.awardCpv??'all'}:${t.params.page}`;
+export const daAwardArchiveKey=(t:Pick<Task,'params'>)=>`da-award-list:${t.params.from}:${t.params.awardOnline?'online:':''}${t.params.awardCpv??'all'}:${t.params.page}`;
 
 /** The leading code of a row's `cpvCode` text, when the row has one in the DA list's form ("33690000-3 - …"). */
 const leadingCode=(row:Record<string,unknown>)=>typeof row.cpvCode==='string'&&/^\d{8}/.test(row.cpvCode)?row.cpvCode.slice(0,8):undefined;

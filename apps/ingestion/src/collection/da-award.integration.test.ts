@@ -106,14 +106,17 @@ describe.skipIf(!url)('award notices of direct acquisitions, raw list (isolated 
   const r=await advanceRecovery(q,{now});
   expect(r).toMatchObject({endDay:'2026-12-16'});
   const da=await q`select params->>'from' d from app.collection_tasks where kind='da' order by 1`;
-  const awards=await q`select params,priority from app.collection_tasks where kind='da-award' order by params->>'from'`;
+  const awards=await q`select params,priority from app.collection_tasks where kind='da-award' and params->'awardOnline' is null order by params->>'from'`;
+  const online=await q`select params,priority from app.collection_tasks where kind='da-award' and params->>'awardOnline'='true' order by params->>'from'`;
   expect(da.map(x=>x.d)).toEqual(['2026-12-10','2026-12-11','2026-12-12','2026-12-13','2026-12-14','2026-12-15','2026-12-16']);
+  // Each day twice: every notice, and the ones SEAP marks as from the catalogue.
   expect(awards.map(x=>x.params.from)).toEqual(da.map(x=>x.d));
-  expect(awards.every(x=>x.params.to===x.params.from&&x.params.awardScan==='2026-12-16'&&x.params.page===0&&x.priority===10)).toBe(true);
+  expect(online.map(x=>x.params.from)).toEqual(da.map(x=>x.d));
+  expect([...awards,...online].every(x=>x.params.to===x.params.from&&x.params.awardScan==='2026-12-16'&&x.params.page===0&&x.priority===10)).toBe(true);
   const [audit]=await q`select after from app.collection_audit where action='recovery-scope' order by id desc limit 1`;
-  expect(audit!.after.directAwardNotices).toBe(7);
+  expect(audit!.after.directAwardNotices).toBe(14);
   expect((await advanceRecovery(q,{now}))!.added).toBe(0);
-  expect((await q`select count(*)::int n from app.collection_tasks where kind='da-award'`)[0]!.n).toBe(7);
+  expect((await q`select count(*)::int n from app.collection_tasks where kind='da-award'`)[0]!.n).toBe(14);
  });
 
  it('does not count award-notice work in the DA coverage of a day',async()=>{
@@ -128,17 +131,30 @@ describe.skipIf(!url)('award notices of direct acquisitions, raw list (isolated 
   await expect(enqueueDaAwardBackfill(q,{from:'2026-12-10',to:'2026-12-17',now})).rejects.toThrow('closed days');
   await expect(enqueueDaAwardBackfill(q,{from:'2026-12-05',to:'2026-12-01',now})).rejects.toThrow('from ≤ to');
   const r=await enqueueDaAwardBackfill(q,{from:'2026-12-01',to:'2026-12-05',actor:'fixture',now});
-  expect(r).toMatchObject({batchId:'fixture',days:5,queued:5,alreadyQueued:0,scan:'2026-12-17',priority:DA_AWARD_BACKFILL_PRIORITY});
+  expect(r).toMatchObject({batchId:'fixture',lists:'both',days:5,queued:10,alreadyQueued:0,scan:'2026-12-17',priority:DA_AWARD_BACKFILL_PRIORITY});
   expect((await enqueueDaAwardBackfill(q,{from:'2026-12-01',to:'2026-12-05',now})).queued).toBe(0);
+  expect((await enqueueDaAwardBackfill(q,{from:'2026-12-01',to:'2026-12-05',now,lists:'online'})).queued).toBe(0);
   const rows=await q`select params,priority from app.collection_tasks order by id`;
-  expect(rows.map(x=>x.params.from)).toEqual(['2026-12-05','2026-12-04','2026-12-03','2026-12-02','2026-12-01']);
+  expect(rows.map(x=>`${x.params.from}${x.params.awardOnline?':online':''}`)).toEqual(['2026-12-05','2026-12-05:online','2026-12-04','2026-12-04:online',
+   '2026-12-03','2026-12-03:online','2026-12-02','2026-12-02:online','2026-12-01','2026-12-01:online']);
   expect(rows.every(x=>x.priority===DA_AWARD_BACKFILL_PRIORITY&&x.params.backfill===true&&x.params.awardScan==='2026-12-17')).toBe(true);
-  expect((await q`select count(*)::int n from app.collection_audit where action='da-award-backfill'`)[0]!.n).toBe(2);
+  expect((await q`select count(*)::int n from app.collection_audit where action='da-award-backfill'`)[0]!.n).toBe(3);
   // Background lanes off: nothing is claimed.
   expect(await recoveryStep(q,async()=>{throw Error('Must not reach source');})).toBe(false);
-  expect((await q`select count(*)::int n from app.collection_tasks where status='pending'`)[0]!.n).toBe(5);
+  expect((await q`select count(*)::int n from app.collection_tasks where status='pending'`)[0]!.n).toBe(10);
   await q`update app.collection_control set background_lanes=1`;
-  expect(await recoveryStep(q,async t=>{expect(t.params.from).toBe('2026-12-05');return {total:0,items:[]};},'0')).toBe(true);
-  expect((await q`select count(*)::int n from raw.raw_documents where external_id='da-award-list:2026-12-05:all:0'`)[0]!.n).toBe(1);
+  const seen:string[]=[];
+  for(let i=0;i<2;i++)expect(await recoveryStep(q,async t=>{expect(t.params.from).toBe('2026-12-05');seen.push(t.params.awardOnline?'online':'all');return {total:0,items:[]};},'0')).toBe(true);
+  expect(seen.sort()).toEqual(['all','online']);
+  const docs=await q`select external_id,payload->'request'->'isOnline' online from raw.raw_documents where external_id like 'da-award-list:2026-12-05:%' order by 1`;
+  expect(docs.map(d=>[d.external_id,d.online])).toEqual([['da-award-list:2026-12-05:all:0',null],['da-award-list:2026-12-05:online:all:0',true]]);
+ });
+
+ it('queues only the catalogue-notice lists of past days on request',async()=>{
+  const now=new Date('2026-12-17T12:00:00Z');
+  const r=await enqueueDaAwardBackfill(q,{from:'2026-12-01',to:'2026-12-02',now,lists:'online'});
+  expect(r).toMatchObject({lists:'online',days:2,queued:2,alreadyQueued:0});
+  const rows=await q`select params from app.collection_tasks order by id`;
+  expect(rows.map(x=>[x.params.from,x.params.awardOnline,x.params.backfill])).toEqual([['2026-12-02',true,true],['2026-12-01',true,true]]);
  });
 });

@@ -5,6 +5,7 @@ import {
   bigserial,
   boolean,
   check,
+  date,
   index,
   integer,
   jsonb,
@@ -385,15 +386,32 @@ export const directAcquisitions = coreSchema.table(
     publicationDate: timestamp("publication_date", { withTimezone: true }),
     finalizationDate: timestamp("finalization_date", { withTimezone: true }),
     state: text("state"),
+    /** SEAP daAwardNoticeId of an award notice (da-award-list:v1, migration 0128); NULL for a catalogue record. For a
+     * notice, sicap_da_id = -award_notice_id and state is the notice's own ('Publicat'). */
+    awardNoticeId: bigint("award_notice_id", { mode: "bigint" }),
+    /** Award notices only: the notice's object (contractObject), as published. */
+    contractObject: text("contract_object"),
+    /** Award notices only: sicap_da_id of an accepted catalogue record of the same authority, supplier and value
+     * finished between 60 days before and 5 days after the notice; such a notice stays out of totals. */
+    catalogTwinDaId: bigint("catalog_twin_da_id", { mode: "bigint" }),
   },
   (t) => [
     uniqueIndex("direct_acquisitions_sicap_da_id_uq").on(t.sicapDaId),
+    uniqueIndex("direct_acquisitions_award_notice_uq").on(t.awardNoticeId).where(sql`award_notice_id is not null`),
     index("direct_acquisitions_authority_idx").on(t.authorityEntityId),
     index("direct_acquisitions_supplier_idx").on(t.supplierEntityId),
     index("direct_acquisitions_cpv_idx").on(t.cpvCode),
     index("direct_acquisitions_finalization_idx").on(t.finalizationDate),
   ],
 );
+
+/** Award notice ids SEAP lists under its filter for notices of catalogue acquisitions (isOnline, migration 0128):
+ * such a notice stays out of totals, where the catalogue record is counted. */
+export const daAwardOnline = coreSchema.table("da_award_online", {
+  noticeId: bigint("notice_id", { mode: "bigint" }).primaryKey(),
+  rawId: bigint("raw_id", { mode: "bigint" }).notNull(),
+  publicationDay: date("publication_day"),
+});
 
 /** DA line items — where the non-standard units live (DEC-002). */
 export const daItems = coreSchema.table(

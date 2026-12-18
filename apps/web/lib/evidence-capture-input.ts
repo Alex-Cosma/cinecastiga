@@ -12,7 +12,9 @@ export function validateCaptureRequest(kind: unknown, refId: unknown, spec: unkn
   if (!EVIDENCE_KINDS.includes(kind as EvidenceKind)) return { error: "Tip de probă invalid." };
   const k = kind as EvidenceKind;
   if (k === "monitoring") return { error: "Adaugă o actualizare nouă din Urmăriri. Versiunile unei modificări rămân neschimbate." };
-  if (k !== "query" && k !== "note" && (typeof refId !== "string" || (k === "person" ? !refId.trim() || refId.length > 256 : !/^[1-9]\d{0,17}$/.test(refId))))
+  if (k !== "query" && k !== "note" && (typeof refId !== "string" || (k === "person" ? !refId.trim() || refId.length > 256
+    // A direct acquisition outside the catalogue is keyed by its award notice's id, negated (migration 0128).
+    : k === "da" ? !/^-?[1-9]\d{0,17}$/.test(refId) : !/^[1-9]\d{0,17}$/.test(refId))))
     return { error: "Identificator de sursă invalid." };
   const input = object(snapshot) ?? {};
   const local = object(input.evidenceOptions) ?? {};

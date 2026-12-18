@@ -41,8 +41,9 @@ try{
  else if(args[0]==='backfill-da-awards'){
   // Award notices of direct acquisitions, raw list per publication day, as background work. No source traffic here.
   const fromArg=args.find(a=>a.startsWith('--from=')),toArg=args.find(a=>a.startsWith('--to='));
-  if(!fromArg||!toArg||args.length!==3)throw Error('Usage: collection backfill-da-awards --from=YYYY-MM-DD --to=YYYY-MM-DD');
-  console.log(JSON.stringify({...await enqueueDaAwardBackfill(q,{from:fromArg.split('=')[1]!,to:toArg.split('=')[1]!,actor:process.env['SEAP_OPERATOR']||'operator'}),networkRequests:0}));
+  const onlineOnly=args.includes('--online-only');
+  if(!fromArg||!toArg||args.length!==(onlineOnly?4:3))throw Error('Usage: collection backfill-da-awards --from=YYYY-MM-DD --to=YYYY-MM-DD [--online-only]');
+  console.log(JSON.stringify({...await enqueueDaAwardBackfill(q,{from:fromArg.split('=')[1]!,to:toArg.split('=')[1]!,actor:process.env['SEAP_OPERATOR']||'operator',lists:onlineOnly?'online':'both'}),networkRequests:0}));
  }
  else if(args[0]==='background-lanes'){
   if(args.length!==2||!/^\d{1,2}$/.test(args[1]!)||Number(args[1])>SEAP_MAX_IN_FLIGHT)throw Error(`Usage: collection background-lanes <0..${SEAP_MAX_IN_FLIGHT}>`);

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getAcquisitionContext, getAcquisitionDetail } from "@/lib/acquisition-detail";
 import { countWords } from "@/lib/ask/answer-text";
-import { daUrl } from "@/lib/elicitatie";
+import { daAwardUrl, daUrl } from "@/lib/elicitatie";
 import { formatExactDecimal, formatCalendarDate, formatInt, formatRon, cleanName, countyLabel } from "@/lib/format";
 import { titleName } from "../../../lib/tidy-name";
 import { daState, durationLabel } from "@/lib/record-labels";
@@ -84,15 +84,25 @@ export default async function Acquisition({ params }: { params: Promise<{ id: st
   const authority = d.authorityId ? <EntityName id={d.authorityId} role="authority">{cleanName(d.authority)}</EntityName> : <span>{d.authority ? titleName(d.authority) : "Instituție neprecizată"}</span>;
   const supplier = d.supplierId ? <EntityName id={d.supplierId} role="supplier">{cleanName(d.supplier)}</EntityName> : <span>{d.supplier ? titleName(d.supplier) : "furnizor neprecizat"}</span>;
   const sameParty = x.supplierIsAuthority || (!!d.supplierId && d.supplierId === d.authorityId);
+  // An offline acquisition (owner, 17 December 2026): an award notice outside the electronic catalogue. Its own fields
+  // only: no finalization date, no estimate, no products, no signal. Its SEAP page is the notice's.
+  const offline = d.awardNoticeId != null;
+  const seapHref = offline ? daAwardUrl(d.awardNoticeId!) : daUrl(id);
+  const day = offline ? d.publishedAt : d.finalizedAt;
   const closing = d.value == null ? null : Number(d.value);
   const duration = durationLabel(d.publishedAt, d.finalizedAt);
   // A missing title is said once, in the identity line, when the page names it after its products or its category.
-  const missing = [!d.title && !namedByProducts && !d.cpvName && "titlu", !d.cpvName && !d.cpvCode && "categorie CPV", !d.publishedAt && "data publicării", !d.finalizedAt && "data finalizării", d.estimate == null && "valoare estimată"].filter((f): f is string => !!f);
+  // A notice has no finalization date or estimate by its form: not said missing.
+  const missing = [!d.title && !namedByProducts && !d.cpvName && "titlu", !d.cpvName && !d.cpvCode && "categorie CPV", !d.publishedAt && "data publicării", !offline && !d.finalizedAt && "data finalizării", !offline && d.estimate == null && "valoare estimată"].filter((f): f is string => !!f);
 
   // Why it stays out of the totals opens from a mark (owner, 17 November 2026: less small print); the fact stays.
   const outWhy = closing != null && closing > 2_000_000 ? "Peste 2 milioane lei, limita de plauzibilitate a site-ului." : closing != null && closing <= 0 ? "Valoare zero." : null;
+  // A notice that repeats a catalogue acquisition: the catalogue's record is the one counted.
+  const repeat = d.repeatOf == null ? null : d.repeatOf === "online"
+    ? <>Nu intră în totaluri <InfoMark title="Motivul" text="SEAP o arată printre anunțurile achizițiilor din catalog; achiziția din catalog e cea numărată." /></>
+    : <>Nu intră în totaluri: repetă <Link href={`/achizitii/${d.repeatOf}`} prefetch={false}>achiziția din catalog</Link>, numărată o dată.</>;
   const notes = [
-    !purchase || x.counted || sameParty ? null : outWhy ? <>Nu intră în totaluri <InfoMark title="Motivul" text={outWhy} /></> : "Nu intră în totaluri.",
+    repeat ?? (!purchase || x.counted || sameParty ? null : outWhy ? <>Nu intră în totaluri <InfoMark title="Motivul" text={outWhy} /></> : "Nu intră în totaluri."),
     x.valueSuspect === true && purchase && "Valoare de verificat: diferă mult de estimare.",
     // The method page is Complet only (owner, 18 November 2026): its link goes, the note stays.
     sameParty && (purchase ? <>Furnizorul înregistrat este chiar instituția: neconcordanță în sursă. Rămâne în totalul instituției, nu la furnizori. <Link href="/metodologie#totaluri" data-only="complet">Cum se formează totalurile</Link></> : "Ofertantul înregistrat este chiar instituția: neconcordanță în sursă."),
@@ -122,20 +132,21 @@ export default async function Acquisition({ params }: { params: Promise<{ id: st
       // in the totals. Never a line under it: the head must not grow (owner, 10 December 2026).
       value={{ amount: d.value == null ? <span className="record-amount-words is-quiet">Valoare neprecizată</span>
         : purchase && closing != null && closing <= 2_000_000
-          ? <RecordReal value={d.value} date={d.finalizedAt} seap={amount(d.value)} shown={leiRounded(d.value) ?? ""} exact={leiExact(d.value)} />
+          ? <RecordReal value={d.value} date={day} seap={amount(d.value)} shown={leiRounded(d.value) ?? ""} exact={leiExact(d.value)} />
           : amount(d.value),
         // "nu e plată" once on the page, beside the figure (UX audit Z7-08, Z7-09).
-        label: purchase ? <>Valoare de închidere{d.value != null && <> <span className="record-not-paid">· nu e plată</span></>} <Term tip id="valoare-inregistrata" /></> : "Valoarea ofertei", notes }}
-      meta={[<span className="record-kind" key="k">Achiziție directă</span>,
+        label: purchase ? <>{offline ? "Valoarea atribuită" : "Valoare de închidere"}{d.value != null && <> <span className="record-not-paid">· nu e plată</span></>} <Term tip id="valoare-inregistrata" /></> : "Valoarea ofertei", notes }}
+      // A notice that repeats a catalogue acquisition is not an offline one: it is that acquisition's notice.
+      meta={[<span className="record-kind" key="k">{offline && d.repeatOf != null ? "Anunț de atribuire" : "Achiziție directă"}{offline && d.repeatOf == null && <> offline <Term tip id="achizitie-offline" /></>}</span>,
         namedByProducts ? <span key="t">fără titlu în SEAP <Term tip title="Fără titlu în SEAP" text="Titlul lipsește în SEAP; numim achiziția după primele ei produse, cu cuvintele instituției. Categoria CPV e în Datele achiziției." /></span>
           : !d.title && d.cpvName && <span key="t">titlu din categoria CPV <Term tip id="titlu-cpv" /></span>,
         // An accepted offer is the default state (a refused one has its own row); the code is in Sources (Z7-07, Z7-29).
         // Goods written as packages (owner, 3 December 2026): said beside the kind, explained on a tap. Not a signal.
         x.package && <span key="p"><Term tip hold="box" id="pachet-fara-detalii" className="package-tag">Pachet fără detalii</Term></span>,
-        d.finalizedAt ? `Finalizată ${formatCalendarDate(d.finalizedAt)}` : d.publishedAt ? `Publicată ${formatCalendarDate(d.publishedAt)}` : null,
+        !offline && d.finalizedAt ? `Finalizată ${formatCalendarDate(d.finalizedAt)}` : d.publishedAt ? `Publicată ${formatCalendarDate(d.publishedAt)}` : null,
         purchase && state.kind !== "accepted" ? state.label : null]}
       actions={<>
-        <a className="record-seap" href={daUrl(id)} target="_blank" rel="noopener noreferrer">Verifică în SEAP <span aria-hidden="true">↗</span><span className="sr-only"> (filă nouă)</span></a>
+        <a className="record-seap" href={seapHref} target="_blank" rel="noopener noreferrer">Verifică în SEAP <span aria-hidden="true">↗</span><span className="sr-only"> (filă nouă)</span></a>
         <ClipButton kind="da" refId={id} label={title} />
       </>}
     />
@@ -146,15 +157,16 @@ export default async function Acquisition({ params }: { params: Promise<{ id: st
     <RecordSection id="date" title="Datele achiziției" only={d.publishedAt || d.finalizedAt ? "complet" : undefined}>
       <Facts facts={[
         d.estimate != null && { label: "Valoare estimată", value: amount(d.estimate), only: "complet" },
-        (d.publishedAt || d.finalizedAt) && { label: "Publicată → finalizată (ora României)", value: <>{d.publishedAt ? formatCalendarDate(d.publishedAt, true) : "—"} → {d.finalizedAt ? formatCalendarDate(d.finalizedAt, true) : "—"}{duration && <small>în {duration}</small>}</>, only: "complet" },
+        offline && d.publishedAt && { label: "Anunț publicat (ora României)", value: formatCalendarDate(d.publishedAt, true), only: "complet" },
+        !offline && (d.publishedAt || d.finalizedAt) && { label: "Publicată → finalizată (ora României)", value: <>{d.publishedAt ? formatCalendarDate(d.publishedAt, true) : "—"} → {d.finalizedAt ? formatCalendarDate(d.finalizedAt, true) : "—"}{duration && <small>în {duration}</small>}</>, only: "complet" },
         (d.cpvName || d.cpvCode) && { label: "Domeniu CPV", value: d.cpvName ?? <span className="record-quiet">Denumire neprecizată</span>, only: "complet" },
         d.acquisitionType && { label: "Tipul achiziției", value: d.acquisitionType, only: "complet" },
       ]} />
       <MissingLine fields={missing} />
       {/* The codes, for citing and checking (Z7-29). */}
       <SeapDetails only="complet" facts={[
-        d.code && { label: "Cod SEAP", value: d.code },
-        { label: "ID SEAP", value: id },
+        d.code && { label: offline ? "Număr anunț" : "Cod SEAP", value: d.code },
+        { label: offline ? "ID anunț SEAP" : "ID SEAP", value: d.awardNoticeId ?? id },
         d.cpvCode && { label: "Cod CPV", value: d.cpvCode },
       ]} />
     </RecordSection>
@@ -200,6 +212,6 @@ export default async function Acquisition({ params }: { params: Promise<{ id: st
       <PartyList institution={{ name: authority, place: countyLabel(x.authorityCounty) }} parties={parties} />
     </RecordSection>
     {/* The same link as the head's „Verifică în SEAP”: Complet only (owner, 18 November 2026). */}
-    <Sources sources={[{ href: daUrl(id), label: `Achiziția directă ${d.code ?? id} în SEAP`, external: true }]} only="complet" />
+    <Sources sources={[{ href: seapHref, label: offline ? `Anunțul de atribuire ${d.code ?? d.awardNoticeId} în SEAP` : `Achiziția directă ${d.code ?? id} în SEAP`, external: true }]} only="complet" />
   </RecordPage>;
 }

@@ -1,4 +1,4 @@
-import {buildAskRollups,buildEntityPackages,buildMapCpvRollup,createTransactionMartBuildIndexes,dropTransactionMartBuildIndexes,ensureTransactionMartIndexes,goodsPurchase,packagePurchases,type DbSql} from '@seap/db';
+import {countedDa,daActivityDate,buildAskRollups,buildEntityPackages,buildMapCpvRollup,createTransactionMartBuildIndexes,dropTransactionMartBuildIndexes,ensureTransactionMartIndexes,goodsPurchase,packagePurchases,type DbSql} from '@seap/db';
 import {buildAggMapCounty} from './agg-map-county.js';
 import {buildAggTopEntities} from './agg-top-entities.js';
 type TransactionSql=Parameters<Parameters<DbSql['begin']>[1]>[0];
@@ -22,7 +22,7 @@ export async function buildTransactionMarts(q:TransactionSql){
       insert into marts.da_transactions
         (sicap_da_id, da_code, authority_id, authority_name, supplier_id, supplier_name,
          county, cpv_code, cpv_name, acquisition_type, estimated_value_ron, closing_value,
-         publication_date, finalization_date, da_flags, value_suspect, package)
+         publication_date, finalization_date, da_flags, value_suspect, package, award_notice_id)
       -- A recorded supplier equal to the authority (audit F12) is not a supplier:
       -- no supplier id, so no supplier total, partner or pattern; the source name stays.
       select da.sicap_da_id, da.da_code,
@@ -30,7 +30,8 @@ export async function buildTransactionMarts(q:TransactionSql){
         a.county, da.cpv_code, cpv.name_ro, da.acquisition_type,
         da.estimated_value_ron, da.closing_value,
         to_char(da.publication_date, 'YYYY-MM-DD HH24:MI'),
-        to_char(da.finalization_date, 'YYYY-MM-DD HH24:MI'),
+        -- An offline acquisition (award notice) has no finalization date: it counts on its publication day.
+        to_char(${daActivityDate(q)}, 'YYYY-MM-DD HH24:MI'),
         fl.codes,
         -- implausible recorded value, both directions: over the 2M cap /
         -- ≥100× the estimate (thousand-separator typos: 400.000 instead of
@@ -43,7 +44,8 @@ export async function buildTransactionMarts(q:TransactionSql){
                    or da.closing_value <= da.estimated_value_ron / 100))
         )),
         -- „Pachet fără detalii” (owner, 3 December 2026): goods whose every line is one package (opaque-packages.ts).
-        pk.da_id is not null and ${goodsPurchase(q,q`da.acquisition_type`,q`da.cpv_code`)}
+        pk.da_id is not null and ${goodsPurchase(q,q`da.acquisition_type`,q`da.cpv_code`)},
+        da.award_notice_id
       from core.direct_acquisitions da
       left join core.entities a on a.id = da.authority_entity_id
       left join core.entities s on s.id = da.supplier_entity_id
@@ -53,7 +55,8 @@ export async function buildTransactionMarts(q:TransactionSql){
         from core.flags where subject_type = 'da' group by subject_id
       ) fl on fl.subject_id = da.id
       left join (${packagePurchases(q)}) pk on pk.da_id = da.id
-      where da.state = 'Oferta acceptata'
+      -- Accepted catalogue offers, and the offline acquisitions of the award notices (owner, 17 December 2026).
+      where ${countedDa(q)}
     `;
     // Pair-level flags stamped onto their constituent rows: the entity page's
     // "Fracționare sub prag" table filter must surface the acquisitions that

@@ -11,6 +11,8 @@ describe("record labels", () => {
   it("classifies direct acquisition states: only an accepted offer is a purchase", () => {
     expect(daState("Oferta acceptata")).toEqual({ label: "Ofertă acceptată", kind: "accepted" });
     expect(daState("Conditii refuzate").kind).toBe("refused");
+    // An award notice (an offline acquisition, owner 17 December 2026): the award is made.
+    expect(daState("Publicat")).toEqual({ label: "Anunț de atribuire publicat", kind: "accepted" });
     expect(daState("Oferta neacceptata in termen").kind).toBe("unaccepted");
     expect(daState(null).kind).toBe("other");
   });

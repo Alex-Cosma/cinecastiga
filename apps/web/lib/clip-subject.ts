@@ -31,8 +31,8 @@ export async function readClipSubject(kind: string, refId: string, sql: DbSql = 
   }
   if (kind === "da") {
     // The acquisition page's own title: its name in SEAP, else its CPV category (app/achizitii/[id]).
-    const [row] = await sql`select d.da_code, d.closing_value::text value, nullif(btrim(r.payload->>'directAcquisitionName'), '') title, k.name_ro cpv_name
-      from core.direct_acquisitions d left join raw.raw_documents r on r.id = d.raw_id left join core.cpv_codes k on k.code = d.cpv_code
+    const [row] = await sql`select d.da_code, d.closing_value::text value, coalesce(nullif(btrim(d.contract_object), ''), nullif(btrim(r.payload->>'directAcquisitionName'), '')) title, k.name_ro cpv_name
+      from core.direct_acquisitions d left join raw.raw_documents r on r.id = d.raw_id and d.award_notice_id is null left join core.cpv_codes k on k.code = d.cpv_code
       where d.sicap_da_id = ${refId}`;
     const code = row?.da_code == null ? null : String(row.da_code);
     return row ? { name: row.title == null && row.cpv_name == null ? code : String(row.title ?? row.cpv_name), code, valueExact: row.value == null ? null : String(row.value), detail: "valoarea achiziției" } : null;

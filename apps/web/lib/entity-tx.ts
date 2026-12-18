@@ -260,9 +260,11 @@ export async function getEntityTransactions(entityId: string, role: Role, q: TxP
   const titles = new Map<string, string>();
   if (daIds.length > 0) {
     const titleRows = (await sql`
-      select d.sicap_da_id::text id, nullif(btrim(r.payload->>'directAcquisitionName'), '') title
+      select d.sicap_da_id::text id,
+        coalesce(nullif(btrim(d.contract_object), ''), nullif(btrim(r.payload->>'directAcquisitionName'), '')) title
       from core.direct_acquisitions d
-      left join raw.raw_documents r on r.id = d.raw_id
+      -- An offline acquisition's title is its award notice's object (migration 0128).
+      left join raw.raw_documents r on r.id = d.raw_id and d.award_notice_id is null
       where d.sicap_da_id = any(${sql.array(daIds)}::bigint[])
     `) as unknown as { id: string; title: string | null }[];
     for (const t of titleRows) if (t.title) titles.set(t.id, t.title);

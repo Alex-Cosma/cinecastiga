@@ -3969,7 +3969,7 @@ export async function runRows(
              d.supplier_id, d.supplier_name, d.county, d.cpv_code, d.cpv_name, ${recordWhole}::text closing_value,
              d.src, d.ref_id, d.ca_notice_id, d.ted_pubnum, d.estimated_value_ron,
              d.value_suspect, d.state, d.n_winners, d.contract_value_full::text, d.closing_value::text share_value${oneRow ? sql`, ${otherWinnersSql(sql)} co_winners` : sql``},
-             case when d.src='contracts' then (select c.title from core.contracts c where c.id=d.ref_id) else (select r.payload->>'directAcquisitionName' from core.direct_acquisitions a join raw.raw_documents r on r.id=a.raw_id where a.sicap_da_id=d.ref_id) end title
+             case when d.src='contracts' then (select c.title from core.contracts c where c.id=d.ref_id) else (select coalesce(nullif(btrim(a.contract_object), ''), r.payload->>'directAcquisitionName') from core.direct_acquisitions a left join raw.raw_documents r on r.id=a.raw_id and a.award_notice_id is null where a.sicap_da_id=d.ref_id) end title
       from ${pageTxt} d where ${pageWhere} and ${localWhere} ${keyedPage ? sql`and d.ref_id = any(${sql.array(keyedPage)}::bigint[])` : sql``}
       order by ${sortFrag} ${dirFrag}, d.src, d.ref_id, d.supplier_id nulls first
       limit ${pageSize} offset ${p * pageSize}

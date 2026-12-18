@@ -31,12 +31,13 @@ export async function indexTopics(sql:DbSql,log:(message:string)=>void=()=>{}) {
   // value cap or date window hides a title. Amounts are not aggregated as payments.
   await q`insert into marts.topic_acquisitions
    (id,kind,ref_id,title,search,authority_id,supplier_ids,county,uat_siruta,year,date,value)
-   select 'da:'||d.sicap_da_id,'da',d.sicap_da_id,coalesce(r.title,''),
-    to_tsvector('simple',unaccent(coalesce(r.title,''))),
+   select 'da:'||d.sicap_da_id,'da',d.sicap_da_id,coalesce(a.contract_object,r.title,''),
+    to_tsvector('simple',unaccent(coalesce(a.contract_object,r.title,''))),
     d.authority_id,array_remove(array[d.supplier_id],null),lower(unaccent(d.county)),u.uat_siruta,
     nullif(left(d.finalization_date,4),'')::int,d.finalization_date,d.closing_value
    from marts.da_transactions d join core.direct_acquisitions a on a.sicap_da_id=d.sicap_da_id
-   left join (select id,payload->>'directAcquisitionName' title from raw.raw_documents offset 0) r on r.id=a.raw_id
+   -- An offline acquisition's title is its notice's object; its raw document is a whole page of the list.
+   left join (select id,payload->>'directAcquisitionName' title from raw.raw_documents offset 0) r on r.id=a.raw_id and a.award_notice_id is null
    left join ${places} u on u.entity_id=d.authority_id`;
   log('Direct acquisition titles prepared. Preparing contracts…');
   // The counted contracts and the ones the value review holds out of the totals (owner, 26 November 2026): a held

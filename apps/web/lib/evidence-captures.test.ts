@@ -39,7 +39,11 @@ describe("frozen evidence trust boundary",()=>{
     expect(request).toEqual({kind:"radiografie",refId:"1",spec:{type:"pattern",patternId:"123"},options:{}});
   });
   it("validates source identifiers and protects spreadsheet formulas without rounding decimal fields",()=>{
-    expect(validateCaptureRequest("da","-1",null,null)).toHaveProperty("error");
+    expect(validateCaptureRequest("da","0",null,null)).toHaveProperty("error");
+    expect(validateCaptureRequest("da","-0",null,null)).toHaveProperty("error");
+    // An offline acquisition is keyed by its award notice's id, negated (migration 0128); other kinds stay positive.
+    expect(validateCaptureRequest("da","-101718070",null,null)).not.toHaveProperty("error");
+    expect(validateCaptureRequest("contract","-1",null,null)).toEqual({ error: "Identificator de sursă invalid." });
     expect(csvCell("=SUM(A1:A2)")).toBe('"\'=SUM(A1:A2)"');
     expect(csvCell("123456789012345.000001",true)).toBe('"123456789012345.000001"');
     expect(csvCell(null,true)).toBe('""');

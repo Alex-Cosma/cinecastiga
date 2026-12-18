@@ -261,6 +261,9 @@ export function daSlicingSelectSql(sql: DbSql, tables: {
         and dt.authority_id is not null and dt.supplier_id is not null
         and btrim(da.cpv_code) ~ ${DA_CPV_TYPE_PATTERN}
         and dt.finalization_date is not null
+        -- Patterns read the catalogue's accepted offers only: the offline acquisitions (award notices) are data and
+        -- pages, no signal (owner, 17 December 2026).
+        and dt.award_notice_id is null
     ),
     w as (
       select a, s, cls, typ, cpv_name, d, v,

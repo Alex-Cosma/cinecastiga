@@ -1,4 +1,4 @@
-import { canonicalContract, contractValueAdmittedAboveCap, contractValueHeld, contractDatePlausible, contractHasSupplier, contractWinnerIsAuthority, contractKind, contractKindFromTitle, contractReportable, contractRonValue, CONTRACT_VALUE_CAP_RON, frameworkHasCalloffs, type DbSql } from "@seap/db";
+import { countedDa, daActivityDate, canonicalContract, contractValueAdmittedAboveCap, contractValueHeld, contractDatePlausible, contractHasSupplier, contractWinnerIsAuthority, contractKind, contractKindFromTitle, contractReportable, contractRonValue, CONTRACT_VALUE_CAP_RON, frameworkHasCalloffs, type DbSql } from "@seap/db";
 import { PRICE_BASE_YEAR } from "@seap/domain";
 import { realRoundSql, realValueSql, yearTextSql } from "./price-real.js";
 import { TED_NORMALIZATION_VERSION } from "./ted.js";
@@ -82,7 +82,8 @@ export async function runCoverage(sql: DbSql): Promise<void> {
     // Calendar days/years must match SEAP detail pages in Romanian time.
     await q`set local time zone 'Europe/Bucharest'`;
     const until = await completeUntil(q as unknown as DbSql);
-    const selfSupplied = q`state = 'Oferta acceptata' and closing_value > 0 and closing_value <= 2000000
+    // Counted like the totals: accepted catalogue offers and the offline acquisitions of the award notices (0128).
+    const selfSupplied = q`${countedDa(q)} and closing_value > 0 and closing_value <= 2000000
       and supplier_entity_id = authority_entity_id`;
     // The `<sum>_real` twins (owner, 10 December 2026; price-real.ts): every sum of the inventory the site shows, at
     // the base year's prices, over the same records, each by its own year. A direct acquisition by its finalization;
@@ -90,24 +91,27 @@ export async function runCoverage(sql: DbSql): Promise<void> {
     // gives no year, so the value stays as it is); an allocated row by the year the transactions mart gave it.
     // `price_base_year` beside them is the base they were computed for. Exact strings, like the sums.
     const realText = (sum: ReturnType<DbSql>) => q`coalesce(trim_scale(${realRoundSql(q, sum)}), 0)::text`;
-    const daReal = realValueSql(q, q`closing_value`, yearTextSql(q, q`finalization_date`));
+    const daReal = realValueSql(q, q`closing_value`, yearTextSql(q, q`${daActivityDate(q)}`));
     const contractReal = realValueSql(q, q`(${contractRonValue(q)})`,
       q`case when ${contractDatePlausible(q)} then ${yearTextSql(q, q`c.contract_date`)} end`);
     const baseYear = q`jsonb_build_object('price_base_year', ${String(PRICE_BASE_YEAR)}::text)`;
     await q`
       insert into marts.data_coverage (dataset, observation, calculated_at)
       with da as (
-        select count(*)::text available,
-          count(*) filter (where finalization_date is null)::text missing_date,
-          count(*) filter (where cpv_code is null)::text missing_cpv,
-          count(*) filter (where raw_id is null)::text missing_raw,
+        -- The catalogue's records as before; the award notices (offline acquisitions, 0128) counted beside them.
+        select count(*) filter (where award_notice_id is null)::text available,
+          count(*) filter (where award_notice_id is not null)::text award_notices,
+          count(*) filter (where award_notice_id is not null and ${countedDa(q)})::text award_notices_counted,
+          count(*) filter (where finalization_date is null and award_notice_id is null)::text missing_date,
+          count(*) filter (where cpv_code is null and award_notice_id is null)::text missing_cpv,
+          count(*) filter (where raw_id is null and award_notice_id is null)::text missing_raw,
           -- Included DAs whose recorded supplier is their own authority (audit F12):
           -- in the authority's total, never a supplier's.
           count(*) filter (where ${selfSupplied})::text supplier_is_authority,
           coalesce(trim_scale(sum(closing_value) filter (where ${selfSupplied})), 0)::text supplier_is_authority_value,
           ${realText(q`sum(${daReal}) filter (where ${selfSupplied})`)} supplier_is_authority_value_real,
           min(finalization_date)::date::text date_from, max(finalization_date)::date::text date_to
-        from core.direct_acquisitions
+        from core.direct_acquisitions da
       ), included as (
         select count(*)::text included from marts.da_transactions
         where closing_value > 0 and closing_value <= 2000000

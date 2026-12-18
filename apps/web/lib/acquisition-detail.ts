@@ -19,26 +19,39 @@ export interface AcquisitionDetail {
   authority: string | null;
   supplierId: string | null;
   supplier: string | null;
+  /** An offline acquisition (owner, 17 December 2026): its award notice's SEAP id; null for a catalogue record. */
+  awardNoticeId: string | null;
+  /** An award notice kept out of the totals because it repeats a catalogue acquisition: the catalogue record's id, or
+   * "online" when SEAP lists the notice among the catalogue's own. Null otherwise. */
+  repeatOf: string | null;
 }
+
+/** A direct acquisition's page key: a catalogue record's SEAP id, or an award notice's id negated (migration 0128). */
+export const ACQUISITION_ID = /^-?[1-9]\d{0,17}$/;
 
 const globalSql = globalThis as unknown as { acquisitionSql?: DbSql };
 
 /** Public fields stay readable without a raw title. Retain exact decimals and Romanian calendar dates. */
 export async function getAcquisitionDetail(id: string, database?: DbSql): Promise<AcquisitionDetail | null> {
-  if (!/^[1-9]\d{0,17}$/.test(id)) return null;
+  if (!ACQUISITION_ID.test(id)) return null;
   const q = database ?? (globalSql.acquisitionSql ??= createDb().sql);
   const [row] = await q<AcquisitionDetail[]>`
     select d.sicap_da_id::text id, d.da_code code,
-      nullif(btrim(r.payload->>'directAcquisitionName'), '') title,
+      coalesce(nullif(btrim(d.contract_object), ''), nullif(btrim(r.payload->>'directAcquisitionName'), '')) title,
       coalesce(d.cpv_code, nullif(btrim(d.cpv_raw), '')) "cpvCode", k.name_ro "cpvName",
       d.state, d.acquisition_type "acquisitionType",
       to_char(d.publication_date at time zone 'Europe/Bucharest', 'YYYY-MM-DD HH24:MI') "publishedAt",
       to_char(d.finalization_date at time zone 'Europe/Bucharest', 'YYYY-MM-DD HH24:MI') "finalizedAt",
       d.closing_value::text value, d.estimated_value_ron::text estimate,
       d.authority_entity_id::text "authorityId", a.name_display authority,
-      d.supplier_entity_id::text "supplierId", s.name_display supplier
+      d.supplier_entity_id::text "supplierId", s.name_display supplier,
+      d.award_notice_id::text "awardNoticeId",
+      case when d.award_notice_id is null then null
+        when exists (select 1 from core.da_award_online o where o.notice_id = d.award_notice_id) then 'online'
+        else d.catalog_twin_da_id::text end "repeatOf"
     from core.direct_acquisitions d
-    left join raw.raw_documents r on r.id = d.raw_id
+    -- A notice's raw document is a whole page of the list: its title is the notice's object.
+    left join raw.raw_documents r on r.id = d.raw_id and d.award_notice_id is null
     left join core.cpv_codes k on k.code = d.cpv_code
     left join core.entities a on a.id = d.authority_entity_id
     left join core.entities s on s.id = d.supplier_entity_id
@@ -68,7 +81,7 @@ export async function getAcquisitionContext(id: string, detail: AcquisitionDetai
     s_class: string | null; s_name: string | null; s_type: string | null;
   };
   const [rows, pairs] = await Promise.all([
-    /^[1-9]\d{0,17}$/.test(id) ? q<Row[]>`
+    ACQUISITION_ID.test(id) ? q<Row[]>`
       select d.cpv_code, d.acquisition_type, a.county,
         case when d.finalization_date >= d.publication_date
           then floor(extract(epoch from (d.finalization_date - d.publication_date)) / 60)::int end minutes,

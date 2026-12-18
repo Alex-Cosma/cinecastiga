@@ -23,6 +23,7 @@ import { applyReviewedForeignTwinMerges } from "./reviewed-foreign-twin-merges.j
 import { applyRegistryRomanianCountries } from "./registry-country.js";
 import { reopenFixedQuarantine } from "./quarantine-reopen.js";
 import { clearCopiedAwardEstimates } from "./award-estimate.js";
+import { DA_AWARD_LIST_VERSION, linkDaAwardCatalogTwins } from "./da-award-notices.js";
 
 /**
  * Replayable raw→core runner (core-layer DEC-004). Processes each
@@ -39,6 +40,8 @@ const TRANSFORM_ORDER = [
   "award-contracts:v1",
   "da-list:v1",
   "da-detail:v1",
+  // Award notices of direct acquisitions (offline ones included): after the catalogue's lists, whose entities they reuse.
+  "da-award-list:v1",
   "ted-eforms:v1",
   "ted-fforms:v1",
 ] as const;
@@ -75,6 +78,8 @@ export interface NormalizeReport {
   registryCountries: number;
   /** Award "estimates" that were a copy of the awarded value, emptied now (0 once applied). */
   awardEstimates: number;
+  /** Award notices whose catalogue twin link changed now (set or cleared). */
+  daAwardTwins: number;
 }
 
 async function getCursor(db: Db, transform: string): Promise<bigint> {
@@ -102,7 +107,7 @@ async function rebuildReset(sql: DbSql): Promise<void> {
     truncate
       core.contract_winners, core.contracts, core.da_items,
       core.direct_acquisitions, core.notices, core.awards,
-      core.ted_lot_winners, core.ted_lot_results, core.ted_notices,
+      core.ted_lot_winners, core.ted_lot_results, core.ted_notices, core.da_award_online,
       core.entity_sicap_ids, core.entity_name_suggestions, core.entities,
       core.quarantine
     restart identity cascade
@@ -266,6 +271,13 @@ export async function runNormalize(
   // The award list's "estimate" is a copy of the awarded value (audit F22).
   const awardEstimates = opts.only ? 0 : await sql.begin((q) => clearCopiedAwardEstimates(q));
   if (awardEstimates) log(`award estimates copied from the awarded value cleared: ${awardEstimates}`);
+  // Last, after every entity redirect: a notice and its catalogue twin are matched by their parties' final ids. A
+  // night that loaded many notices (the first one, a rebuild) matches them all; otherwise the last 90 days.
+  const awardDocs = perTransform.find((t) => t.transform === DA_AWARD_LIST_VERSION)?.processed ?? 0;
+  const daAwardTwins = opts.only && opts.only !== DA_AWARD_LIST_VERSION ? 0
+    : await sql.begin((q) => linkDaAwardCatalogTwins(q as unknown as DbSql, opts.rebuild || awardDocs > 1000 ? null
+      : new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10)));
+  if (daAwardTwins) log(`award notices whose catalogue twin link changed: ${daAwardTwins}`);
 
   return {
     perTransform,
@@ -281,6 +293,7 @@ export async function runNormalize(
     reviewedForeignTwinMerges: foreignTwinMerges.redirected.length,
     registryCountries: registryCountries.length,
     awardEstimates,
+    daAwardTwins,
   };
 }
 

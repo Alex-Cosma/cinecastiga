@@ -80,9 +80,22 @@ describe('award notices of direct acquisitions: raw list per publication day',()
   expect(()=>task('fixture','da','da-award',{...root.params,authorityId:7})).toThrow('alte filtre');
   expect(()=>task('fixture','da','da',{from:day,to:day,page:0,awardScan:scan})).toThrow('aparțin doar');
  });
- it('is read by no normalizer: the archive namespace has no parser',()=>{
-  expect(Object.keys(PARSERS)).not.toContain(DA_AWARD_VERSION);
-  expect(Object.keys(PARSERS).some(k=>k.startsWith('da-award'))).toBe(false);
+ it('is read by its own normalizer, under the exact archive version (stage 2, 18 December 2026)',()=>{
+  expect(Object.keys(PARSERS).filter(k=>k.startsWith('da-award'))).toEqual([DA_AWARD_VERSION]);
+ });
+ it('lists the catalogue notices of a day apart: filter, archive key and identity of their own',()=>{
+  const online=daAwardTask('fixture',day,scan,10,{online:true});
+  expect(online.params.awardOnline).toBe(true);
+  expect(daAwardFilter(online)).toMatchObject({isOnline:true,publicationDateStart:day});
+  expect(daAwardFilter(root)).not.toHaveProperty('isOnline');
+  expect(online.key).not.toBe(root.key);
+  const plan=planResponse(online,{total:1,items:[{daAwardNoticeId:1}]},[],day);
+  expect(plan.docs[0]!.externalId).toBe(`da-award-list:${day}:online:all:0`);
+  expect((plan.docs[0]!.payload as {request:{isOnline:unknown}}).request.isOnline).toBe(true);
+  // A split keeps the filter.
+  expect(planResponse(online,{total:2000,items:[],searchTooLong:true},[],day).children.every(c=>c.params.awardOnline===true)).toBe(true);
+  expect(()=>task('fixture','da','da-award',{...online.params,awardOnline:false as unknown as true})).toThrow('nevalidă');
+  expect(()=>task('fixture','da','da',{from:day,to:day,page:0,awardOnline:true})).toThrow('aparțin doar');
  });
  it('keeps nightly scans, backfill scans and the DA list in separate identities',()=>{
   expect(daAwardTask('fixture',day,'2026-12-17',10).key).not.toBe(root.key);

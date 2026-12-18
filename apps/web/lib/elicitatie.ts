@@ -6,13 +6,18 @@
  */
 const SICAP = "https://e-licitatie.ro";
 
-/** Direct acquisition detail page (by directAcquisitionId = our sicap_da_id). */
-export const daUrl = (sicapDaId: string | number): string =>
-  `${SICAP}/pub/direct-acquisition/view/${sicapDaId}`;
-
 /** DA award notice. */
 export const daAwardUrl = (id: string | number): string =>
   `${SICAP}/pub/direct-acquisition/award-notice/view/${id}`;
+
+/**
+ * Direct acquisition detail page (by directAcquisitionId = our sicap_da_id). An offline acquisition's key is its award
+ * notice's id negated (migration 0128): its SEAP page is the notice's.
+ */
+export const daUrl = (sicapDaId: string | number): string => {
+  const id = String(sicapDaId);
+  return id.startsWith("-") ? daAwardUrl(id.slice(1)) : `${SICAP}/pub/direct-acquisition/view/${id}`;
+};
 
 /** Contract (tender) notice. */
 export const noticeUrl = (cNoticeId: string | number): string =>

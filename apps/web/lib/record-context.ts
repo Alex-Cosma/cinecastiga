@@ -137,7 +137,8 @@ export async function getPairContexts(
   if (!ID.test(authorityId) || ids.length === 0) return [];
   const q = database ?? db();
   const contractIds = (exclude.contractIds ?? []).filter((s) => ID.test(s));
-  const daId = exclude.daId && ID.test(exclude.daId) ? exclude.daId : "0";
+  // An offline acquisition's key is negative (its award notice id, migration 0128).
+  const daId = exclude.daId && /^-?[1-9]\d{0,17}$/.test(exclude.daId) ? exclude.daId : "0";
   const finYear = year != null && Number.isInteger(year) ? year : null;
   type Dep = { sid: string; v_all: string | null; v_total: string | null; n_here: number; n_da_here: number; n_auth: number | null; y0: number | null; y1: number | null; joint_part: string | null };
   type Fin = { sid: string; year: number; employees: number | null; turnover: string | null };

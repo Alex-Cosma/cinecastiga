@@ -1,4 +1,4 @@
-import { contractReportable, scaledCalloffValue, withoutNestedLoops } from '@seap/db';
+import { countedDa, contractReportable, scaledCalloffValue, withoutNestedLoops } from '@seap/db';
 import { readContractMoneyQuality } from "@seap/db";
 import { contractRonValue, canonicalContract, contractValueAdmitted, readContractExclusionsQuality, readContractIdentityQuality, verifyContractIdentityQuality, winnerIsSupplier } from "@seap/db";
 import { validateSignalLookup, type DbSql, type SnapshotHashCache } from "@seap/db";
@@ -48,7 +48,7 @@ export async function validateBatch1Snapshot(q: DbSql, options: {
         -- A supplier equal to the authority is not a supplier (audit F12).
         coalesce(sum(closing_value) filter (where supplier_entity_id is not null
           and supplier_entity_id is distinct from authority_entity_id), 0) supplier
-      from core.direct_acquisitions where state = 'Oferta acceptata' and closing_value > 0 and closing_value <= 2000000
+      from core.direct_acquisitions da where ${countedDa(q)} and closing_value > 0 and closing_value <= 2000000
     ), ct as (
       select coalesce(sum(closing_value), 0) total,
         coalesce(sum(closing_value) filter (where authority_id is not null), 0) authority,
@@ -79,11 +79,11 @@ export async function validateBatch1Snapshot(q: DbSql, options: {
       ) p where ${fullProfiles} or by_id <= ${profileLimit} or by_value <= ${profileLimit}
     ), components as (
       select authority_entity_id id, 'authority'::text role, sum(closing_value) total, count(*) n_da, 0::bigint n_contracts
-      from core.direct_acquisitions where authority_entity_id is not null and state = 'Oferta acceptata'
+      from core.direct_acquisitions da where authority_entity_id is not null and ${countedDa(q)}
         and closing_value > 0 and closing_value <= 2000000
         and (${fullProfiles} or authority_entity_id in (select entity_id from selected where role = 'authority')) group by 1
       union all select supplier_entity_id, 'supplier', sum(closing_value), count(*), 0::bigint
-      from core.direct_acquisitions where supplier_entity_id is not null and state = 'Oferta acceptata'
+      from core.direct_acquisitions da where supplier_entity_id is not null and ${countedDa(q)}
         and supplier_entity_id is distinct from authority_entity_id
         and closing_value > 0 and closing_value <= 2000000
         and (${fullProfiles} or supplier_entity_id in (select entity_id from selected where role = 'supplier')) group by 1

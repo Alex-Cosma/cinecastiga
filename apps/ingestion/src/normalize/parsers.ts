@@ -20,6 +20,7 @@ import { linkSicapId, resolveEntity } from "./resolve-entity.js";
 import { loadTedNotice } from "./ted.js";
 import { loadF03Notice } from "./ted-fforms.js";
 import { resolveUnit } from "./unit.js";
+import { DA_AWARD_LIST_VERSION, daAwardListSchema, loadDaAwardList } from "./da-award-notices.js";
 
 /**
  * Era-aware parsers (core-layer DEC-001/002/004/006). One (schema, load) pair
@@ -579,6 +580,7 @@ export async function loadDaDetailBatch(
 
 // ── registry ────────────────────────────────────────────────────────────────
 export const PARSERS: Record<string, Parser> = {
+  [DA_AWARD_LIST_VERSION]: { schema: daAwardListSchema, load: loadDaAwardList },
   "tender-list:v1": {
     schema: tenderListSchema,
     load: (ctx, rawId, payload) =>

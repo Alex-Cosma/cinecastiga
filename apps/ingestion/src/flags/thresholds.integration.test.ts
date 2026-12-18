@@ -66,7 +66,7 @@ describe("threshold and competition SQL (read-only fixtures)", () => {
           select * from jsonb_to_recordset(${JSON.stringify(fixtures)}::jsonb) as r(
             sicap_da_id bigint, authority_id bigint, supplier_id bigint, supplier_name text, cpv_code text,
             cpv_name text, acquisition_type text, publication_date text, finalization_date text,
-            closing_value numeric, value_suspect boolean)
+            closing_value numeric, value_suspect boolean, award_notice_id bigint)
         ), acquisitions as (
           select sicap_da_id, cpv_code, acquisition_type, publication_date::timestamptz publication_date,
             (finalization_date || '+00')::timestamptz finalization_date from fixtures
