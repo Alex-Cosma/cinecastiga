@@ -8,9 +8,7 @@ export const DA_AWARD_BACKFILL_PRIORITY=BACKGROUND_PRIORITY+5;
 export const DA_AWARD_BACKFILL_MAX_DAYS=4000;
 
 /**
- * Metadata only, no source traffic. Queues the award-notice lists (all notices, and those SEAP marks as from the
- * catalogue; `lists:'online'` queues only the latter) for every publication day from
- * `from` to `to`, newest day first, as background work: it runs only in the background lanes the operator enabled,
+ * Metadata only, no source traffic. Queues the award-notice list of every publication day from `from` to `to`, newest day first, as background work: it runs only in the background lanes the operator enabled,
  * after ordinary work, through the same request gate as the rest of the `da` stream. Nothing schedules it: an
  * operator runs, in the collection image,
  *
@@ -20,7 +18,7 @@ export const DA_AWARD_BACKFILL_MAX_DAYS=4000;
  * `collection background-lanes <n>` is above zero. Only closed days are accepted. The scan is named after the day the
  * operator queued it: running the same range again that day queues nothing new; on a later day it lists the days again.
  */
-export async function enqueueDaAwardBackfill(q:DbSql,{from,to,actor='operator',now,lists='both'}:{from:string;to:string;actor?:string;now?:Date;lists?:'both'|'online'}){
+export async function enqueueDaAwardBackfill(q:DbSql,{from,to,actor='operator',now}:{from:string;to:string;actor?:string;now?:Date}){
  if(!isDay(from)||!isDay(to)||from>to)throw Error('--from and --to must be days (YYYY-MM-DD), from ≤ to.');
  return q.begin(async tx=>{
   const [clock]=await tx`select to_char(coalesce(${now?.toISOString()??null}::timestamptz,clock_timestamp()) at time zone 'Europe/Bucharest','YYYY-MM-DD') today`;
@@ -31,7 +29,7 @@ export async function enqueueDaAwardBackfill(q:DbSql,{from,to,actor='operator',n
   const batches=await tx`select id,follow_latest from app.collection_batches order by created_at for update`;
   if(batches.length!==1||!batches[0]!.follow_latest)throw Error('One continuous recovery batch (follow_latest) is required.');
   const batchId=String(batches[0]!.id);
-  const tasks=days.flatMap(day=>[...(lists==='both'?[daAwardTask(batchId,day,today,DA_AWARD_BACKFILL_PRIORITY,{backfill:true})]:[]),daAwardTask(batchId,day,today,DA_AWARD_BACKFILL_PRIORITY,{backfill:true,online:true})]);
+  const tasks=days.map(day=>daAwardTask(batchId,day,today,DA_AWARD_BACKFILL_PRIORITY,{backfill:true}));
   let queued=0;
   for(let i=0;i<tasks.length;i+=1000){
    const added=await tx`insert into app.collection_tasks(batch_id,key,partition,stream,kind,params,priority)
@@ -41,7 +39,7 @@ export async function enqueueDaAwardBackfill(q:DbSql,{from,to,actor='operator',n
    queued+=added.length;
   }
   const [control]=await tx`select background_lanes from app.collection_control where id=1`;
-  const result={batchId,from,to,lists,days:days.length,queued,alreadyQueued:tasks.length-queued,scan:today,priority:DA_AWARD_BACKFILL_PRIORITY,backgroundLanes:Number(control?.background_lanes??0)};
+  const result={batchId,from,to,days:days.length,queued,alreadyQueued:tasks.length-queued,scan:today,priority:DA_AWARD_BACKFILL_PRIORITY,backgroundLanes:Number(control?.background_lanes??0)};
   await tx`insert into app.collection_audit(actor_id,actor_name,action,before,after) values('system:da-award-backfill',${`Operator — ${actor}`},'da-award-backfill','{}'::jsonb,${JSON.stringify(result)}::jsonb)`;
   if(queued)await tx`update app.collection_batches set status='collecting' where id=${batchId} and status<>'collecting'`;
   return result;

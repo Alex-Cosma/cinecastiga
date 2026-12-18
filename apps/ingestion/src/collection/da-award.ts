@@ -6,9 +6,10 @@ import {PageTotalChangedError,task,type PageResult,type Task,type TaskPlan} from
  * Award notices of direct acquisitions (SEAP's "anunțuri de atribuire" list, DaAwardNoticeCommon). A task lists one
  * publication day, online and offline together, pages through the answer and archives every answer whole, with the
  * exact request body, under `da-award-list:<day>:<cpv prefix|all>:<page>` (endpoint version DA_AWARD_VERSION). A
- * second task per day (`awardOnline`) lists only the notices SEAP marks as from the catalogue (isOnline), archived under
- * `da-award-list:<day>:online:<cpv prefix|all>:<page>`: the normalizer keeps those out of the totals, where the
- * catalogue's own record is counted (normalize/da-award-notices.ts). No task plans detail requests.
+ * task with `awardOnline` lists only the notices SEAP marks as from the catalogue (isOnline), archived under
+ * `da-award-list:<day>:online:<cpv prefix|all>:<page>`. Nothing plans such a task since 18 December 2026: the filter
+ * returned no notice for any of the 2,602 days asked. The shape stays for the tasks and answers already recorded.
+ * No task plans detail requests.
  *
  * When SEAP says the day is too long (searchTooLong, or a total at the window), the day is split by CPV prefix with
  * the DA list's catalogue partition: the source filter is a substring match, so each child is a superset of the codes
@@ -35,8 +36,8 @@ export function validateDaAwardScope({stream,kind,params:p}:Pick<Task,'stream'|'
 }
 
 /** One publication day; `scan` is the day the scan was planned, so each nightly or backfill scan has its own tasks.
- * `online` lists only the notices SEAP marks as coming from the catalogue (isOnline): the normalizer uses their ids to
- * keep those notices out of the totals, where the catalogue's own record is already counted. */
+ * `online` lists only the notices SEAP marks as coming from the catalogue (isOnline); no scan plans it any more (see
+ * the note at the top). */
 export function daAwardTask(batch:string,day:string,scan:string,priority:number,{backfill=false,online=false}:{backfill?:boolean;online?:boolean}={}):Task{
  return task(batch,'da','da-award',{from:day,to:day,awardScan:scan,page:0,...(online?{awardOnline:true as const}:{}),...(backfill?{backfill:true}:{})},priority);
 }

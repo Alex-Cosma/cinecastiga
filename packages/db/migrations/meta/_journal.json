@@ -904,6 +904,13 @@
       "when": 1797415200000,
       "tag": "0128_da_award_notices",
       "breakpoints": true
+    },
+    {
+      "idx": 129,
+      "version": "7",
+      "when": 1797501600000,
+      "tag": "0129_da_award_online_lists_retired",
+      "breakpoints": true
     }
   ]
 }

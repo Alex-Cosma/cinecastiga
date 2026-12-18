@@ -64,9 +64,8 @@ export async function advanceRecovery(q:DbSql,{enable=false,now}:{enable?:boolea
    const days=await tx`select d::date::text unit_day from generate_series(least(${from}::date,greatest('2026-07-01'::date,${target}::date-${DA_RESCAN_DAYS-1}::int)),${target}::date,interval '1 day') d`;
    const tasks=days.map(d=>task(String(b.id),'da','da',{from:String(d.unit_day),to:String(d.unit_day),daStrategy:DA_STRATEGY,daScan:target,page:0},10));
    await insertTasks(tx as unknown as DbSql,tasks);da=tasks.map(t=>({id:t.key}));
-   // The award notices of direct acquisitions (online and offline), and separately the ones SEAP marks as from the
-   // catalogue: the same days, the same scan.
-   const awards=days.flatMap(d=>[daAwardTask(String(b.id),String(d.unit_day),target,10),daAwardTask(String(b.id),String(d.unit_day),target,10,{online:true})]);
+   // The award notices of direct acquisitions: the same days, the same scan.
+   const awards=days.map(d=>daAwardTask(String(b.id),String(d.unit_day),target,10));
    await insertTasks(tx as unknown as DbSql,awards);daAward=awards.map(t=>({id:t.key}));
    const [week]=await tx`select date_trunc('week',${target}::date)::date::text unit_day`;
    await insertTasks(tx as unknown as DbSql,[task(String(b.id),'catalogue','cpv-catalogue',{from:String(week!.unit_day),to:String(week!.unit_day),page:0},0)]);

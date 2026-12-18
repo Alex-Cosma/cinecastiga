@@ -16,7 +16,10 @@ import { resolveEntity, type EntityNamespace } from "./resolve-entity.js";
  *
  * The same notice is on several pages (a day split by CPV prefix, the rolling week listed again each night): the
  * upsert keys on the notice id and the latest document wins. A page listed with SEAP's filter for catalogue notices
- * (`request.isOnline === true`) also records its ids in core.da_award_online: those notices stay out of totals.
+ * (`request.isOnline === true`) also records its ids in core.da_award_online: those notices stay out of totals. SEAP
+ * answered that filter with no notice for every day asked (2,602 days, 18 December 2026), so those lists are no longer
+ * requested; the archived answers are still read, and the repeats of catalogue records are found by
+ * linkDaAwardCatalogTwins alone.
  *
  * The notice carries no award date, no currency and no SEAP ids for the parties: `finalization_date` stays empty
  * (the marts use the publication date and say so), and the parties are resolved by their CUI as the catalogue list's.
@@ -153,8 +156,13 @@ export async function loadDaAwardList(
  * days before and 5 days after the notice's publication is the same acquisition published twice. One to one: a pair
  * is linked only when each is the other's nearest in time (two notices of 688 lei cannot both be one catalogue
  * record). Set-based, for the notices published since `since` (all when null); a link that no longer holds is cleared.
+ *
+ * A pass over all notices follows a load of many of them, which the table's statistics do not know yet: planned as if
+ * there were a handful, the match probed the catalogue once per notice (1.9 million notices, over two hours on 18
+ * December 2026). The statistics are refreshed first, so both sides are read once.
  */
 export async function linkDaAwardCatalogTwins(q: DbSql, since: string | null = null): Promise<number> {
+  if (since === null) await q`analyze core.direct_acquisitions`;
   const rows = await q`
     with n as (
       select id, authority_entity_id a, supplier_entity_id s, closing_value v, publication_date pd
