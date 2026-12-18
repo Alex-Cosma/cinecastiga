@@ -285,6 +285,9 @@ export async function runCollectionRequest<T>(q:DbSql,info:CollectionRequestInfo
     throw new CollectionSuspendedError('Workerul a fost oprit; progresul se păstrează.');
    }
    if(error instanceof CollectionLocalError){await q`update app.collection_requests set outcome='failed',error=${error.message.slice(0,500)},diagnostics=${diagnostics(error)}::jsonb,finished_at=clock_timestamp() where id=${id}`;throw error;}
+   // Our own deadline aborted the request: a timeout, retried as one. The client cannot tell an abort from an unknown
+   // transport error, so the mark is dropped here; a few timeouts are ordinary, not a source outage.
+   if(abortReason==='request_timeout'&&error instanceof CollectionTransportError)delete (error.diagnostics as Record<string,unknown>).unclassifiedTransport;
    if(selectedProxy)await q`update app.collection_proxies set last_error='Eroare de transport; verifică jurnalul.' where id=${selectedProxy.id}`;
    const response=(error instanceof CollectionTransportError?error.diagnostics.response:transportDiagnostics?.response) as {status?:number;receivedBytes?:number}|undefined;
    const scoped=selectedProxy&&(abortReason==='request_timeout'||(!abortReason&&error instanceof CollectionTransportError&&error.diagnostics.retryableProxyTransport===true))&&(!response?.status||(response.status>=200&&response.status<300)||[407,408,500,502,503,504].includes(response.status));
@@ -303,7 +306,7 @@ export async function runCollectionRequest<T>(q:DbSql,info:CollectionRequestInfo
      // Only proxies that worked recently count: a dead proxy (never answering, e.g. re-enabled after weeks
      // off) is disabled by its own circuit and says nothing about the source.
      const [spread]=await q`select count(distinct r.proxy_id)::int n from app.collection_requests r where r.stream=${info.stream} and r.outcome='failed' and r.proxy_id is not null
-      and r.diagnostics->>'unclassifiedTransport'='true' and r.started_at>clock_timestamp()-${UNCLASSIFIED_PROXY_WINDOW_MINUTES}*interval '1 minute'
+      and r.diagnostics->>'unclassifiedTransport'='true' and r.error not like 'Timeout %' and r.started_at>clock_timestamp()-${UNCLASSIFIED_PROXY_WINDOW_MINUTES}*interval '1 minute'
       and exists(select 1 from app.collection_requests s where s.proxy_id=r.proxy_id and s.outcome='success' and s.started_at>clock_timestamp()-${PROVEN_PROXY_DAYS}*interval '1 day')`;
      if(Number(spread?.n)>=UNCLASSIFIED_PROXY_LIMIT){
       const reason=`Erori de transport neclasificate pe ${spread!.n} proxy-uri diferite în ${UNCLASSIFIED_PROXY_WINDOW_MINUTES} minute. Verifică jurnalul înainte de reluare.`;

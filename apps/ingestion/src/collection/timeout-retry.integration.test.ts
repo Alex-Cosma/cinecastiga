@@ -18,12 +18,15 @@ describe.skipIf(!url)('durable timeout retries (real PG, no network)',()=>{
   await q`insert into app.collection_batches(id,end_day,next_stream) values('fixture','2026-09-25',0)`;
   await insertTasks(q,[task('fixture','da','da',{authorityId:7848,from:'2026-07-01',to:'2026-09-25',page:0})]);
  });
- async function transport(t:Task,kind:'timeout'|'ok'|'error'|'403'|'timeout403'|'proxy-error'|'503'|'400'|'400-system'|'302-internal'|'302-other'='timeout',patch:Record<string,unknown>={}){
+ async function transport(t:Task,kind:'timeout'|'timeout-unclassified'|'proxy-unclassified'|'ok'|'error'|'403'|'timeout403'|'proxy-error'|'503'|'400'|'400-system'|'302-internal'|'302-other'='timeout',patch:Record<string,unknown>={}){
   const c=await q.reserve();
   const original=setTimeout;
   const timer=vi.spyOn(globalThis,'setTimeout').mockImplementation(((fn:any,ms:any,...args:any[])=>original(fn,ms===45000?20:ms,...args)) as typeof setTimeout);
   try{return await runCollectionRequest(c,{stream:t.stream,worker:'retry-test',method:'POST',url:'https://www.e-licitatie.ro/api-pub/DirectAcquisitionCommon/GetDirectAcquisitionList/',parameters:{pageIndex:0,pageSize:2000},context:{taskId:t.id},...patch},async (signal):Promise<any>=>{
    if(kind==='timeout'||kind==='timeout403')return await new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(kind==='timeout403'?new CollectionTransportError(Error('fixture timeout'),{response:{status:403}}):Error('fixture timeout')),{once:true}));
+   // As the real client marks them (classifyProxyTransport): an abort and an unknown error both look unclassified.
+   if(kind==='timeout-unclassified')return await new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(new CollectionTransportError(Error('fixture aborted'),{retryableProxyTransport:true,unclassifiedTransport:true})),{once:true}));
+   if(kind==='proxy-unclassified')throw new CollectionTransportError(Error('fixture unknown'),{retryableProxyTransport:true,unclassifiedTransport:true});
    if(kind==='proxy-error')throw new CollectionTransportError(Error('fixture socket closed'),{retryableProxyTransport:true});
    if(kind==='error')throw Error('non-timeout transport failure');
    if(kind==='400'||kind==='400-system')return {status:400,value:null,diagnostics:{response:{body:kind==='400'?'Cerere invalidă':['Eroare de sistem 261019-49','The underlying provider failed on EnlistTransaction.']}}};
@@ -175,6 +178,24 @@ describe.skipIf(!url)('durable timeout retries (real PG, no network)',()=>{
    expect((await q`select status from app.collection_tasks`)[0]!.status).toBe('failed');
    expect((await q`select blocked_reason from app.collection_control`)[0]!.blocked_reason).toBeNull();
    await more(9300);await q`update app.collection_proxies set next_allowed_at=null where enabled`;expect(await recoveryStep(q,t=>transport(t,'ok'))).toBe(true);
+  });
+  // 18 December 2026: the collection stopped on three of our own 45-second timeouts in ten minutes.
+  // One connection at a time, so each request goes through the one named.
+  const only=(i:number)=>q`update app.collection_proxies set enabled=id=${`proxy-${i}`},next_allowed_at=null,consecutive_failures=0`;
+  async function proven(){for(let i=1;i<=3;i++){await only(i);await more(9600+i);expect(await recoveryStep(q,t=>transport(t,'ok'))).toBe(true);}}
+  it('timeouts on several proven connections stay timeouts: retried, never a global stop',async()=>{
+   await proven();
+   for(let i=1;i<=3;i++){await only(i);await more(9700+i);await recoveryStep(q,t=>transport(t,'timeout-unclassified'));}
+   expect((await q`select blocked_reason from app.collection_control`)[0]!.blocked_reason).toBeNull();
+   const failed=await q`select proxy_id,error,diagnostics->'unclassifiedTransport' mark from app.collection_requests where outcome='failed' order by id`;
+   expect(failed.every(r=>String(r.error).startsWith('Timeout după 45 de secunde.')&&r.mark===null)).toBe(true);
+   expect(new Set(failed.map(r=>r.proxy_id)).size).toBe(3);
+   expect(await q`select status from app.collection_retries where status='pending'`).toHaveLength(3);
+  });
+  it('unclassified transport errors on three proven connections still stop the collection',async()=>{
+   await proven();
+   for(let i=1;i<=3;i++){await only(i);await more(9800+i);await recoveryStep(q,t=>transport(t,'proxy-unclassified'));}
+   expect((await q`select blocked_reason from app.collection_control`)[0]!.blocked_reason).toMatch(/^Erori de transport neclasificate pe 3 proxy-uri/);
   });
   // Owner, 11 November 2026: a 403 through a proxy disables that proxy only; the task keeps its retry.
   it('a source refusal after a proxy timeout disables only that proxy; the task returns to the queue',async()=>{
