@@ -4,7 +4,7 @@ import {MAX_REVOKED_GROUPS,revalidateApprovedContractIdentities} from '../normal
 import {discoverAndApproveContractIdentities} from '../normalize/discover-contract-identities.js';
 import {runScheduledIdentityRepair} from '../normalize/scheduled-contract-identity.js';
 import { runScheduledMoneyRepair } from '../normalize/scheduled-money-repair.js';
-import { diagnosticError, createDb, createSnapshotHashCache, claimProcessing, claimRepairProcessing, claimRecoveryProcessing, claimMethodologyProcessing, failProcessing, finishProcessing, finishShadowProcessing, rollbackShadowSwap, processingStage, collectionHeartbeat, publishShadowCheckpoint, shadowBuildFromEnv, swapShadowSchemas, type PendingCheckpoint } from '@seap/db';
+import { diagnosticError, createDb, createSnapshotHashCache, claimProcessing, claimRepairProcessing, claimRecoveryProcessing, claimMethodologyProcessing, claimPublishNowProcessing, failProcessing, finishProcessing, finishShadowProcessing, rollbackShadowSwap, processingStage, collectionHeartbeat, publishShadowCheckpoint, shadowBuildFromEnv, swapShadowSchemas, type PendingCheckpoint } from '@seap/db';
 import {runScheduledReferenceRepair} from '../reference/scheduled-repair.js';
 import {runAuthorityUatRepair} from '../reference/authority-uat-repair.js';
 import {runAuthorityFragmentRepair} from '../reference/authority-fragment-repair.js';
@@ -19,8 +19,8 @@ import {deliverOperationalAlerts,smtpSender} from '../alerts/operational-alerts.
 
 async function main() {
  const [command,id,arg]=process.argv.slice(2);
- if(!['claim','claim-repair','claim-recovery','claim-methodology','stage','freeze','refresh','swap','rollback','finish','fail'].includes(command??''))throw Error('Unknown processing command');
- if(!['claim','claim-repair','claim-methodology','rollback'].includes(command!)&&!/^[0-9a-f-]{36}$/.test(id??''))throw Error('A processing run ID is required');
+ if(!['claim','claim-repair','claim-recovery','claim-methodology','claim-publish-now','stage','freeze','refresh','swap','rollback','finish','fail'].includes(command??''))throw Error('Unknown processing command');
+ if(!['claim','claim-repair','claim-methodology','claim-publish-now','rollback'].includes(command!)&&!/^[0-9a-f-]{36}$/.test(id??''))throw Error('A processing run ID is required');
  // The reserved publication session must survive hour-long risk stages.
  const url=new URL(process.env['DATABASE_URL']!);url.searchParams.set('max_lifetime','0');
  const {db,sql}=createDb(url.toString());
@@ -38,6 +38,11 @@ async function main() {
   if(command==='claim-repair'){const run=await claimRepairProcessing(sql,id!);console.log(run.id);return;}
   if(command==='claim-recovery'){const run=await claimRecoveryProcessing(sql,id!);console.log(run.id);return;}
   if(command==='claim-methodology'){const run=await claimMethodologyProcessing(sql);console.log(run.id);return;}
+  // Owner-authorized publication now, with the site open: only where the host builds in the shadow schemas.
+  if(command==='claim-publish-now'){
+   if(process.env['PROCESSING_MODE']!=='shadow')throw Error('A publication now needs the shadow build (PROCESSING_MODE=shadow); in place it would close the site');
+   const run=await claimPublishNowProcessing(sql);console.log(run.id);return;
+  }
   if(command==='fail'){await failProcessing(sql,id!);return;}
   if(command==='rollback'){
    // Operator only (process-nightly.sh --rollback): yesterday's schemas back, until the next build drops them.

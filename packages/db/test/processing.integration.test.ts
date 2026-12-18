@@ -1,6 +1,6 @@
 import {afterAll,beforeEach,describe,expect,it} from 'vitest';
 import {createDb} from '../src/client.js';
-import {claimProcessing,claimRepairProcessing,claimRecoveryProcessing,claimMethodologyProcessing,processingStage,failProcessing,finishProcessing,processingSchedule,publicSiteGate} from '../src/processing.js';
+import {claimProcessing,claimRepairProcessing,claimRecoveryProcessing,claimMethodologyProcessing,claimPublishNowProcessing,processingStage,failProcessing,finishProcessing,processingSchedule,publicSiteGate} from '../src/processing.js';
 import {CONTRACT_REPORTING_VERSION} from '../src/contract-reporting.js';
 import {FLAGS_METHODOLOGY_VERSION} from '../src/profile-flags.js';
 const url=process.env['TEST_DATABASE_URL'];
@@ -38,6 +38,35 @@ suite('scheduled publication state machine (no network)',()=>{
   expect((await q`select trigger,scope,status from app.processing_runs where id=${run.id}::uuid`)[0]).toMatchObject({trigger:'manual',scope:'full',status:'running'});
   expect((await q`select paused,maintenance from app.collection_control`)[0]).toMatchObject({paused:true,maintenance:true});
   await expect(claimMethodologyProcessing(q)).rejects.toThrow('maintenance');
+ });
+ // Owner, 18 December 2026: a deployed change published the same day, with the site open.
+ it('starts one authorized shadow publication now: site open, collection paused, the scheduled runs untouched',async()=>{
+  // Today's scheduled run has already been published.
+  const [day]=await q`select (clock_timestamp() at time zone 'Europe/Bucharest')::date::text d, extract(dow from clock_timestamp() at time zone 'Europe/Bucharest')::int w`;
+  await q`insert into app.processing_runs(scheduled_day,scope,control_revision,before_control,status,completed_at) values(${day!.d}::date,'daily',1,'{}','ready',clock_timestamp())`;
+  await q`update app.collection_control set risk_weekday=${(Number(day!.w)+3)%7}`;
+  const run=await claimPublishNowProcessing(q);
+  expect(run).toMatchObject({scope:'daily',mode:'shadow'});
+  expect((await q`select trigger,scope,status,mode,before_control from app.processing_runs where id=${run.id}::uuid`)[0])
+   .toMatchObject({trigger:'manual',scope:'daily',status:'running',mode:'shadow',before_control:{paused:false,maintenance:false}});
+  expect((await q`select paused,maintenance,collection_during_maintenance from app.collection_control`)[0]).toEqual({paused:true,maintenance:false,collection_during_maintenance:false});
+  expect(await publicSiteGate(q)).toBe(true);
+  expect((await q`select actor_name,after from app.collection_audit where action='processing-start'`)[0]).toMatchObject({actor_name:'Publicare autorizată acum',after:{trigger:'manual',mode:'shadow',maintenance:false}});
+  // Never two at once; a failure leaves the site open and collection as it was.
+  await expect(claimPublishNowProcessing(q)).rejects.toThrow('unfinished publication');
+  await failProcessing(q,run.id);
+  expect((await q`select paused,maintenance from app.collection_control`)[0]).toEqual({paused:false,maintenance:false});
+  expect(await publicSiteGate(q)).toBe(true);
+  // The next day's scheduled run is claimed as usual.
+  const [next]=await q`select (((clock_timestamp() at time zone 'Europe/Bucharest')::date+1+time '05:30') at time zone 'Europe/Bucharest') at`;
+  expect(await claimProcessing(q,new Date(next!.at),'shadow')).not.toBeNull();
+ });
+ it('refuses a publication now under maintenance, and takes the scheduled scope: full after a new methodology',async()=>{
+  await q`update app.collection_control set maintenance=true`;
+  await expect(claimPublishNowProcessing(q)).rejects.toThrow('maintenance');
+  await q`update app.collection_control set maintenance=false`;
+  await q`update app.monitoring_refreshes set methodology=methodology||${JSON.stringify({flags:'rf-2026.17'})}::jsonb`;
+  expect((await claimPublishNowProcessing(q)).scope).toBe('full');
  });
  it('runs full on a weekday after a new signals methodology, so the risk is rebuilt before a daily run needs it',async()=>{
   await q`update app.monitoring_refreshes set methodology=methodology||${JSON.stringify({flags:'rf-2026.17'})}::jsonb`;

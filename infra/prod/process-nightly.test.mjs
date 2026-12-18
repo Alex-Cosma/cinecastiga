@@ -12,7 +12,7 @@ async function run(failure='',due=true,args=[],rawResume=false,mode='in-place'){
   await mkdir(join(dir,'bin'));await mkdir(join(dir,'.git'));await mkdir(join(dir,'infra/prod'),{recursive:true});
   const docker=`echo "docker $*" >> "$TEST_LOG"
 case "$*" in
- *"processing.js claim"|*"processing.js claim-repair reference-import-v1"|*"processing.js claim-recovery 11111111-1111-4111-8111-111111111111") if read -r caller_input; then echo "CONSUMED_CALLER_INPUT" >> "$TEST_LOG"; fi; if [ "$TEST_DUE" = yes ]; then echo 00000000-0000-4000-8000-000000000001; fi;;
+ *"processing.js claim"|*"processing.js claim-publish-now"|*"processing.js claim-repair reference-import-v1"|*"processing.js claim-recovery 11111111-1111-4111-8111-111111111111") if read -r caller_input; then echo "CONSUMED_CALLER_INPUT" >> "$TEST_LOG"; fi; if [ "$TEST_DUE" = yes ]; then echo 00000000-0000-4000-8000-000000000001; fi;;
  *"ps --status running -q collection") echo collection-fixture;;
  "inspect --format "*) echo False;;
  *"select mode from app.processing_runs"*) echo "$TEST_MODE";;
@@ -122,6 +122,16 @@ test('a shadow build keeps the site open: no 503, documents keep working, prepar
  let at=-1;for(const step of order){const i=r.calls.indexOf(step,at+1);assert.ok(i>at,`${step} after the previous step`);at=i;}
  assert.doesNotMatch(r.calls,/stop collection documents|curl -sS -o \/dev\/null -w %\{http_code\} https:\/\/cinecastiga\.ro\/domenii.*\n.*sleep 30|processing\.js finish |sleep 30/);
  assert.doesNotMatch(r.calls,/processor node apps\/ingestion\/dist\/scripts\/processing\.js refresh/);
+});
+// Owner, 18 December 2026: a deployed change published the same day, as a shadow build (the claim refuses any other).
+test('an authorized publication now takes the shadow path: the site never closes, nothing is finished in place',async()=>{
+ const r=await run('',true,['--publish-now'],false,'shadow');assert.equal(r.status,0);
+ assert.match(r.calls,/processing\.js claim-publish-now\n/);
+ const order=['processing.js claim-publish-now','stop collection','processing.js freeze','pg_dump','backup-verified','shadow-prepare cinecastiga-postgres-1 seap','processing.js refresh','processing.js swap','restart web'];
+ let previous=-1;for(const step of order){const position=r.calls.indexOf(step);assert.ok(position>previous,step);previous=position;}
+ assert.doesNotMatch(r.calls,/stop collection documents|processing\.js finish |processing\.js fail |CONSUMED_CALLER_INPUT/);
+ const failed=await run('refresh',true,['--publish-now'],false,'shadow');assert.equal(failed.status,1);
+ assert.match(failed.calls,/processing\.js fail /);assert.doesNotMatch(failed.calls,/processing\.js swap |restart web/);
 });
 test('a failed shadow build or preparation changes nothing published: no swap, no web restart, the run is failed',async()=>{
  for(const failure of ['prepare','refresh']){

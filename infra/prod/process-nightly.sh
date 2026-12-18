@@ -21,6 +21,9 @@ case "${1:-}" in
  --recover-failed) [[ "${2:-}" =~ ^[a-f0-9-]{36}$ ]] || exit 2; run_id=$(run claim-recovery "$2");;
  # Operator-authorized full publication right after a new signals methodology (refused otherwise).
  --methodology-now) run_id=$(run claim-methodology);;
+ # Operator-authorized publication now, with the site open (owner, 18 December 2026): a shadow build only; refused
+ # where the host builds in place, under maintenance, or with a publication running. Tomorrow's scheduled run is separate.
+ --publish-now) run_id=$(run claim-publish-now);;
  # Operator only, with the owner's consent: yesterday's publication back (blue/green), until the next build. Refused
  # after a deploy that changed the schemas' structure is not checked here: read docs/handover/05-operations.md first.
  --rollback) run rollback; docker compose restart web; echo "rolled back $(date -u +%FT%TZ)"; exit 0;;

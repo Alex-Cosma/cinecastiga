@@ -90,6 +90,36 @@ export async function claimMethodologyProcessing(q: DbSql) {
  });
 }
 
+/**
+ * Explicit host invocation only (`process-nightly.sh --publish-now`), with the owner's consent (18 December 2026): one
+ * more publication today, when a deployed change must not wait for the next scheduled run. Only as a shadow build
+ * (blue/green): the site stays open and nothing live changes until the swap; a failure leaves the previous
+ * publication. Scope as a scheduled run's. Refused under maintenance or with a publication running. Never consumes or
+ * rewrites a scheduled run: tomorrow's starts as usual.
+ */
+export async function claimPublishNowProcessing(q: DbSql) {
+ return q.begin(async tx=>{
+  const [c]=await tx`select *, (clock_timestamp() at time zone 'Europe/Bucharest')::date::text as run_day,
+    extract(dow from clock_timestamp() at time zone 'Europe/Bucharest')::int weekday
+    from app.collection_control where id=1 for update`;
+  if(!c||c.maintenance)throw Error('An existing maintenance must be resolved first');
+  if((await tx`select id from app.processing_runs where status='running' limit 1`).length)throw Error('An unfinished publication requires recovery');
+  const [previous]=await tx`select methodology from app.monitoring_refreshes where status='ready' order by version desc limit 1`;
+  const reportingChanged=previous?.methodology?.contractReporting!==CONTRACT_REPORTING_VERSION;
+  const flagsChanged=previous?.methodology?.flags!==FLAGS_METHODOLOGY_VERSION;
+  const scope=reportingChanged||flagsChanged||c.weekday===c.risk_weekday?'full':'daily';
+  const [run]=await tx`insert into app.processing_runs(scheduled_day,trigger,scope,control_revision,before_control,mode)
+    values(${c.run_day}::date,'manual',${scope},${c.revision+1},${JSON.stringify({paused:c.paused,maintenance:c.maintenance,revision:c.revision})}::jsonb,'shadow')
+    returning id,scope`;
+  // As a scheduled shadow build: collection pauses, the site keeps serving the live schemas.
+  await tx`update app.collection_control set paused=true,collection_during_maintenance=false,revision=revision+1,updated_at=clock_timestamp() where id=1`;
+  await tx`insert into app.collection_audit(actor_id,actor_name,action,before,after)
+    values('system:processor','Publicare autorizată acum','processing-start',${JSON.stringify({paused:c.paused})}::jsonb,
+      ${JSON.stringify({runId:run!.id,scope,trigger:'manual',mode:'shadow',maintenance:false,reportingChanged,flagsChanged})}::jsonb)`;
+  return {id:String(run!.id),scope:String(run!.scope),mode:'shadow' as const};
+ });
+}
+
 /** Explicit host invocation only: one full publication retry for the latest
  * failed run, while its retained maintenance and operator control are unchanged.
  * Never resets the failed run; the scheduled run for a later day stays separate. */
