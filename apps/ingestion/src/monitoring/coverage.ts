@@ -19,7 +19,9 @@ export async function monitoringSourceCoverage(q: DbSql): Promise<Record<string,
 /** A well-shaped but stale inventory cannot establish a baseline. */
 export async function validateCoverageCounts(q: DbSql) {
   const rows = await q`with current_counts as (
-    select 'da' dataset, count(*)::text available from core.direct_acquisitions
+    -- The inventory's "available" is the catalogue's records; the award notices are counted apart, as
+    -- "award_notices" (normalize/coverage.ts).
+    select 'da' dataset, count(*)::text available from core.direct_acquisitions where award_notice_id is null
     union all select 'contracts', count(*)::text from core.contracts
     union all select 'ted', count(*)::text from core.ted_notices
   ) select n.dataset, n.available, c.observation->>'available' recorded,

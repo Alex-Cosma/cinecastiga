@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { createDb, type DbSql } from "@seap/db";
+import { validateCoverageCounts } from "../monitoring/coverage.js";
 import { runCoverage } from "./coverage.js";
 import { TED_NORMALIZATION_VERSION } from "./ted.js";
 
@@ -110,6 +111,9 @@ describe("runCoverage (isolated rollback fixtures)", () => {
       ] });
       const [generation] = await q`select count(distinct calculated_at)::int n from marts.data_coverage`;
       expect(generation?.["n"]).toBe(1);
+      // The snapshot's own check counts what the inventory calls available: with award notices in the table, the
+      // catalogue's records alone (the publication of 18 December 2026 stopped here, comparing them with every row).
+      expect(await validateCoverageCounts(q)).toMatchObject({ check: "coverage_record_counts", passed: true });
     });
   });
 
