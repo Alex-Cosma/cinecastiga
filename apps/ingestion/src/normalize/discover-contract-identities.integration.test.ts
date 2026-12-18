@@ -1,6 +1,6 @@
 import {runCoverage} from './coverage.js';
 import {afterAll,describe,it,expect} from 'vitest';
-import {createDb,type DbSql,readContractIdentityQuality,readContractIdentityMembers,claimProcessing,CONTRACT_REPORTING_VERSION,canonicalContract,assertContractExclusionsQuality} from '@seap/db';
+import {createDb,type DbSql,readContractIdentityQuality,readContractIdentityMembers,claimProcessing,CONTRACT_REPORTING_VERSION,FLAGS_METHODOLOGY_VERSION,canonicalContract,assertContractExclusionsQuality} from '@seap/db';
 import {seedVerifiedIdentity} from '../test/contract-identity-fixture.js';
 import {discoverAndApproveContractIdentities,AUTOMATIC_IDENTITY_REASON} from './discover-contract-identities.js';
 import {prepareApprovedRevalidation} from './revalidate-contract-identities.js';
@@ -78,7 +78,7 @@ describe.skipIf(!isolated)('automatic publication discovery inside the productio
    await q`update app.processing_runs set status='ready',completed_at=clock_timestamp()`;
    await q`update app.collection_control set maintenance=false,paused=false`;
    await q`insert into app.monitoring_refreshes(kind,status,methodology,completed_at)
-     values('coordinated','ready',${JSON.stringify({contractReporting:CONTRACT_REPORTING_VERSION})}::jsonb,clock_timestamp())`;
+     values('coordinated','ready',${JSON.stringify({contractReporting:CONTRACT_REPORTING_VERSION,flags:FLAGS_METHODOLOGY_VERSION})}::jsonb,clock_timestamp())`;
    expect(await claimProcessing(q,new Date('2026-10-13T02:05:00Z'))).toMatchObject({scope:'daily'});
    const rows=await q`select after->>'reportingChanged' changed from app.collection_audit order by id`;
    expect(rows.map(r=>r.changed)).toEqual(['true','false']);
@@ -90,7 +90,7 @@ describe.skipIf(!isolated)('automatic publication discovery inside the productio
   await expect(sql.begin(async tx=>{
    const prefix=`discovery_${process.pid}`;
    for(const [schema,tables] of Object.entries({app:['processing_runs','collection_control','collection_audit','data_repairs'],
-     core:['contracts','awards','entities','contract_winners','direct_acquisitions','ted_notices','ted_lot_results'],raw:['raw_documents'],
+     core:['contracts','awards','entities','contract_winners','direct_acquisitions','da_award_online','ted_notices','ted_lot_results'],raw:['raw_documents'],
      marts:['data_coverage','contract_value_review','contract_notice_frameworks','contract_transactions','contract_transactions_held','da_transactions','contract_identity_revisions','contract_identity_exclusions','contract_identity_archives','contract_identity_candidates','contract_identity_observations','contract_identity_decisions','contract_identity_members']})) {
     await tx.unsafe(`create schema ${prefix}_${schema}`);
     for(const table of tables)await tx.unsafe(`create table ${prefix}_${schema}.${table} (like ${schema}.${table} including all)`);
@@ -120,7 +120,9 @@ describe.skipIf(!isolated)('automatic publication discovery inside the productio
    await q`update app.collection_control set maintenance=false`;
    await expect(discoverAndApproveContractIdentities(q,run)).rejects.toThrow('maintenance');
    await q`update app.collection_control set maintenance=true`;
-   await q`delete from raw.raw_documents where id=4`;
+   // No contract page of either publication: nothing is proven by the archive. (With one of them archived, the other
+   // is attested by its own record since 18 December 2026: contract-identity.ts, CORE_RECORD.)
+   await q`delete from raw.raw_documents where id in (2,4)`;
    expect(await discoverAndApproveContractIdentities(q,run)).toMatchObject({approvedGroups:0,excludedGroups:1,excludedPublications:2});
    expect(await q`select id from core.contracts c where ${canonicalContract(q)}`).toHaveLength(0);
    expect(await q`select id from core.contracts`).toHaveLength(2);

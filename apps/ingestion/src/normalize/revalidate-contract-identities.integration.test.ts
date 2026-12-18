@@ -42,7 +42,18 @@ describe.skipIf(!isolated)('backed-up publication evidence revalidation',()=>{
    // Chunked hashes equal one read: cohorts span every publication of the notice number.
    const single=await readContractIdentityMembers(q,['1','2','3']);
    expect(await currentSnapshotHashes(q,['1','2','3'],1)).toEqual(new Map(single.map(r=>[String(r.identity.id),String(r.snapshot_hash)])));
-   await expect(revalidateApprovedContractIdentities(q,run)).rejects.toThrow('missing_archive');
+   // Owner, 18 December 2026: an identical third publication whose contract page is not archived is attested by its own
+   // record, beside the two proven ones; one that differs from them still needs its archive.
+   const attested=Error('attested');
+   await expect(q.begin(async nested=>{
+    expect(await revalidateApprovedContractIdentities(nested as unknown as DbSql,run)).toMatchObject({changedGroups:1});
+    expect((await nested`select evidence->'proofs' proofs from marts.contract_identity_candidates where active`)[0]!.proofs.map((p:{source:string})=>p.source).sort()).toContain('core-record');
+    throw attested;
+   })).rejects.toBe(attested);
+   await expect(q.begin(async nested=>{
+    await nested`update core.contracts set contract_value=110 where id=3`;
+    await revalidateApprovedContractIdentities(nested as unknown as DbSql,run);
+   })).rejects.toThrow('missing_archive');
    expect((await q`select count(*)::int n from marts.contract_identity_revisions`)[0]!.n).toBe(0);
    const third=structuredClone(archives.slice(2));
    third[0]!.payload.caNoticeId=300;third[0]!.payload.noticeStateDate='2026-10-03T10:00:00+03:00';third[1]!.payload.caNoticeId=300;

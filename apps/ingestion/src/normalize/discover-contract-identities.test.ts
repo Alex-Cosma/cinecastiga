@@ -18,9 +18,16 @@ describe('new economic identity discovery',()=>{
   const changed={...copy,[field]:'different'};
   expect(discoverPublicationGroups([base,changed],[...sources(base),...sources(changed)])).toHaveLength(0);
  });
- it('does not approve matches without both original archives',()=>{
-  const [g]=discoverPublicationGroups([base,copy],sources(copy));
+ it('does not approve matches none of which is proven by the archive',()=>{
+  const [g]=discoverPublicationGroups([base,copy],[]);
   expect(g!.status).toBe('needs_evidence');expect(g!.reasons).toContain('missing_archive');
+ });
+ // Owner, 18 December 2026: an identical repeat whose own contract page is no longer archived is attested by its
+ // record once another publication of the group is proven (contract-identity.ts, CORE_RECORD).
+ it('verifies an identical repeat when one publication is proven and the other has lost its archived page',()=>{
+  const [g]=discoverPublicationGroups([base,copy],sources(copy));
+  expect(g!.status).toBe('source_verified');
+  expect(g!.proofs.map(p=>p.source).sort()).toEqual(['core-record','fixture']);
  });
  it('counts an unflagged changed amount once at the latest value, recording the change (owner decision 2026-10-12)',()=>{
   const changed={...copy,value:'22000000'};

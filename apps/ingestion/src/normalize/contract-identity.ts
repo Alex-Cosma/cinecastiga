@@ -39,7 +39,7 @@ const NO_PROCEDURE_ID_TYPES=new Set(['Negociere fara publicare prealabila','Norm
 /** Bump whenever an assessment rule in this file changes: the next revalidation
  * is then full, targeted runs wait for a clean full baseline, and approvals
  * revoked under the previous rules may be approved again. */
-export const IDENTITY_RULES_VERSION='contract-identity-rules-20261018';
+export const IDENTITY_RULES_VERSION='contract-identity-rules-20261218';
 /** Explicit amendment wording in a later publication title. "act ad 61801/08.09.2026"
  * names a numbered addendum (CAN1148579, 18 October 2026). */
 const ADDENDUM_TITLE=/valoare modificata prin AA |act\s*adi[tț]ional|\bact\s*adit\b|\bact\s*ad\.?\s+(?:dimin|major|supl)|\bact\s*ad\.?\s*(?:nr\.?\s*)?\d|\bad\s+(?:diminuare|majorare|suplimentare)\b|\bsuplim(?:entare)?\s+AC\b/i;
@@ -102,6 +102,20 @@ export function versionChangeKind(old:IdentityContract,next:IdentityContract,val
  if(titleChanged&&sameWinners&&ADDENDUM_TITLE.test(next.title??''))return 'addendum_in_title';
  return null;
 }
+/**
+ * A publication whose contract page is no longer in the archive (owner, 18 December 2026). The page of a contract
+ * collected before the raw archive was kept cannot be read again, and without it a republished contract stayed out of
+ * every total with all its publications: 2,669 groups, of which 2,667 agreed on every field of identity.
+ *
+ * Such a publication is now attested by its own stored record, in a group only (never alone, never the legacy pair
+ * rule), when (a) another publication of the group is proven by the archive, and (b) the group's records agree on the
+ * contract: the version anchor (notice number, authority, contract number, date, currency, lot, CPV, procedure,
+ * acquisition type) for versions, the whole signature (with value, title and winners) otherwise. Both are required of
+ * every group before this point (`different_contract_fields`). Versions also need its archived notice, for the
+ * publication order; an identical repeat does not. Its proof is marked `source: 'core-record'` and carries no contract
+ * type or conditions: those are compared between archived pages only.
+ */
+const CORE_RECORD='core-record';
 function assessPublications(members:IdentityContract[],archives:ArchivedAward[],extended:boolean,versions=false,single=false) {
  archives=[...archives].sort((a,b)=>`${a.source}:${a.rawId}:${a.hash}`.localeCompare(`${b.source}:${b.rawId}:${b.hash}`));
  const ordered=[...members].sort((a,b)=>a.id.localeCompare(b.id,'en',{numeric:true}));
@@ -113,6 +127,7 @@ function assessPublications(members:IdentityContract[],archives:ArchivedAward[],
  }
  const proofs:Record<string,unknown>[]=[];
  const procedures:string[]=[];
+ const attested:{c:IdentityContract;procedure:string|null;notices:ArchivedAward[]}[]=[];
  for(const c of ordered) {
   const notices=archives.filter(a=>a.endpoint==='award-list:v1'&&String(a.payload.caNoticeId)===c.noticeId&&a.payload.noticeNo===c.noticeNo);
   const matches=archives.flatMap(a=>a.endpoint==='award-contracts:v1'&&String(a.payload.caNoticeId)===c.noticeId&&Array.isArray(a.payload.items)
@@ -124,6 +139,14 @@ function assessPublications(members:IdentityContract[],archives:ArchivedAward[],
   const noProcedureId=authorityMatches.length>0&&authorityMatches.every(a=>a.payload.procedureId==null&&NO_PROCEDURE_ID_TYPES.has(a.payload.sysProcedureType?.text)&&a.payload.sysProcedureType?.text===c.procedure);
   const goodNotices=authorityMatches.filter(a=>a.payload.procedureId!=null||noProcedureId);
   if(authorityMatches.length&&!goodNotices.length)reasons.push('missing_procedure');
+  if(!matches.length&&extended&&!single&&(goodNotices.length>0||(!versions&&!notices.length))){
+   // The contract page is not archived: the record may attest itself (CORE_RECORD), decided after the loop.
+   for(const a of goodNotices)if(!String(a.payload.cpvCodeAndName??'').startsWith(c.cpv+' - ')||a.payload.sysProcedureType?.text!==c.procedure||a.payload.sysAcquisitionContractType?.text!==c.acquisition||a.payload.sysNoticeState?.text!=='Publicat')reasons.push('archive_notice_disagrees_with_core');
+   const ids=[...new Set(goodNotices.map(a=>a.payload.procedureId!=null?String(a.payload.procedureId):`notice:${c.noticeNo}`))];
+   if(ids.length>1){reasons.push('conflicting_procedure');continue;}
+   attested.push({c,procedure:ids[0]??null,notices:goodNotices});
+   continue;
+  }
   if(!goodNotices.length||!matches.length){if(!notices.length||!matches.length)reasons.push('missing_archive');continue;}
   for(const a of goodNotices)if(!String(a.payload.cpvCodeAndName??'').startsWith(c.cpv+' - ')||a.payload.sysProcedureType?.text!==c.procedure||a.payload.sysAcquisitionContractType?.text!==c.acquisition||a.payload.sysNoticeState?.text!=='Publicat')reasons.push('archive_notice_disagrees_with_core');
   const procedureIds=[...new Set(goodNotices.map(a=>a.payload.procedureId!=null?String(a.payload.procedureId):`notice:${c.noticeNo}`))];
@@ -159,8 +182,22 @@ function assessPublications(members:IdentityContract[],archives:ArchivedAward[],
     modificationEvidence:matches.map(m=>({count:m.item.modifiedCount,hasVersions:m.item.hasModifiedVersions,hash:m.a.hash}))}:{}),
    url:`https://www.e-licitatie.ro/pub/notices/ca-notices/view-c/${c.noticeId}`});
  }
+ if(attested.length){
+  // Never on its own word alone: one publication of the group must be proven by the archive.
+  if(!proofs.length)reasons.push('missing_archive');
+  else for(const {c,procedure,notices} of attested){
+   if(procedure)procedures.push(procedure);
+   proofs.push({contract:c.publicId,notice:c.noticeId,...(procedure?{procedure}:{}),source:CORE_RECORD,
+    ...(notices.length?{noticeSource:notices[0]!.source,noticeHash:notices[0]!.hash}:{}),
+    contractType:null,conditions:null,
+    ...(versions?{publishedAt:[...new Set(notices.map(a=>a.payload.noticeStateDate))],modificationEvidence:[]}:{}),
+    url:`https://www.e-licitatie.ro/pub/notices/ca-notices/view-c/${c.noticeId}`});
+  }
+  if(new Set(procedures).size>1)reasons.push('different_procedures');
+ }
  if(procedures.length===ordered.length&&new Set(procedures).size!==1)reasons.push('different_procedures');
- if(proofs.length>=2&&new Set(proofs.map(p=>JSON.stringify([p.contractType,p.conditions]))).size!==1)reasons.push('different_source_conditions');
+ const archived=proofs.filter(p=>p.source!==CORE_RECORD);
+ if(archived.length>=2&&new Set(archived.map(p=>JSON.stringify([p.contractType,p.conditions]))).size!==1)reasons.push('different_source_conditions');
  const moneyIdentity=(p:Record<string,unknown>)=>{
   const m=ordered.find(c=>c.publicId===p.contract)!;
   const monetary=p.money as {originalCurrency:string;originalValue:string}|undefined;

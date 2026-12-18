@@ -131,9 +131,70 @@ describe('source verification of additional publications',()=>{
   const revised={...third,value:'110'};
   expect(assessContractPublicationGroup([base,other,revised],[...archives(),...sources(third)]).reasons).toContain('different_contract_fields');
  });
- it('rejects a missing source or repeated member within a publication',()=>{
-  expect(assessContractPublicationGroup([base,other,third],archives()).status).toBe('needs_evidence');
+ it('rejects a repeated member within a publication, and a group no publication of which is archived',()=>{
   expect(assessContractPublicationGroup([base,other,other],archives()).reasons).toContain('ambiguous_multiplicity');
+  const none=assessContractPublicationGroup([base,other,third],[]);
+  expect(none.status).toBe('needs_evidence');expect(none.reasons).toEqual(['missing_archive']);expect(none.proofs).toHaveLength(0);
+ });
+});
+
+// Owner, 18 December 2026: a republished contract whose old contract page is no longer in the archive stayed out of
+// every total with all its publications (Primăria Târgu Jiu, contracts 37 and 45 of 2024, republished in 2026).
+describe('a publication without its archived contract page is attested by its own record, in a proven group',()=>{
+ const third={...base,id:'3',publicId:'103',noticeId:'12'};
+ const noticeOnly=(c:IdentityContract)=>sources(c).slice(0,1);
+ it('an identical repeat: verified once another publication is proven by the archive',()=>{
+  for(const lost of [noticeOnly(third),[]]){
+   const r=assessContractPublicationGroup([base,other,third],[...archives(),...lost]);
+   expect(r.status).toBe('source_verified');expect(r.reasons).toEqual([]);expect(r.proofs).toHaveLength(3);
+   const proof=r.proofs.find(p=>p.contract==='103')!;
+   expect(proof).toMatchObject({source:'core-record',contract:'103',notice:'12',contractType:null,conditions:null});
+   expect(proof).not.toHaveProperty('rawId');
+   expect(r.fingerprint).not.toBe(assessContractPublicationGroup([base,other,third],[...archives(),...sources(third)]).fingerprint);
+  }
+  // Two of three attested, one proven.
+  expect(assessContractPublicationGroup([base,other,third],sources(base)).status).toBe('source_verified');
+ });
+ it('never the legacy pair rule and never a publication on its own',()=>{
+  expect(assessContractIdentity([base,other],sources(other)).status).toBe('needs_evidence');
+  expect(assessContractIdentity([base,other],[...sources(other),...noticeOnly(base)]).reasons).toEqual(['missing_archive']);
+ });
+ it('still refuses a record that differs, a notice that disagrees and another procedure',()=>{
+  expect(assessContractPublicationGroup([base,other,{...third,winners:['20','21'],winnerCuis:['15219174','4278337']}],archives()).status).toBe('conflict');
+  const cancelled=noticeOnly(third);cancelled[0]!.payload.sysNoticeState.text='Anulat';
+  expect(assessContractPublicationGroup([base,other,third],[...archives(),...cancelled]).reasons).toContain('archive_notice_disagrees_with_core');
+  const elsewhere=noticeOnly(third);elsewhere[0]!.payload.procedureId=56;
+  expect(assessContractPublicationGroup([base,other,third],[...archives(),...elsewhere]).reasons).toContain('different_procedures');
+  const foreign=noticeOnly(third);foreign[0]!.payload.contractingAuthorityNameAndFN='15219174 - Alta autoritate';
+  expect(assessContractPublicationGroup([base,other,third],[...archives(),...foreign]).status).toBe('conflict');
+ });
+ it('compares contract type and conditions between archived pages only',()=>{
+  const all=archives();all[3]!.payload.items[0].conditions={different:true};
+  expect(assessContractPublicationGroup([base,other,third],[...all,...noticeOnly(third)]).reasons).toEqual(['different_source_conditions']);
+ });
+ describe('versions',()=>{
+  const old={...base,id:'1',publicId:'101',noticeId:'10'};
+  const republished={...base,id:'5',publicId:'105',noticeId:'15',value:'110'};
+  const dated=(a:ArchivedAward[],when:string)=>{a[0]!.payload.noticeStateDate=when;return a;};
+  const fresh=(flagged:boolean)=>{const a=dated(sources(republished),'2026-10-21T10:46:55+03:00');
+   Object.assign(a[1]!.payload.items[0],{contractValue:110,defaultCurrencyContractValue:110,hasModifiedVersions:flagged,modifiedCount:flagged?1:0});return a;};
+  it('the old publication keeps its place in time from its archived notice; the republished value counts',()=>{
+   const r=assessContractVersions([old,republished],[...dated(noticeOnly(old),'2024-07-18T09:00:00+03:00'),...fresh(true)]);
+   expect(r.status).toBe('source_verified');expect(r.latestPublicId).toBe('105');expect(r.methodology).toBe('contract-identity-3');
+   expect(r.proofs.find(p=>p.contract==='101')).toMatchObject({source:'core-record',publishedAt:['2024-07-18T09:00:00+03:00'],modificationEvidence:[]});
+  });
+  it('an unflagged change of value is recorded as one (owner decision 2026-10-12)',()=>{
+   const r=assessContractVersions([old,republished],[...dated(noticeOnly(old),'2024-07-18T09:00:00+03:00'),...fresh(false)]);
+   expect(r.status).toBe('source_verified');expect(r.versionChanges).toEqual([{from:'101',to:'105',kind:'value_changed_without_amendment'}]);
+  });
+  it('a version without its archived notice has no place in time: still excluded',()=>{
+   const r=assessContractVersions([old,republished],fresh(true));
+   expect(r.status).toBe('needs_evidence');expect(r.reasons).toEqual(['missing_archive']);
+  });
+  it('a changed title without amendment wording stays excluded',()=>{
+   const renamed={...republished,title:'Contract nr. 9'};const a=fresh(false);a[1]!.payload.items[0].contractTitle='Contract nr. 9';
+   expect(assessContractVersions([old,renamed],[...dated(noticeOnly(old),'2024-07-18T09:00:00+03:00'),...a]).reasons).toContain('missing_amendment_evidence');
+  });
  });
 });
 
