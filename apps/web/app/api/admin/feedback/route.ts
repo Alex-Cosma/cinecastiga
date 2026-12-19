@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { validCollectionOrigin } from "@/lib/admin/collection-origin";
-import { feedbackAnswerInput, feedbackIdValid, type FeedbackMail } from "@/lib/feedback-shared";
+import { DECLINE_NEEDS_REASON, feedbackAnswerInput, feedbackIdValid, type FeedbackMail } from "@/lib/feedback-shared";
 import { feedbackBody } from "@/lib/feedback-http";
-import { feedbackStore } from "@/lib/feedback";
+import { feedbackStore, FeedbackReasonError } from "@/lib/feedback";
 import { deliverFeedbackNotice } from "@/lib/feedback-notice";
 import { sendPlainMail } from "@/lib/mail";
 export const runtime = "nodejs";
@@ -27,7 +27,8 @@ export async function DELETE(request:Request) {
   catch { return NextResponse.json({ error:"Ștergerea nu a putut fi confirmată. Reîncearcă." },{ status:503,headers }); }
 }
 /**
- * The administrator's state and answer for one ticket (owner, 6 December 2026). When the author left an address and
+ * The administrator's step on one ticket (owner, 6 December 2026): a state and, optionally, one more answer in its
+ * conversation (19 December 2026). When the author left an address and
  * there is something new to tell, one notice leaves; `mail` says what happened to it, so a notice that did not leave
  * is seen and can be sent by saving again. The address is erased once a closed ticket's notice has left.
  */
@@ -48,5 +49,8 @@ export async function PATCH(request:Request) {
       if (mail === "sent") { try { await store.notified(saved.due); } catch { /* the next save tells it again */ } entry = { ...entry,mailPending:false,wantsEmail:entry.status === "new" || entry.status === "working" }; }
     }
     return NextResponse.json({ ok:true,mail,entry },{ headers });
-  } catch { return NextResponse.json({ error:"Răspunsul nu a putut fi salvat. Reîncearcă." },{ status:503,headers }); }
+  } catch (e) {
+    if (e instanceof FeedbackReasonError) return NextResponse.json({ error:DECLINE_NEEDS_REASON },{ status:400,headers });
+    return NextResponse.json({ error:"Răspunsul nu a putut fi salvat. Reîncearcă." },{ status:503,headers });
+  }
 }

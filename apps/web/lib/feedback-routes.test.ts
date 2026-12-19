@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-const mocks=vi.hoisted(()=>({ session:vi.fn(),list:vi.fn(),remove:vi.fn(),submit:vi.fn(),answer:vi.fn(),notified:vi.fn(),mine:vi.fn(),mail:vi.fn() }));
+const mocks=vi.hoisted(()=>({ session:vi.fn(),list:vi.fn(),remove:vi.fn(),submit:vi.fn(),answer:vi.fn(),notified:vi.fn(),mine:vi.fn(),reply:vi.fn(),mail:vi.fn() }));
 vi.mock("@/lib/auth",()=>({auth:{api:{getSession:mocks.session}}}));
 vi.mock("@/lib/admin/collection-origin",()=>import("./admin/collection-origin"));
 vi.mock("@/lib/feedback-shared",()=>import("./feedback-shared"));
@@ -10,6 +10,8 @@ vi.mock("@/lib/feedback-notice",()=>import("./feedback-notice"));
 vi.mock("@/lib/mail",()=>({sendPlainMail:mocks.mail}));
 import { GET,DELETE,PATCH } from "../app/api/admin/feedback/route";
 import { POST as MINE } from "../app/api/feedback/mine/route";
+import { POST as REPLY } from "../app/api/feedback/reply/route";
+import { FeedbackLimitError, FeedbackReasonError, FeedbackThreadFullError } from "./feedback";
 import { POST } from "../app/api/feedback/route";
 beforeEach(()=>{vi.clearAllMocks();mocks.session.mockResolvedValue(null)});
 const req=(method:string,origin="http://localhost",query="")=>new Request(`http://localhost/api/admin/feedback${query}`,{method,headers:{origin}});
@@ -67,7 +69,7 @@ describe("feedback API access",()=>{
     expect(mocks.mine).toHaveBeenLastCalledWith([],"reader-1");
   });
   it("lets only an administrator answer, from this site, and sends the notice the author asked for",async()=>{
-    const id=randomUUID(), entry={id,status:"resolved",reply:"Am corectat.",wantsEmail:true,mailPending:true};
+    const id=randomUUID(), entry={id,status:"resolved",thread:[{by:"admin",text:"Am corectat.",at:"2026-12-06T08:00:00.000Z"}],wantsEmail:true,mailPending:true};
     const due={id,email:"cititor@example.ro",key:KEY,status:"resolved",reply:"Am corectat.",createdAt:"2026-12-05T04:45:00.000Z",stamp:"2026-12-06T08:00:00.000Z"};
     const answer=(extra:Record<string,string>={})=>PATCH(json("/api/admin/feedback","PATCH",{id,status:"resolved",reply:"Am corectat."},extra));
     expect((await answer()).status).toBe(403);
@@ -75,10 +77,11 @@ describe("feedback API access",()=>{
     mocks.session.mockResolvedValue({user:{id:"admin",role:"admin"}});
     expect((await answer({origin:"https://evil.invalid"})).status).toBe(403);
     expect((await PATCH(json("/api/admin/feedback","PATCH",{id,status:"done"}))).status).toBe(400);
-    // A refusal without a reason is not saved.
+    // A refusal without a reason, in a conversation that has none yet, is not saved: the store says so.
+    mocks.answer.mockRejectedValueOnce(new FeedbackReasonError());
     const refused=await PATCH(json("/api/admin/feedback","PATCH",{id,status:"declined",reply:""}));
     expect(refused.status).toBe(400);expect(await refused.json()).toEqual({error:"Scrie motivul: autorul îl citește."});
-    expect(mocks.answer).not.toHaveBeenCalled();
+    expect(mocks.answer).toHaveBeenLastCalledWith({id,status:"declined",reply:null});
     mocks.answer.mockResolvedValue(null);expect((await answer()).status).toBe(404);
     vi.stubEnv("BETTER_AUTH_URL","https://cinecastiga.ro");
     try {
@@ -93,6 +96,28 @@ describe("feedback API access",()=>{
       // The notice does not leave: the answer is saved all the same, nothing is marked, the address stays for another try.
       mocks.notified.mockClear();mocks.mail.mockRejectedValue(new Error("smtp"));
       expect(await (await answer()).json()).toEqual({ok:true,mail:"failed",entry});expect(mocks.notified).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); }
+  });
+  it("takes the author's answer from this site only, with the ticket's key or the account, and says why it could not",async()=>{
+    const id=randomUUID(), answer=(body:unknown,extra:Record<string,string>={})=>REPLY(json("/api/feedback/reply","POST",body,extra));
+    vi.stubEnv("BETTER_AUTH_SECRET","test-secret");
+    try {
+      expect((await answer({id,key:KEY,message:"Da, la lotul 2."},{origin:"https://evil.invalid"})).status).toBe(403);
+      expect((await answer({id,key:KEY,message:" "})).status).toBe(400);expect(mocks.reply).not.toHaveBeenCalled();
+      // By the key alone: no account is looked up without a session cookie.
+      mocks.reply.mockResolvedValue(true);
+      expect((await answer({id,key:KEY,message:"Da, la lotul 2."})).status).toBe(201);
+      expect(mocks.reply).toHaveBeenLastCalledWith({id,key:KEY,message:"Da, la lotul 2."},expect.stringMatching(/^[0-9a-f]{64}$/),null);expect(mocks.session).not.toHaveBeenCalled();
+      // By the account, with no key at hand.
+      mocks.session.mockResolvedValue({user:{id:"reader-1"}});
+      expect((await answer({id,message:"Mulțumesc."},{cookie:COOKIE})).status).toBe(201);
+      expect(mocks.reply).toHaveBeenLastCalledWith({id,key:null,message:"Mulțumesc."},expect.any(String),"reader-1");
+      // Not this sender's ticket, too many messages, a conversation at its bound, a store that fails.
+      mocks.reply.mockResolvedValue(false);expect((await answer({id,key:KEY,message:"Mulțumesc."})).status).toBe(404);
+      mocks.reply.mockRejectedValue(new FeedbackLimitError());
+      const limited=await answer({id,key:KEY,message:"Mulțumesc."});expect(limited.status).toBe(429);expect(limited.headers.get("retry-after")).toBe("600");
+      mocks.reply.mockRejectedValue(new FeedbackThreadFullError());expect((await answer({id,key:KEY,message:"Mulțumesc."})).status).toBe(409);
+      mocks.reply.mockRejectedValue(new Error("db"));expect((await answer({id,key:KEY,message:"Mulțumesc."})).status).toBe(503);
     } finally { vi.unstubAllEnvs(); }
   });
 });

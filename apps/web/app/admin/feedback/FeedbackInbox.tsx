@@ -10,7 +10,7 @@ import { FEEDBACK_OPEN_EVENT, when } from "../model";
 
 /** How a read shows: the first one as a ghost, a page or „Reîncarcă” over the dimmed list, a return to the window quietly. */
 type Read = "first" | "shown" | "quiet";
-/** What a ticket's buttons do: keep it open with the answer, close it either way, or open it again. */
+/** What a ticket's buttons do: send the answer and keep it open, close it either way, or open it again. */
 type Act = "save" | "resolve" | "decline" | "reopen";
 
 /** The last page read, in memory only: coming back to the tab shows the list at once, refreshed quietly. */
@@ -39,9 +39,10 @@ function Message({ text }: { text: string }) {
 }
 
 /**
- * Feedback (owner, 6 December 2026): the visitors' messages as tickets, in a tab of their own. A ticket is its message
- * and one answer box; the buttons under it say what happens („Salvează” keeps it open, „Rezolvat” and „Nu schimbăm”
- * close it), so there is no state to choose from a list. The list opens on the tickets still open. The author's
+ * Feedback (owner, 6 December 2026): the visitors' messages as tickets, in a tab of their own. A ticket is its message,
+ * the conversation that followed (19 December 2026: the administrator answers as often as needed and the author can
+ * answer back) and one answer box; the buttons under it say what happens („Trimite” keeps it open, „Rezolvat” and
+ * „Nu schimbăm” close it), so there is no state to choose from a list. The list opens on the tickets still open. The author's
  * address never reaches this page: only whether a notice is wanted and whether one is still owed.
  */
 export default function FeedbackInbox() {
@@ -85,11 +86,13 @@ export default function FeedbackInbox() {
     return () => { window.removeEventListener("focus", back); request.current?.abort(); command.current?.abort(); window.clearTimeout(doneTimer.current); };
   }, [load]);
 
-  const draftOf = (item: FeedbackEntry) => drafts[item.id] ?? item.reply ?? "";
-  const changed = (item: FeedbackEntry) => draftOf(item).trim() !== (item.reply ?? "");
+  // The box holds the next answer only: what was already said stands in the conversation above it.
+  const draftOf = (item: FeedbackEntry) => drafts[item.id] ?? "";
+  const changed = (item: FeedbackEntry) => draftOf(item).trim() !== "";
+  const answered = (item: FeedbackEntry) => item.thread.some((m) => m.by === "admin");
   const write = (item: FeedbackEntry, text: string) => {
     const next = { ...drafts };
-    if (text.trim() === (item.reply ?? "")) delete next[item.id]; else next[item.id] = text;
+    if (text.trim() === "") delete next[item.id]; else next[item.id] = text;
     keep(next); if (rowError?.id === item.id) setRowError(null);
   };
   function choose(next: FeedbackFilter) { if (next === shown.current) return; shown.current = next; setFilter(next); void load(1); }
@@ -98,8 +101,8 @@ export default function FeedbackInbox() {
   async function act(item: FeedbackEntry, what: Act) {
     if (working) return;
     const reply = draftOf(item).trim(), open = !feedbackClosed(item.status);
-    if (what === "decline" && !reply) { setRowError({ id: item.id, text: DECLINE_NEEDS_REASON }); box(item.id)?.focus(); return; }
-    // „Salvează” keeps the ticket where it is; an answer written on a new one says it is being worked on.
+    if (what === "decline" && !reply && !answered(item)) { setRowError({ id: item.id, text: DECLINE_NEEDS_REASON }); box(item.id)?.focus(); return; }
+    // „Trimite” keeps the ticket where it is; an answer written on a new one says it is being worked on.
     const status: FeedbackStatus = what === "resolve" ? "resolved" : what === "decline" ? "declined" : what === "reopen" ? (reply ? "working" : "new")
       : open ? (reply ? "working" : item.status) : item.status;
     setWorking({ id: item.id, act: what }); setRowError(null);
@@ -140,7 +143,7 @@ export default function FeedbackInbox() {
   const button = (item: FeedbackEntry, what: Act, label: string, className: string, enabled = true) => {
     const mine = working?.id === item.id && working.act === what, said = done?.id === item.id && done.act === what;
     return <button type={what === "save" ? "submit" : "button"} className={`button ${className}`} disabled={working !== null || !enabled}
-      onClick={what === "save" ? undefined : () => void act(item, what)}>{mine ? "Se salvează…" : said ? <><DoneCheck />Salvat</> : label}</button>;
+      onClick={what === "save" ? undefined : () => void act(item, what)}>{mine ? (what === "save" ? "Se trimite…" : "Se salvează…") : said ? <><DoneCheck />{what === "save" ? "Trimis" : "Salvat"}</> : label}</button>;
   };
   return <section className="fb-inbox" aria-label="Mesaje" ref={root}>
     <div className="fb-bar">
@@ -164,6 +167,7 @@ export default function FeedbackInbox() {
               <h2 id={`fb-${item.id}`}>{FEEDBACK_CATEGORIES[item.category]}</h2>
               {item.account && <span className="fb-chip">cont: {item.account}</span>}
               {item.wantsEmail && <span className="fb-chip">vrea e-mail</span>}
+              {item.awaiting && <span className="fb-chip is-warn">a răspuns</span>}
               {!item.reachable && <span className="fb-chip is-warn">autorul nu vede răspunsul</span>}
             </div>
             <time dateTime={item.createdAt}>{sent}</time>
@@ -172,8 +176,14 @@ export default function FeedbackInbox() {
           {item.about && <p className="fb-about">Urmare la mesajul din {when(item.about.at)}: „{item.about.preview}”</p>}
           <Message text={item.message} />
           {item.sourcePath && <Link className="fb-page" href={item.sourcePath}>{item.sourcePath} <span aria-hidden="true">→</span></Link>}
+          {item.thread.length > 0 && <ol className="fb-thread" aria-label={`Conversația mesajului din ${sent}`}>
+            {item.thread.map((m, i) => <li key={i} className={`is-${m.by}`}>
+              <span className="fb-who">{m.by === "admin" ? "Răspuns" : "Autorul"} · <time dateTime={m.at}>{when(m.at)}</time></span>
+              <p>{m.text}</p>
+            </li>)}
+          </ol>}
           {confirm === item.id ? <div className="fb-confirm" role="group" aria-label="Confirmă ștergerea">
-            <p>Ștergi definitiv mesajul{item.reply ? " și răspunsul" : ""}?</p>
+            <p>Ștergi definitiv mesajul{item.thread.length ? " și conversația" : ""}?</p>
             <div><button type="button" className="button" autoFocus disabled={working !== null} onClick={() => setConfirm(null)}>Păstrează</button><button type="button" className="button people-danger" disabled={working !== null} onClick={() => void remove(item)}>{working?.id === item.id && working.act === "delete" ? "Se șterge…" : "Șterge definitiv"}</button></div>
           </div> : <form className="fb-answer" onSubmit={(event) => { event.preventDefault(); void act(item, "save"); }} aria-busy={working?.id === item.id || undefined}>
             <label className="sr-only" htmlFor={`fb-a-${item.id}`}>{item.reachable ? "Răspuns pentru autor" : "Notă pentru tine"}, mesajul din {sent}</label>
@@ -182,7 +192,7 @@ export default function FeedbackInbox() {
               onChange={(event) => write(item, event.target.value)}
               onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && changed(item)) { event.preventDefault(); void act(item, "save"); } }} />
             <div className="fb-acts">
-              {button(item, "save", "Salvează", "fb-save", changed(item))}
+              {button(item, "save", "Trimite", "fb-save", changed(item))}
               {open ? <>{button(item, "decline", "Nu schimbăm", "fb-decline")}{button(item, "resolve", "Rezolvat", "fb-resolve")}</> : button(item, "reopen", "Redeschide", "fb-reopen")}
             </div>
             {/* What the row itself has to say: why a press did nothing, or that the author's notice is still owed. */}

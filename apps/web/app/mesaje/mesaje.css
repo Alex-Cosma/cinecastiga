@@ -23,6 +23,21 @@
 .msg-reply h3 { margin: 0 0 5px; font: 600 13px/1.5 var(--font-body); color: var(--muted); letter-spacing: 0; }
 .msg-reply h3 time { font-variant-numeric: tabular-nums; }
 .msg-reply p { margin: 0; max-width: 66ch; font-size: 15.5px; line-height: 1.65; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* The conversation (owner, 19 December 2026): the answers in their surface, the author's own lines plain, as the
+   first message is. */
+.msg-thread { display: grid; gap: 12px; margin: 14px 0 0; padding: 0; list-style: none; }
+.msg-thread .msg-reply { margin-top: 0; }
+.msg-mine h3 { margin: 0 0 3px; font: 600 13px/1.5 var(--font-body); color: var(--muted); letter-spacing: 0; }
+.msg-mine h3 time { font-variant-numeric: tabular-nums; }
+.msg-mine p { margin: 0; max-width: 68ch; font-size: 15.5px; line-height: 1.65; color: var(--ink2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg-answer { display: grid; gap: 8px; max-width: 68ch; margin-top: 14px; }
+.msg-answer textarea { width: 100%; min-width: 0; min-height: 84px; max-height: 50vh; padding: 9px 12px; border: 1px solid var(--line2); border-radius: 8px; background: var(--surface); color: var(--ink); font: 400 15.5px/1.55 var(--font-body); resize: vertical; caret-color: var(--accent); }
+.msg-answer textarea::placeholder { color: var(--muted); opacity: 1; }
+.msg-answer textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.msg-answer textarea[aria-invalid="true"] { border-color: var(--risk); }
+.msg-answer-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; font-size: 13.5px; }
+.msg-button:disabled { opacity: .5; cursor: default; }
+.msg-error { margin: 0; font-size: 14px; font-weight: 600; color: var(--risk); }
 .msg-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 20px; margin-top: 12px; font-size: 13.5px; }
 .msg-tools:empty { display: none; }
 .msg-link { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: pointer; }
@@ -46,6 +61,8 @@
   .lg.msg h1 { font-size: 30px; }
   .msg-head time { margin-left: 0; flex-basis: 100%; order: 3; }
   .msg-link, .msg-button { min-height: 44px; }
+  /* 16 px fields: iOS does not zoom into them. */
+  .msg-answer textarea { font-size: 16px; }
   .msg-remove { margin-left: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .msg-button { transition: none; } .msg-button:active { transform: none; } }

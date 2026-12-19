@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
-import { feedbackAnswerInput, feedbackEmail, feedbackInput, feedbackMineInput, feedbackSourcePath, ticketLink, ticketRef } from "./feedback-shared";
+import { feedbackAnswerInput, feedbackEmail, feedbackInput, feedbackMineInput, feedbackReplyInput, feedbackSourcePath, ticketLink, ticketRef } from "./feedback-shared";
 import { feedbackClientKey } from "./feedback";
 import { feedbackBody } from "./feedback-http";
 const input = () => ({ id:randomUUID(),category:"data",message:"Valoarea afișată pare diferită de sursă.",sourcePath:"/contracte/123?token=secret#x" });
@@ -57,14 +57,23 @@ describe("anonymous feedback input", () => {
     expect(feedbackMineInput({ tickets:[] })).toEqual([]);
     for (const bad of [null,{},{ tickets:"x" },{ tickets:[{ id:"bad",key:KEY }] },{ tickets:[{ ...ref(),extra:1 }] },{ tickets:Array.from({ length:51 },ref) },{ tickets:[],more:1 }]) expect(feedbackMineInput(bad)).toHaveProperty("error");
   });
+  it("takes the author's answer in a conversation: the ticket, its key when the browser holds one, a short text", () => {
+    const id=randomUUID();
+    expect(feedbackReplyInput({ id:id.toUpperCase(),key:KEY,message:"  Da, la lotul 2.  " })).toEqual({ id,key:KEY,message:"Da, la lotul 2." });
+    // A ticket known by the account has no key at hand.
+    expect(feedbackReplyInput({ id,message:"Mulțumesc." })).toEqual({ id,key:null,message:"Mulțumesc." });
+    expect(feedbackReplyInput({ id,key:null,message:"Ok" })).toEqual({ id,key:null,message:"Ok" });
+    for (const bad of [null,{ id:"bad",message:"Mulțumesc." },{ id,key:"short",message:"Mulțumesc." },{ id,message:" a " },{ id,message:"x".repeat(3001) },{ id,message:"nul\0" },{ id,message:7 },
+      { id,message:"Mulțumesc.",website:"spam" },{ id,message:"Mulțumesc.",status:"resolved" }]) expect(feedbackReplyInput(bad)).toHaveProperty("error");
+  });
   it("takes the administrator's state and answer; an empty answer is none", () => {
     const id=randomUUID();
     expect(feedbackAnswerInput({ id,status:"resolved",reply:"  Am corectat valoarea.  " })).toEqual({ id,status:"resolved",reply:"Am corectat valoarea." });
     expect(feedbackAnswerInput({ id,status:"working",reply:"   " })).toEqual({ id,status:"working",reply:null });
     expect(feedbackAnswerInput({ id,status:"resolved" })).toEqual({ id,status:"resolved",reply:null });
-    // A refusal says why: the author must not be left with „Nu schimbăm” and nothing else.
-    expect(feedbackAnswerInput({ id,status:"declined" })).toEqual({ error:"Scrie motivul: autorul îl citește." });
-    expect(feedbackAnswerInput({ id,status:"declined",reply:"  " })).toHaveProperty("error");
+    // A refusal's reason may already stand in the conversation: the store asks for one, not the form's shape.
+    expect(feedbackAnswerInput({ id,status:"declined" })).toEqual({ id,status:"declined",reply:null });
+    expect(feedbackAnswerInput({ id,status:"declined",reply:"  " })).toEqual({ id,status:"declined",reply:null });
     expect(feedbackAnswerInput({ id,status:"declined",reply:"Așa e în sursă." })).toEqual({ id,status:"declined",reply:"Așa e în sursă." });
     for (const bad of [{ id:"bad",status:"new" },{ id,status:"done" },{ id,status:"new",reply:7 },{ id,status:"new",reply:"x".repeat(3001) },{ id,status:"new",email:"a@b.ro" }]) expect(feedbackAnswerInput(bad)).toHaveProperty("error");
   });

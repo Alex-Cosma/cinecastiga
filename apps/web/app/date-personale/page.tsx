@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 };
 
 /** The day this text last changed; change it with the text. */
-const UPDATED = "9 decembrie 2026";
+const UPDATED = "19 decembrie 2026";
 
 /*
  * The information notice (GDPR art. 13–14; legal audit, 18 November 2026; owner, 19 November 2026). Every statement
@@ -81,7 +81,7 @@ export default function DatePersonalePage() {
                 <dt>Cei care ne scriu</dt>
                 <dd>
                   <p><b>Pe e-mail:</b> adresa și mesajul.</p>
-                  <p><b>Prin butonul „Feedback”:</b> textul, tipul problemei și pagina. Fără nume sau adresă IP. Dacă ești autentificat, mesajul se leagă de contul tău.</p>
+                  <p><b>Prin butonul „Feedback”:</b> textul, ce mai scrii apoi în conversație, tipul problemei și pagina. Fără nume sau adresă IP. Dacă ești autentificat, mesajul se leagă de contul tău.</p>
                   <p><b>Adresa de e-mail lăsată acolo, dacă alegi să o lași:</b> o folosim doar ca să te anunțăm că am răspuns și o ștergem când închidem mesajul.</p>
                 </dd>
               </div>

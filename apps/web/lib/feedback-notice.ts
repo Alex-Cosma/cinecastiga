@@ -1,6 +1,6 @@
 import { FEEDBACK_STATUS_AUTHOR, feedbackClosed, ticketLink, type FeedbackMail, type FeedbackStatus } from "./feedback-shared";
 
-/** What the notice tells about: the answer as it stands, and the author's key when the ticket has one. */
+/** What the notice tells about: the administrator's latest answer, and the author's key when the ticket has one. */
 export interface NoticeTicket { id:string; key:string | null; status:FeedbackStatus; reply:string | null; createdAt:string }
 
 /** The site's address for links in mail: deployment configuration only, never a request header. */
@@ -28,8 +28,8 @@ export function feedbackNotice(ticket:NoticeTicket, origin:string):{ subject:str
     `Stare: ${FEEDBACK_STATUS_AUTHOR[ticket.status].toLowerCase()}`,
     ...(ticket.reply ? ["",ticket.reply] : []),
     "",
-    `Mesajul tău și răspunsul, oricând: ${link}`,
-    ...(ticket.key ? ["Linkul e doar al tău: cine îl are poate citi mesajul și răspunsul."] : []),
+    `Conversația, unde poți și răspunde: ${link}`,
+    ...(ticket.key ? ["Linkul e doar al tău: cine îl are poate citi conversația și poate răspunde în numele tău."] : []),
     "",
     closed ? "Am șters adresa ta de e-mail: a folosit doar la acest anunț." : "Îți mai scriem când închidem mesajul. Atunci ștergem și adresa ta de e-mail.",
     "",

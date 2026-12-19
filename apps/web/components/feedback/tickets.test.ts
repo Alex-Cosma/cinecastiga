@@ -4,7 +4,7 @@ import { feedbackKeyValid, type FeedbackTicket } from "../../lib/feedback-shared
 
 const ID = (n: number) => `0b0e7a52-6a1c-4c58-9d0e-3f1c2b7a9e${String(n).padStart(2, "0")}`;
 const ticket = (n: number, patch: Partial<FeedbackTicket> = {}): FeedbackTicket => ({ id: ID(n), category: "data", message: "Valoarea afișată pare diferită de sursă.", sourcePath: null,
-  createdAt: "2026-12-05T04:45:00.000Z", status: "new", reply: null, updatedAt: null, by: "browser", aboutAt: null, ...patch });
+  createdAt: "2026-12-05T04:45:00.000Z", status: "new", thread: [], updatedAt: null, by: "browser", aboutAt: null, ...patch });
 
 beforeEach(() => {
   const data = new Map<string, string>();
@@ -35,7 +35,7 @@ describe("the tickets a browser keeps", () => {
   it("counts an answer as new until it was looked at, and again when it changes", () => {
     const k = newTicketKey();
     rememberTicket({ id: ID(1), key: k }); rememberTicket({ id: ID(2), key: k });
-    const untouched = ticket(1), answered = ticket(2, { status: "working", reply: "Verificăm.", updatedAt: "2026-12-06T08:00:00.000Z" });
+    const untouched = ticket(1), answered = ticket(2, { status: "working", updatedAt: "2026-12-06T08:00:00.000Z" });
     expect(unseenTickets([untouched, answered])).toBe(1);
     // The page marks these very tickets „Răspuns nou” before it counts them as read.
     expect([...unseenIds([untouched, answered])]).toEqual([ID(2)]);
@@ -59,8 +59,8 @@ describe("the tickets a browser keeps", () => {
     expect(hasTickets()).toBe(true);
   });
   it("counts for the button the open tickets and the closed ones not read yet", () => {
-    const open = ticket(1), working = ticket(2, { status: "working", reply: "Verificăm.", updatedAt: "2026-12-06T08:00:00.000Z" });
-    const closed = ticket(3, { status: "resolved", reply: "Corectat.", updatedAt: "2026-12-06T09:00:00.000Z" });
+    const open = ticket(1), working = ticket(2, { status: "working", updatedAt: "2026-12-06T08:00:00.000Z" });
+    const closed = ticket(3, { status: "resolved", updatedAt: "2026-12-06T09:00:00.000Z" });
     expect(ticketCounts([])).toEqual({ live: 0, news: 0 });
     // Waiting, answered and still open, closed and unread: all three matter; two carry something new.
     expect(ticketCounts([open, working, closed])).toEqual({ live: 3, news: 2 });
@@ -68,7 +68,7 @@ describe("the tickets a browser keeps", () => {
     // Read: the closed one leaves the number, the open ones stay, nothing is new.
     expect(ticketCounts([open, working, closed])).toEqual({ live: 2, news: 0 });
     // A closed ticket that is answered again comes back until it is read.
-    expect(ticketCounts([{ ...closed, reply: "Corectat și în listă.", updatedAt: "2026-12-06T10:00:00.000Z" }])).toEqual({ live: 1, news: 1 });
+    expect(ticketCounts([{ ...closed, updatedAt: "2026-12-06T10:00:00.000Z" }])).toEqual({ live: 1, news: 1 });
   });
 });
 

@@ -100,3 +100,17 @@ export async function fetchMyTickets(signal?: AbortSignal, also: TicketRef | nul
     return { items: data.items, account: data.account === true };
   } catch { return null; }
 }
+
+/**
+ * The author's answer in a ticket's conversation (owner, 19 December 2026). `key`: this browser's key for the ticket,
+ * or none for a ticket known by the account. Says what went wrong in words the page can show.
+ */
+export async function sendReply(id: string, key: string | null, message: string, signal?: AbortSignal): Promise<{ ok: true } | { error: string }> {
+  try {
+    const response = await fetch("/api/feedback/reply", { method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store", ...(signal ? { signal } : {}),
+      body: JSON.stringify({ id, key, message }) });
+    if (response.ok) return { ok: true };
+    const data = await response.json().catch(() => null) as { error?: string } | null;
+    return { error: data?.error || "Răspunsul nu a putut fi trimis. Încearcă din nou." };
+  } catch { return { error: "Răspunsul nu a putut fi trimis. Verifică legătura și încearcă din nou." }; }
+}
