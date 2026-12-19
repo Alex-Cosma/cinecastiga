@@ -1,6 +1,6 @@
 import {isDeepStrictEqual} from 'node:util';
 import {assertContractIdentityQuality,readContractIdentityMembers,type DbSql,type SnapshotHashCache} from '@seap/db';
-import {assessContractIdentity,assessContractPublicationGroup,assessContractVersions,type ArchivedAward,type IdentityContract} from './contract-identity.js';
+import {assessContractIdentity,assessContractPublicationGroup,assessContractVersions,assessLatestPublication,LATEST_PUBLICATION_METHODS,type ArchivedAward,type IdentityContract} from './contract-identity.js';
 
 /** Caller holds the publication/writer gate and a transaction. Only explicitly
  * selected evidence fingerprints can be approved; never fuzzy/blanket merging. */
@@ -18,7 +18,7 @@ async function stageApprovals(q:DbSql, selected:{id:string;fingerprint:string}[]
  let live=new Map(current.map(r=>[String(r.identity.id),r]));
  const checkedRegistry=registry.map(r=>{
    const source=r.evidence.members as IdentityContract[];
-   const assess=r.evidence.methodology==='contract-identity-3'?assessContractVersions:
+   const assess=r.evidence.methodology==='contract-identity-4'?assessLatestPublication:r.evidence.methodology==='contract-identity-3'?assessContractVersions:
      r.evidence.methodology==='contract-identity-2'?assessContractPublicationGroup:assessContractIdentity;
    const checked=assess(source,source.flatMap(m=>byNotice.get(m.noticeId)??[]));
    if(r.fingerprint!==expected.get(String(r.id))||checked.fingerprint!==r.fingerprint||checked.status!=='source_verified')throw Error(`Evidence changed: ${r.id}`);
@@ -44,7 +44,7 @@ async function stageApprovals(q:DbSql, selected:{id:string;fingerprint:string}[]
  for(const {r,source,checked} of checkedRegistry){
    // Eligibility before ID order: never discard the sole eligible publication.
    const ranked=[...source].sort((a,b)=>Number(live.get(b.id)!.eligible)-Number(live.get(a.id)!.eligible)||(BigInt(a.id)<BigInt(b.id)?-1:1));
-   const chosen=checked.methodology==='contract-identity-3'?source.find(m=>m.publicId===checked.latestPublicId)!:ranked[0]!;
+   const chosen=LATEST_PUBLICATION_METHODS.includes(checked.methodology)?source.find(m=>m.publicId===(checked as {latestPublicId?:string|null}).latestPublicId)!:ranked[0]!;
    approvals.push({candidate_id:String(r.id),fingerprint:String(r.fingerprint),canonical_contract_id:chosen.id,reason});
    for(const m of source)members.push({contract_id:m.id,candidate_id:String(r.id),snapshot_hash:String(live.get(m.id)!.snapshot_hash)});
  }

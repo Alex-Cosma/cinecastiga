@@ -1,6 +1,6 @@
 import {describe,it,expect} from 'vitest';
 import {discoverPublicationGroups} from './discover-contract-identities.js';
-import type {IdentityContract,ArchivedAward} from './contract-identity.js';
+import {assessLatestPublication,assessRepublishedContract,type IdentityContract,type ArchivedAward} from './contract-identity.js';
 const base:IdentityContract={id:'1',publicId:'101',noticeId:'10',noticeNo:'CAN123',authority:'7',authorityCui:'4278337',number:'207',date:'2026-08-04',value:'21351060',currency:'RON',title:'Contract carburant',lots:'1. Default lot',cpv:'09134200-9',procedure:'Licitatie',acquisition:'Furnizare',winners:['20'],winnerCuis:['15219174']};
 const copy={...base,id:'2',publicId:'102',noticeId:'11'};
 function sources(c:IdentityContract):ArchivedAward[] {return [
@@ -18,9 +18,11 @@ describe('new economic identity discovery',()=>{
   const changed={...copy,[field]:'different'};
   expect(discoverPublicationGroups([base,changed],[...sources(base),...sources(changed)])).toHaveLength(0);
  });
- it('does not approve matches none of which is proven by the archive',()=>{
+ // Owner, 19 December 2026: the latest publication counts; no proof from the archive is asked of the group.
+ it('counts the latest publication of a repeat none of which is proven by the archive',()=>{
   const [g]=discoverPublicationGroups([base,copy],[]);
-  expect(g!.status).toBe('needs_evidence');expect(g!.reasons).toContain('missing_archive');
+  expect(g!.status).toBe('source_verified');expect(g!.methodology).toBe('contract-identity-4');
+  expect(g!.latestPublicId).toBe('102');expect(g!.proofs.map(p=>p.source)).toEqual(['core-record','core-record']);
  });
  // Owner, 18 December 2026: an identical repeat whose own contract page is no longer archived is attested by its
  // record once another publication of the group is proven (contract-identity.ts, CORE_RECORD).
@@ -28,17 +30,61 @@ describe('new economic identity discovery',()=>{
   const [g]=discoverPublicationGroups([base,copy],sources(copy));
   expect(g!.status).toBe('source_verified');
   expect(g!.proofs.map(p=>p.source).sort()).toEqual(['core-record','fixture']);
+  // The stricter proof holds: its methodology and fingerprint stay as before the latest-publication rule.
+  expect(g!.methodology).toBe('contract-identity-2');
  });
  it('counts an unflagged changed amount once at the latest value, recording the change (owner decision 2026-10-12)',()=>{
   const changed={...copy,value:'22000000'};
   const [g]=discoverPublicationGroups([base,changed],[...sources(base),...sources(changed)]);
   expect(g!.status).toBe('source_verified');expect(g!.latestPublicId).toBe('102');
-  expect(g!.versionChanges).toEqual([{from:'101',to:'102',kind:'value_changed_without_amendment'}]);
+  expect((g as {versionChanges?:unknown}).versionChanges).toEqual([{from:'101',to:'102',kind:'value_changed_without_amendment'}]);
+  expect(g!.methodology).toBe('contract-identity-3');
  });
- it('does not trust a changed amount when the title also changes without amendment wording',()=>{
+ it('counts the latest publication when amount and title change without amendment wording (owner, 19 December 2026)',()=>{
   const changed={...copy,value:'22000000',title:'Contract carburant nr. 2'};
   const [g]=discoverPublicationGroups([base,changed],[...sources(base),...sources(changed)]);
-  expect(g!.reasons).toContain('missing_amendment_evidence');
+  expect(g!.status).toBe('source_verified');expect(g!.methodology).toBe('contract-identity-4');expect(g!.latestPublicId).toBe('102');
+ });
+ it('counts the latest of several versions when the oldest was collected before the archive was kept',()=>{
+  // Three publications with growing values; the first has no archived notice, so its place in time cannot be proven.
+  const second={...copy,value:'22000000'},third={...copy,id:'3',publicId:'103',noticeId:'12',value:'23000000'};
+  const [g]=discoverPublicationGroups([base,second,third],[...sources(second),...sources(third)]);
+  expect(g!.status).toBe('source_verified');expect(g!.methodology).toBe('contract-identity-4');
+  expect(g!.latestPublicId).toBe('103');expect(g!.members.map(m=>m.publicId)).toEqual(['101','102','103']);
+ });
+ it('counts the latest publication when a winner has no fiscal code or changes between publications',()=>{
+  const noCode={...base,winnerCuis:[null]},noCodeCopy={...copy,winnerCuis:[null]};
+  expect(discoverPublicationGroups([noCode,noCodeCopy],[...sources(noCode),...sources(noCodeCopy)])[0]!.methodology).toBe('contract-identity-4');
+  const corrected={...copy,winners:['21'],winnerCuis:['14600285']};
+  const [g]=discoverPublicationGroups([base,corrected],[...sources(base),...sources(corrected)]);
+  expect(g!.status).toBe('source_verified');expect(g!.latestPublicId).toBe('102');
+ });
+ it('keeps a group under review when archived dates contradict the order of the publication ids',()=>{
+  const changed={...copy,value:'22000000',title:'Contract carburant nr. 2'},a=sources(changed);
+  a[0]!.payload.noticeStateDate='2026-08-01T10:00:00+03:00';
+  const [g]=discoverPublicationGroups([base,changed],[...sources(base),...a]);
+  expect(g!.status).toBe('conflict');
+  expect(assessLatestPublication([base,changed],[...sources(base),...a]).reasons).toEqual(['ambiguous_version_order']);
+ });
+ it('keeps a group under review when the latest publication lost its winners',()=>{
+  const emptied={...copy,winners:[],winnerCuis:[]};
+  const [g]=discoverPublicationGroups([base,emptied],[...sources(base),...sources(emptied)]);
+  expect(g!.status).not.toBe('source_verified');
+  expect(assessLatestPublication([base,emptied],[]).reasons).toEqual(['latest_publication_incomplete']);
+  // A publication without winners between two that have them does not decide anything: the latest counts.
+  const again={...copy,id:'3',publicId:'103',noticeId:'12'};
+  expect(assessLatestPublication([base,emptied,again],[]).status).toBe('source_verified');
+ });
+ it('orders publications by their numeric id and never groups records with a different anchor',()=>{
+  const far={...copy,id:'9',publicId:'109',noticeId:'9'},later={...copy,id:'3',publicId:'103',noticeId:'100'};
+  expect(assessLatestPublication([far,base,later],[]).latestPublicId).toBe('103');
+  expect(assessLatestPublication([base,{...copy,number:'208'}],[]).reasons).toContain('different_contract_fields');
+  expect(assessLatestPublication([base],[]).reasons).toContain('ambiguous_multiplicity');
+ });
+ it('keeps the strict assessment, with its reasons, when neither rule verifies the group',()=>{
+  const twin={...base,id:'3',publicId:'103'},rows=[base,copy,twin];
+  const strict=assessRepublishedContract(rows,rows.flatMap(sources),false);
+  expect(strict.methodology).toBe('contract-identity-2');expect(strict.reasons).toContain('ambiguous_multiplicity');
  });
  it('selects the latest verified revised amount exactly once',()=>{
   const changed={...copy,value:'22000000'},a=sources(changed);

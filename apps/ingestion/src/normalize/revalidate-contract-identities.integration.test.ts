@@ -50,36 +50,61 @@ describe.skipIf(!isolated)('backed-up publication evidence revalidation',()=>{
     expect((await nested`select evidence->'proofs' proofs from marts.contract_identity_candidates where active`)[0]!.proofs.map((p:{source:string})=>p.source).sort()).toContain('core-record');
     throw attested;
    })).rejects.toBe(attested);
+   // Owner, 19 December 2026: the latest publication counts. A third publication with another value and no archived
+   // page is the contract's latest version: counted once, at its value, the earlier ones kept as publications.
+   const latestCounts=Error('latest counts');
+   const latestRule=async(n:DbSql)=>{
+    const [g]=await n`select c.evidence->>'methodology' methodology,c.evidence->>'latestPublicId' latest,d.canonical_contract_id::text canonical
+     from marts.contract_identity_candidates c join marts.contract_identity_decisions d on d.candidate_id=c.id where c.active`;
+    return g;
+   };
    await expect(q.begin(async nested=>{
     await nested`update core.contracts set contract_value=110 where id=3`;
-    await revalidateApprovedContractIdentities(nested as unknown as DbSql,run);
-   })).rejects.toThrow('missing_archive');
+    const report=await revalidateApprovedContractIdentities(nested as unknown as DbSql,run);
+    expect(report).toMatchObject({changedGroups:1,canonicalIdsChanged:1});expect(report.quality.valid).toBe(true);
+    expect(await latestRule(nested as unknown as DbSql)).toEqual({methodology:'contract-identity-4',latest:'103',canonical:'3'});
+    expect((await nested`select count(*)::int n from marts.contract_identity_members`)[0]!.n).toBe(3);
+    // The next pass finds nothing to change: the rule does not rest on evidence that moves.
+    expect((await revalidateApprovedContractIdentities(nested as unknown as DbSql,run)).changedGroups).toBe(0);
+    throw latestCounts;
+   })).rejects.toBe(latestCounts);
    expect((await q`select count(*)::int n from marts.contract_identity_revisions`)[0]!.n).toBe(0);
    const third=structuredClone(archives.slice(2));
    third[0]!.payload.caNoticeId=300;third[0]!.payload.noticeStateDate='2026-10-03T10:00:00+03:00';third[1]!.payload.caNoticeId=300;
    Object.assign(third[1]!.payload.items[0],{caNoticeId:300,caNoticeContractId:103});
    for(let i=0;i<third.length;i++)await q`insert into raw.raw_documents(id,source,external_id,endpoint_version,content_hash,payload)
     values(${30+i},'elicitatie','award:300',${third[i]!.endpoint},${'third-'+i},${JSON.stringify(third[i]!.payload)}::jsonb)`;
-   for(const change of ['value','supplier','canonical']){
+   // A stored publication that changed, a record that differs from its archived page, another procedure id or other
+   // conditions in the archive no longer keep the contract out: the latest publication (notice 300) is counted.
+   for(const change of ['value','supplier','canonical','latest-value','procedure','conditions']){
     await expect(q.begin(async nested=>{
      if(change==='value')await nested`update core.contracts set contract_value=101 where id=1`;
      if(change==='supplier')await nested`update core.entities set cui_canonical='391391' where id=10`;
      if(change==='canonical')await nested`update core.contracts set title='Acord-cadru' where id=1`;
-     await revalidateApprovedContractIdentities(nested as unknown as DbSql,run);
-    })).rejects.toThrow('Approved economic identity changed');
+     if(change==='latest-value')await nested`update core.contracts set contract_value=110 where id=3`;
+     if(change==='procedure')await nested`update raw.raw_documents set payload=jsonb_set(payload,'{procedureId}','999') where id=30`;
+     if(change==='conditions')await nested`update raw.raw_documents set payload=jsonb_set(payload,'{items,0,conditions}','{"changed":true}') where id=31`;
+     expect((await revalidateApprovedContractIdentities(nested as unknown as DbSql,run)).quality.valid).toBe(true);
+     expect(await latestRule(nested as unknown as DbSql)).toEqual({methodology:'contract-identity-4',latest:'103',canonical:'3'});
+     // The next pass over the same group, approved in the historical bundle with fields that have since changed,
+     // re-verifies it instead of stopping the run.
+     await nested`update core.contracts set raw_id=77 where id=3`;
+     expect(await revalidateApprovedContractIdentities(nested as unknown as DbSql,run)).toMatchObject({changedGroups:1,quality:{valid:true}});
+     expect(await latestRule(nested as unknown as DbSql)).toEqual({methodology:'contract-identity-4',latest:'103',canonical:'3'});
+     throw latestCounts;
+    })).rejects.toBe(latestCounts);
    }
+   // Still under review: a publication id whose archived date says it came before an earlier one, and a latest
+   // publication that lost its winners.
    await expect(q.begin(async nested=>{
+    await nested`update raw.raw_documents set payload=jsonb_set(payload,'{noticeStateDate}','"2026-09-01T10:00:00+03:00"') where id=30`;
     await nested`update core.contracts set contract_value=110 where id=3`;
     await revalidateApprovedContractIdentities(nested as unknown as DbSql,run);
-   })).rejects.toThrow('archive_disagrees_with_core');
+   })).rejects.toThrow('ambiguous_version_order');
    await expect(q.begin(async nested=>{
-    await nested`update raw.raw_documents set payload=jsonb_set(payload,'{procedureId}','999') where id=30`;
+    await nested`delete from core.contract_winners where contract_id=3`;
     await revalidateApprovedContractIdentities(nested as unknown as DbSql,run);
-   })).rejects.toThrow('different_procedures');
-   await expect(q.begin(async nested=>{
-    await nested`update raw.raw_documents set payload=jsonb_set(payload,'{items,0,conditions}','{"changed":true}') where id=31`;
-    await revalidateApprovedContractIdentities(nested as unknown as DbSql,run);
-   })).rejects.toThrow('different_source_conditions');
+   })).rejects.toThrow('Publication evidence needs review');
    for(const field of ['paused','revision','stage','backup'])await expect(q.begin(async nested=>{
     if(field==='paused')await nested`update app.collection_control set paused=false`;
     if(field==='revision')await nested`update app.collection_control set revision=4`;
@@ -164,20 +189,22 @@ describe.skipIf(!isolated)('backed-up publication evidence revalidation',()=>{
    await expect(q.begin(async nested=>{
     await nested`update raw.raw_documents set payload=jsonb_set(jsonb_set(payload,'{items,0,hasModifiedVersions}','false'),'{items,0,contractTitle}','"Contract nr. 9"') where id=41`;
     await nested`update core.contracts set title='Contract nr. 9' where id=4`;
-    await revalidateApprovedContractIdentities(nested as unknown as DbSql,run);
-   })).rejects.toThrow('missing_amendment_evidence');
+    expect((await revalidateApprovedContractIdentities(nested as unknown as DbSql,run)).quality.valid).toBe(true);
+    expect(await latestRule(nested as unknown as DbSql)).toEqual({methodology:'contract-identity-4',latest:'104',canonical:'4'});
+    throw latestCounts;
+   })).rejects.toBe(latestCounts);
    // Owner decision 2026-10-18: under a ceiling, a group that no longer verifies loses its
    // approval and its publications are excluded, instead of stopping publication. Discovery
    // does not approve them again under the same rules; a rule change releases the hold.
    const isolated=Error('isolated');
    await expect(q.begin(async tx=>{
     const n=tx as unknown as DbSql;
-    const [original]=await n`select payload from raw.raw_documents where id=41`;
-    await n`update raw.raw_documents set payload=jsonb_set(jsonb_set(payload,'{items,0,hasModifiedVersions}','false'),'{items,0,contractTitle}','"Contract nr. 9"') where id=41`;
-    await n`update core.contracts set title='Contract nr. 9' where id=4`;
+    // The fourth publication's archived date says it came before the third: no rule can order the versions.
+    const [original]=await n`select payload from raw.raw_documents where id=40`;
+    await n`update raw.raw_documents set payload=jsonb_set(payload,'{noticeStateDate}','"2026-10-02T10:00:00+03:00"') where id=40`;
     const report=await revalidateApprovedContractIdentities(n,run,()=>{},1);
     expect(report.quality.valid).toBe(true);
-    expect(report).toMatchObject({revoked:[{publications:3,reason:expect.stringContaining('missing_amendment_evidence')}]});
+    expect(report).toMatchObject({revoked:[{publications:3,reason:expect.stringContaining('ambiguous_version_order')}]});
     expect((await n`select count(*)::int n from marts.contract_identity_decisions`)[0]!.n).toBe(0);
     expect((await n`select count(*)::int n from marts.contract_identity_members`)[0]!.n).toBe(0);
     expect((await n`select status from marts.contract_identity_candidates`).map(r=>r.status)).toEqual(['conflict']);
@@ -187,11 +214,21 @@ describe.skipIf(!isolated)('backed-up publication evidence revalidation',()=>{
     await discoverAndApproveContractIdentities(n,run);
     expect(await excluded()).toEqual(['1','2','3','4']);
     // The source corrected again: same evidence that was approved before, still held.
-    await n`update raw.raw_documents set payload=${JSON.stringify(original!.payload)}::jsonb where id=41`;
-    await n`update core.contracts set title=(select title from core.contracts where id=1) where id=4`;
+    await n`update raw.raw_documents set payload=${JSON.stringify(original!.payload)}::jsonb where id=40`;
     await discoverAndApproveContractIdentities(n,run);
     expect(await excluded()).toEqual(['1','2','3','4']);
     expect((await n`select count(*)::int n from marts.contract_identity_decisions`)[0]!.n).toBe(0);
+    // The hold guards against approving again on the evidence that was revoked. The latest-publication rule does not
+    // rest on that evidence: a group only it verifies is approved at once (a title changed without amendment wording).
+    const released=Error('released by the latest publication');
+    await expect(n.begin(async inner=>{
+     const i=inner as unknown as DbSql;
+     await i`update core.contracts set title='Contract nr. 9' where id=4`;
+     await discoverAndApproveContractIdentities(i,run);
+     expect(await excluded()).toEqual([]);
+     expect(await latestRule(i)).toEqual({methodology:'contract-identity-4',latest:'104',canonical:'4'});
+     throw released;
+    })).rejects.toBe(released);
     await n`update app.collection_audit set after=jsonb_set(after,'{rules}','"older-rules"') where action='identity-revoked'`;
     await discoverAndApproveContractIdentities(n,run);
     expect(await excluded()).toEqual([]);
@@ -199,9 +236,16 @@ describe.skipIf(!isolated)('backed-up publication evidence revalidation',()=>{
     throw isolated;
    })).rejects.toBe(isolated);
    await expect(q.begin(async nested=>{
-    await nested`update raw.raw_documents set payload=jsonb_set(payload,'{noticeStateDate}','"2026-10-03T10:00:00+03:00"') where id=40`;
+    await nested`update raw.raw_documents set payload=jsonb_set(payload,'{noticeStateDate}','"2026-10-02T10:00:00+03:00"') where id=40`;
     await revalidateApprovedContractIdentities(nested as unknown as DbSql,run);
    })).rejects.toThrow('ambiguous_version_order');
+   // The same instant as the previous publication is not a contradiction: the publication ids order them.
+   await expect(q.begin(async nested=>{
+    await nested`update raw.raw_documents set payload=jsonb_set(payload,'{noticeStateDate}','"2026-10-03T10:00:00+03:00"') where id=40`;
+    expect((await revalidateApprovedContractIdentities(nested as unknown as DbSql,run)).quality.valid).toBe(true);
+    expect(await latestRule(nested as unknown as DbSql)).toEqual({methodology:'contract-identity-4',latest:'104',canonical:'4'});
+    throw latestCounts;
+   })).rejects.toBe(latestCounts);
    expect((await revalidateApprovedContractIdentities(q,run)).quality.valid).toBe(true);
    expect((await q`select canonical_contract_id::text id from marts.contract_identity_decisions`)[0]!.id).toBe('4');
    expect((await q`select count(*)::int n from marts.contract_identity_members`)[0]!.n).toBe(4);

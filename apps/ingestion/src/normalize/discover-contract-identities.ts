@@ -2,7 +2,7 @@ import { processingWritable } from "@seap/db";
 import {createHash} from 'node:crypto';
 import { readRecoveredIdentityArchives } from './contract-identity-archives.js';
 import { assertContractIdentityQuality, assertContractExclusionsQuality, readContractIdentityMembers, type DbSql, type SnapshotHashCache } from '@seap/db';
-import { assessContractPublicationGroup, assessContractVersions, contractIdentitySignature, contractVersionAnchor, IDENTITY_RULES_VERSION, type ArchivedAward, type IdentityContract } from './contract-identity.js';
+import { assessContractPublicationGroup, assessRepublishedContract, contractIdentitySignature, contractVersionAnchor, IDENTITY_RULES_VERSION, type ArchivedAward, type IdentityContract } from './contract-identity.js';
 import { approveContractIdentityBatches } from './approve-contract-identities.js';
 import { IDENTITY_REPAIR_ID, loadIdentityRepairBundle } from './scheduled-contract-identity.js';
 
@@ -37,8 +37,7 @@ export function discoverPublicationGroups(members: IdentityContract[], archives:
     const groups=coexisting&&!ambiguousSibling?[...signatures.values()]:[group];
     return groups.filter(g=>!g.some(m=>approved.has(m.id))).map(g=>{
       const revised=new Set(g.map(contractIdentitySignature)).size>1;
-      return (revised?assessContractVersions:assessContractPublicationGroup)(g,
-        [...new Set(g.map(m=>m.noticeId))].flatMap(id=>byNotice.get(id)??[]));
+      return assessRepublishedContract(g,[...new Set(g.map(m=>m.noticeId))].flatMap(id=>byNotice.get(id)??[]),revised);
     });
   });
 }
@@ -58,7 +57,8 @@ export async function revokedIdentityHolds(q: DbSql) {
 }
 /** A newly found group that contains a revoked publication is recorded, never approved. */
 export function holdRevokedGroup(group: AssessedGroup, observation: string): AssessedGroup {
-  if (group.status!=='source_verified') return group;
+  // The latest-publication rule does not rest on the evidence that was revoked: approving it again is not a loop.
+  if (group.status!=='source_verified'||group.methodology==='contract-identity-4') return group;
   const held={...group,status:'conflict',reasons:[...new Set([...group.reasons,'approval_revoked_review_required'])].sort(),revokedObservation:observation,
     fingerprint:createHash('sha256').update(JSON.stringify(['revoked-hold-v1',group.fingerprint,observation])).digest('hex')};
   return held;

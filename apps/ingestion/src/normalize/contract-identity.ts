@@ -39,7 +39,7 @@ const NO_PROCEDURE_ID_TYPES=new Set(['Negociere fara publicare prealabila','Norm
 /** Bump whenever an assessment rule in this file changes: the next revalidation
  * is then full, targeted runs wait for a clean full baseline, and approvals
  * revoked under the previous rules may be approved again. */
-export const IDENTITY_RULES_VERSION='contract-identity-rules-20261218';
+export const IDENTITY_RULES_VERSION='contract-identity-rules-20261219';
 /** Explicit amendment wording in a later publication title. "act ad 61801/08.09.2026"
  * names a numbered addendum (CAN1148579, 18 October 2026). */
 const ADDENDUM_TITLE=/valoare modificata prin AA |act\s*adi[tț]ional|\bact\s*adit\b|\bact\s*ad\.?\s+(?:dimin|major|supl)|\bact\s*ad\.?\s*(?:nr\.?\s*)?\d|\bad\s+(?:diminuare|majorare|suplimentare)\b|\bsuplim(?:entare)?\s+AC\b/i;
@@ -234,3 +234,55 @@ function assessPublications(members:IdentityContract[],archives:ArchivedAward[],
  const changes=versionChanges.length?{versionChanges}:{};
  return {id,fingerprint:hash([versions?3:extended?2:1,ordered,proofs,unique,status,...(versionChanges.length?[changes]:[])]),status,reasons:unique,members:ordered,proofs,...changes,methodology:versions?'contract-identity-3':extended?'contract-identity-2':'contract-identity-1',...(versions?{latestPublicId}:{}),decision:'unreviewed' as const};
 }
+
+/**
+ * The latest publication counts (owner, 19 December 2026). A contract published again under the same notice number is
+ * one contract, and what SEAP published last is what it says now: no proof from the archive is asked of the earlier
+ * publications, nor an amendment mark for a changed value, title or winner. Before this, one publication collected
+ * before the raw archive was kept, a winner without a fiscal code or a framework without a value kept every
+ * publication of the contract out of the totals (583 groups, among them four contracts above one billion lei).
+ *
+ * Asked of the group: the records agree on the version anchor (notice number, authority, contract number, date,
+ * currency, lot, CPV, procedure, acquisition type), and each publication carries the contract once. Publications are
+ * ordered by SEAP's own publication id, which grows with every publication (the 2,956 version groups approved before
+ * this rule all have their latest publication, by archived date, at the highest id); an archived publication date
+ * that contradicts the order keeps the group under review, as does a latest publication that lost its winners.
+ *
+ * Used only where the stricter assessments do not verify the group (assessRepublishedContract): their approvals,
+ * proofs and fingerprints stay as they are. The proofs here are the stored records themselves.
+ */
+export function assessLatestPublication(members:IdentityContract[],archives:ArchivedAward[]) {
+ const ordered=[...members].sort((a,b)=>a.id.localeCompare(b.id,'en',{numeric:true}));
+ const reasons:string[]=[];
+ if(ordered.length<2||new Set(ordered.map(x=>x.noticeId)).size!==ordered.length||new Set(ordered.map(x=>x.publicId)).size!==ordered.length||new Set(ordered.map(x=>x.id)).size!==ordered.length)reasons.push('ambiguous_multiplicity');
+ if(new Set(ordered.map(contractVersionAnchor)).size!==1)reasons.push('different_contract_fields');
+ if(ordered.some(c=>!c.number?.trim()||!c.date||!c.noticeNo?.trim()||!c.authority||!/^\d+$/.test(c.noticeId)||!/^\d+$/.test(c.publicId)))reasons.push('incomplete_identity');
+ const byPublication=reasons.includes('incomplete_identity')?ordered:[...ordered].sort((a,b)=>BigInt(a.noticeId)<BigInt(b.noticeId)?-1:BigInt(a.noticeId)>BigInt(b.noticeId)?1:0);
+ let last=-Infinity;
+ for(const c of byPublication){
+  const dates=[...new Set(archives.filter(a=>a.endpoint==='award-list:v1'&&String(a.payload.caNoticeId)===c.noticeId).map(a=>a.payload.noticeStateDate))];
+  const time=dates.length===1&&typeof dates[0]==='string'?Date.parse(dates[0]):NaN;
+  if(!Number.isFinite(time))continue;
+  if(time<last)reasons.push('ambiguous_version_order');
+  last=Math.max(last,time);
+ }
+ const latest=byPublication.at(-1);
+ if(latest&&!latest.winners.length&&byPublication.some(c=>c.winners.length))reasons.push('latest_publication_incomplete');
+ const unique=[...new Set(reasons)].sort();
+ const status=unique.length===0?'source_verified' as const:unique.every(r=>r==='incomplete_identity')?'needs_evidence' as const:'conflict' as const;
+ const latestPublicId=latest?.publicId??null;
+ const proofs:Record<string,unknown>[]=ordered.map(c=>({contract:c.publicId,notice:c.noticeId,source:CORE_RECORD,
+  url:`https://www.e-licitatie.ro/pub/notices/ca-notices/view-c/${c.noticeId}`}));
+ return {id:hash(ordered.map(x=>x.publicId)),fingerprint:hash([4,ordered,latestPublicId,unique,status]),status,reasons:unique,members:ordered,proofs,
+  methodology:'contract-identity-4' as const,latestPublicId,decision:'unreviewed' as const};
+}
+/** One contract published several times: the strict proof where it holds, else the latest publication. A group that
+ * neither verifies keeps the strict assessment, whose reasons say what the archive lacks. */
+export function assessRepublishedContract(members:IdentityContract[],archives:ArchivedAward[],revised:boolean) {
+ const strict=(revised?assessContractVersions:assessContractPublicationGroup)(members,archives);
+ if(strict.status==='source_verified')return strict;
+ const latest=assessLatestPublication(members,archives);
+ return latest.status==='source_verified'?latest:strict;
+}
+/** The publication counted for a verified group that names one (versions, latest publication). */
+export const LATEST_PUBLICATION_METHODS:readonly string[]=['contract-identity-3','contract-identity-4'];

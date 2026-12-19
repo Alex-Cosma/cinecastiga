@@ -48,9 +48,21 @@ describe.skipIf(!isolated)('automatic publication discovery inside the productio
    await q`insert into app.processing_runs(id,scheduled_day,scope,control_revision,before_control,raw_boundary,stage,stages)
     values(${run}::uuid,'2026-10-12','full',7,'{}','100','identity-repair','{"backup":{"completedAt":"ok"},"backup-verified":{"completedAt":"ok"},"normalize":{"completedAt":"ok"}}')`;
    await q`update raw.raw_documents set payload=jsonb_set(payload,'{items,0,winner,address,countryItem,localeKey}','"BE"') where id=4`;
-   expect(await discoverAndApproveContractIdentities(q,run)).toMatchObject({approvedGroups:0,excludedGroups:1});
+   // The archived page names another country for the winner, so the strict proof fails. Owner, 19 December 2026: the
+   // contract is no longer kept out for it; its latest publication is counted.
+   const latestCounts=Error('latest publication counts');
+   await expect(q.begin(async inner=>{
+    const i=inner as unknown as DbSql;
+    expect(await discoverAndApproveContractIdentities(i,run)).toMatchObject({approvedGroups:1,excludedGroups:0});
+    expect((await i`select c.evidence->>'methodology' m,d.canonical_contract_id::text canonical from marts.contract_identity_candidates c
+      join marts.contract_identity_decisions d on d.candidate_id=c.id`)[0]).toEqual({m:'contract-identity-4',canonical:'2'});
+    expect((await readContractIdentityQuality(i)).valid).toBe(true);
+    throw latestCounts;
+   })).rejects.toBe(latestCounts);
    await q`update raw.raw_documents set payload=jsonb_set(payload,'{items,0,winner,address,countryItem,localeKey}','"NL"') where id=4`;
    expect(await discoverAndApproveContractIdentities(q,run)).toMatchObject({approvedGroups:1,excludedGroups:0});
+   // Proven by the archive on every side: the strict assessment and its proofs are kept.
+   expect((await q`select evidence->>'methodology' m from marts.contract_identity_candidates where active`)[0]!.m).toBe('contract-identity-2');
    expect(await discoverAndApproveContractIdentities(q,run)).toMatchObject({approvedGroups:0,excludedGroups:0});
    expect(await q`select id from core.contracts c where ${canonicalContract(q)}`).toHaveLength(1);
    expect(await q`select id from core.contracts where original_value=20 and value_ron=100 and currency='EUR'`).toHaveLength(2);
@@ -123,6 +135,19 @@ describe.skipIf(!isolated)('automatic publication discovery inside the productio
    // No contract page of either publication: nothing is proven by the archive. (With one of them archived, the other
    // is attested by its own record since 18 December 2026: contract-identity.ts, CORE_RECORD.)
    await q`delete from raw.raw_documents where id in (2,4)`;
+   // Owner, 19 December 2026: such a contract is counted by its latest publication, the earlier one stays visible.
+   const latestCounts=Error('latest publication counts');
+   await expect(q.begin(async inner=>{
+    const i=inner as unknown as DbSql;
+    expect(await discoverAndApproveContractIdentities(i,run)).toMatchObject({approvedGroups:1,sourcePublications:2,excludedGroups:0});
+    expect((await i`select id::text from core.contracts c where ${canonicalContract(i)}`).map(r=>r.id)).toEqual(['2']);
+    expect((await i`select evidence->>'methodology' m from marts.contract_identity_candidates where active`)[0]!.m).toBe('contract-identity-4');
+    expect(await discoverAndApproveContractIdentities(i,run)).toMatchObject({approvedGroups:0,excludedGroups:0});
+    throw latestCounts;
+   })).rejects.toBe(latestCounts);
+   // Neither rule decides when the archived dates contradict the order of the publication ids (notice 200 dated
+   // before notice 100): the group stays out of the totals, under review.
+   await q`update raw.raw_documents set payload=jsonb_set(payload,'{noticeStateDate}','"2026-09-30T10:00:00+03:00"') where id=3`;
    expect(await discoverAndApproveContractIdentities(q,run)).toMatchObject({approvedGroups:0,excludedGroups:1,excludedPublications:2});
    expect(await q`select id from core.contracts c where ${canonicalContract(q)}`).toHaveLength(0);
    expect(await q`select id from core.contracts`).toHaveLength(2);

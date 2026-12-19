@@ -3,12 +3,12 @@ import {readRecoveredIdentityArchives} from './contract-identity-archives.js';
 import {createHash} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {assertContractIdentityQuality,inspectContractIdentityQuality,readContractIdentityMembers,type DbSql,type SnapshotHashCache} from '@seap/db';
-import {assessContractPublicationGroup,assessContractVersions,assessContractSource,contractVersionAnchor,contractIdentitySignature,IDENTITY_RULES_VERSION,type ArchivedAward,type IdentityContract} from './contract-identity.js';
+import {assessLatestPublication,assessRepublishedContract,assessContractSource,contractVersionAnchor,contractIdentitySignature,IDENTITY_RULES_VERSION,LATEST_PUBLICATION_METHODS,type ArchivedAward,type IdentityContract} from './contract-identity.js';
 import {IDENTITY_REPAIR_ID,loadIdentityRepairBundle,type IdentityRepairBundle} from './scheduled-contract-identity.js';
 import {AUTOMATIC_IDENTITY_REASON} from './discover-contract-identities.js';
 
 type MemberRow={identity:IdentityContract;eligible:boolean;snapshot_hash:string};
-type RegistryRow={id:string;fingerprint:string;evidence:{members:IdentityContract[]};decision:{canonical_contract_id:string|number;fingerprint:string}};
+type RegistryRow={id:string;fingerprint:string;evidence:{members:IdentityContract[];methodology?:string};decision:{canonical_contract_id:string|number;fingerprint:string}};
 /** A group that failed re-verification. `id` is null when isolating it alone
  * cannot be safe (two approvals claim the same publication). */
 type Blocked={id:string|null;message:string};
@@ -38,12 +38,14 @@ function verifyApprovedBatch(registry:RegistryRow[],rows:MemberRow[],archives:Ar
  const blocked:Blocked[]=[];
  const verifiedGroups=registry.flatMap(previous=>{
   try {
-  for(const member of previous.evidence.members){
-   if(!isDeepStrictEqual(byId.get(member.id)?.identity,member))throw Error(`Approved economic identity changed: ${member.publicId}`);
-  }
-  const originalSignature=contractIdentitySignature(previous.evidence.members[0]!);
+  // A stored publication whose fields changed no longer ends the approval (owner, 19 December 2026): the group is
+  // assessed again on its current records, by the strict proof or, failing it, by its latest publication.
+  if(previous.evidence.members.some(member=>!byId.has(member.id)))throw Error(`Approved member disappeared: ${previous.id}`);
+  // Read from the current records: equal to the stored ones wherever the proofs are still relied on.
+  const first=byId.get(previous.evidence.members[0]!.id)!.identity;
+  const originalSignature=contractIdentitySignature(first);
   const exact=bySignature.get(originalSignature)??[];
-  const anchored=byAnchor.get(anchor(previous.evidence.members[0]!))??[];
+  const anchored=byAnchor.get(anchor(first))??[];
   const siblingSignatures=new Set(anchored.filter(m=>contractIdentitySignature(m)!==originalSignature&&exact.some(e=>e.noticeId===m.noticeId)).map(contractIdentitySignature));
   const siblings=anchored.filter(m=>siblingSignatures.has(contractIdentitySignature(m)));
   for(const sibling of siblings){
@@ -53,10 +55,26 @@ function verifyApprovedBatch(registry:RegistryRow[],rows:MemberRow[],archives:Ar
   const revised=new Set(members.map(contractIdentitySignature)).size>1;
   if(revised&&siblings.length)throw Error(`Version lineage is ambiguous between coexisting contracts: ${previous.id}`);
   if(previous.evidence.members.some(m=>!members.some(n=>n.id===m.id)))throw Error(`Approved member disappeared: ${previous.id}`);
-  const verified=(revised?assessContractVersions:assessContractPublicationGroup)(members,members.flatMap(m=>byNotice.get(m.noticeId)??[]));
-  if(verified.status!=='source_verified')throw Error(`Publication evidence needs review: ${previous.id}: ${verified.reasons.join(', ')}`);
-  const canonical=revised?members.find(m=>m.publicId===verified.latestPublicId)!.id:String(previous.decision.canonical_contract_id);
-  if(!members.some(m=>m.id===canonical)||(!revised&&!byId.get(canonical)?.eligible&&members.some(m=>byId.get(m.id)?.eligible)))throw Error(`Canonical publication eligibility changed: ${previous.id}`);
+  const sources=members.flatMap(m=>byNotice.get(m.noticeId)??[]);
+  const byLatest=()=>assessLatestPublication(members,sources);
+  // A group approved by its latest publication stays on that rule: its decision does not move with the archive.
+  let verified:ReturnType<typeof assessRepublishedContract>=previous.evidence.methodology==='contract-identity-4'?byLatest():assessRepublishedContract(members,sources,revised);
+  if(verified.status!=='source_verified'){
+   // Both rules are named: the strict one says what the archive lacks, the latest-publication one why it could not decide.
+   const latestReasons=verified.methodology==='contract-identity-4'?[]:byLatest().reasons;
+   throw Error(`Publication evidence needs review: ${previous.id}: ${[...new Set([...verified.reasons,...latestReasons])].join(', ')}`);
+  }
+  const counted=(v:typeof verified)=>LATEST_PUBLICATION_METHODS.includes(v.methodology)
+   ?members.find(m=>m.publicId===(v as {latestPublicId?:string|null}).latestPublicId)?.id:String(previous.decision.canonical_contract_id);
+  let canonical=counted(verified);
+  // An identical repeat keeps the publication counted so far. When that one left the group or the totals while
+  // another publication is still in them, the latest publication decides instead of ending the approval.
+  if(verified.methodology==='contract-identity-2'&&(!members.some(m=>m.id===canonical)||(!byId.get(canonical!)?.eligible&&members.some(m=>byId.get(m.id)?.eligible)))){
+   const fallback=byLatest();
+   if(fallback.status!=='source_verified')throw Error(`Canonical publication eligibility changed: ${previous.id}`);
+   verified=fallback;canonical=counted(verified);
+  }
+  if(!canonical||!members.some(m=>m.id===canonical))throw Error(`Canonical publication eligibility changed: ${previous.id}`);
   for(const m of members){if(used.has(m.id))throw Object.assign(Error(`Overlapping approved groups: ${m.publicId}`),{overlap:true});used.add(m.id);}
   return [{id:previous.id,previous,verified,canonical,members:members.map(m=>({contract_id:m.id,candidate_id:previous.id,snapshot_hash:byId.get(m.id)!.snapshot_hash}))}];
   } catch(error) {
@@ -98,7 +116,10 @@ export async function* approvedRevalidationBatches(q:DbSql,bundle:IdentityRepair
     where c.id=any(${slice}::text[]) order by c.id`;
   for(const row of registry){
    const origin=origins.get(String(row.id));
-   if(origin ? origin.members.some(m=>!row.evidence.members.some((n:IdentityContract)=>isDeepStrictEqual(m,n)))
+   // An approval now resting on its latest publication keeps the bundle's publications by id; their fields may have changed.
+   if(origin ? (row.evidence.methodology==='contract-identity-4'
+       ? origin.members.some(m=>!row.evidence.members.some((n:IdentityContract)=>n.id===m.id&&n.publicId===m.publicId))
+       : origin.members.some(m=>!row.evidence.members.some((n:IdentityContract)=>isDeepStrictEqual(m,n))))
      : row.decision.reason!==AUTOMATIC_IDENTITY_REASON)throw Error(`Approval is outside the verified historical bundle: ${row.id}`);
   }
   const notices=[...new Set(registry.flatMap(r=>r.evidence.members.map((m:IdentityContract)=>m.noticeNo)))];
