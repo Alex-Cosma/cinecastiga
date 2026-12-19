@@ -48,8 +48,21 @@ function verifyApprovedBatch(registry:RegistryRow[],rows:MemberRow[],archives:Ar
   const anchored=byAnchor.get(anchor(first))??[];
   const siblingSignatures=new Set(anchored.filter(m=>contractIdentitySignature(m)!==originalSignature&&exact.some(e=>e.noticeId===m.noticeId)).map(contractIdentitySignature));
   const siblings=anchored.filter(m=>siblingSignatures.has(contractIdentitySignature(m)));
+  // Another contract under the same number, date and lot in the same publications (a framework agreement and its first
+  // call-off, SCNA1096514) is a contract of its own when its archived page proves it or, as the discovery decides for
+  // the same records, when its own publications form a verified republished contract. Without the second way the
+  // discovery approved such a pair whose old contract page is not archived and the next full pass revoked it
+  // (19 December 2026).
+  const chains=new Map<string,boolean>();
+  const republished=(signature:string)=>{
+   if(!chains.has(signature)){
+    const chain=anchored.filter(m=>contractIdentitySignature(m)===signature);
+    chains.set(signature,chain.length>1&&assessRepublishedContract(chain,[...new Set(chain.map(m=>m.noticeId))].flatMap(id=>byNotice.get(id)??[]),false).status==='source_verified');
+   }
+   return chains.get(signature)!;
+  };
   for(const sibling of siblings){
-   if(!exact.some(m=>m.noticeId===sibling.noticeId)||assessContractSource(sibling,byNotice.get(sibling.noticeId)??[]).status!=='source_verified')throw Error(`Ambiguous coexisting contract: ${sibling.publicId}`);
+   if(!exact.some(m=>m.noticeId===sibling.noticeId)||(assessContractSource(sibling,byNotice.get(sibling.noticeId)??[]).status!=='source_verified'&&!republished(contractIdentitySignature(sibling))))throw Error(`Ambiguous coexisting contract: ${sibling.publicId}`);
   }
   const members=anchored.filter(m=>!siblingSignatures.has(contractIdentitySignature(m)));
   const revised=new Set(members.map(contractIdentitySignature)).size>1;

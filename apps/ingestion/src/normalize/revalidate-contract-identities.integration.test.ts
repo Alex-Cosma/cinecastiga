@@ -160,6 +160,13 @@ describe.skipIf(!isolated)('backed-up publication evidence revalidation',()=>{
    const members=await readContractIdentityMembers(q,['1','2','3']);
    const registry=await q`select c.*,to_jsonb(d) decision from marts.contract_identity_candidates c join marts.contract_identity_decisions d on d.candidate_id=c.id`;
    expect(()=>verifyApprovedPublications(registry as any,[...members,{...members[2],identity:{...members[2]!.identity,id:'4',publicId:'104'}}] as any,[...archives,...third])).toThrow('ambiguous_multiplicity');
+   // A second contract under the same number, date and lot in every publication (a framework agreement and its first
+   // call-off, SCNA1096514, 19 December 2026) is a contract of its own: it does not end the approval when its own
+   // publications are a republished contract the discovery approves, with or without an archived page. Alone in one
+   // publication and unproven, it still does.
+   const coexisting=members.map((m,i)=>({...m,identity:{...m.identity,id:String(11+i),publicId:String(111+i),value:'999',title:'Acord-cadru'}}));
+   expect(verifyApprovedPublications(registry as any,[...members,...coexisting] as any,[...archives,...third]).map(g=>g.verified.members.map(m=>m.id))).toEqual([['1','2','3']]);
+   expect(()=>verifyApprovedPublications(registry as any,[...members,coexisting[0]] as any,[...archives,...third])).toThrow('Ambiguous coexisting contract');
    // A source-dated amendment contributes its latest amount once and preserves
    // every older publication/decision. The count is corroboration, not an ID.
    await q`insert into core.awards(id,raw_id,ca_notice_id,notice_no,authority_entity_id,cpv_code,procedure_type,acquisition_type)

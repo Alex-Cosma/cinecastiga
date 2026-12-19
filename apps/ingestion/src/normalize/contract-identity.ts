@@ -39,7 +39,7 @@ const NO_PROCEDURE_ID_TYPES=new Set(['Negociere fara publicare prealabila','Norm
 /** Bump whenever an assessment rule in this file changes: the next revalidation
  * is then full, targeted runs wait for a clean full baseline, and approvals
  * revoked under the previous rules may be approved again. */
-export const IDENTITY_RULES_VERSION='contract-identity-rules-20261219';
+export const IDENTITY_RULES_VERSION='contract-identity-rules-20261219b';
 /** Explicit amendment wording in a later publication title. "act ad 61801/08.09.2026"
  * names a numbered addendum (CAN1148579, 18 October 2026). */
 const ADDENDUM_TITLE=/valoare modificata prin AA |act\s*adi[tț]ional|\bact\s*adit\b|\bact\s*ad\.?\s+(?:dimin|major|supl)|\bact\s*ad\.?\s*(?:nr\.?\s*)?\d|\bad\s+(?:diminuare|majorare|suplimentare)\b|\bsuplim(?:entare)?\s+AC\b/i;
