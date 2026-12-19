@@ -106,7 +106,13 @@ export async function* approvedRevalidationBatches(q:DbSql,bundle:IdentityRepair
  const historical=new Map<string,ArchivedAward[]>(),targets=only&&new Set(only);
  for(const a of bundle.archives){const key=String(a.payload.caNoticeId);historical.set(key,[...(historical.get(key)??[]),a]);}
  const ids=(await q`select d.candidate_id::text id from marts.contract_identity_decisions d
-   join marts.contract_identity_candidates c on c.id=d.candidate_id order by d.candidate_id`).map(r=>String(r.id)).filter(id=>!targets||targets.has(id));
+   join marts.contract_identity_candidates c on c.id=d.candidate_id
+   -- By official notice number (one per group: it is part of the version anchor), so the groups of a notice fall in
+   -- the same slices. A slice reads every contract of its notice numbers; in the order of the candidate ids, a hash,
+   -- a notice with hundreds of groups was read again by nearly every slice: about 207,000 contracts per slice on
+   -- production, 105 s each, seven hours for a full pass of 122,590 groups (19 December 2026). Ordered this way a
+   -- full pass reads 717,624 contracts in all.
+   order by c.evidence->'members'->0->>'noticeNo',d.candidate_id`).map(r=>String(r.id)).filter(id=>!targets||targets.has(id));
  // A targeted pass still rejects a contract claimed by any group it does not re-verify.
  const used=new Set<string>(only?(await q`select contract_id::text from marts.contract_identity_members where not (candidate_id=any(${only}::text[]))`).map(r=>String(r.contract_id)):[]);
  for(let i=0;i<ids.length;i+=size){
