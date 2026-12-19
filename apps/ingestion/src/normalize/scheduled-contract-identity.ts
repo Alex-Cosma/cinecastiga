@@ -32,7 +32,7 @@ export async function prepareIdentityRepair(q:DbSql,bundle:IdentityRepairBundle,
  for(const r of rows){const key=contractIdentitySignature(r.identity as IdentityContract);signatures.set(key,(signatures.get(key)??0)+1);}
  const external=[...new Set(bundle.groups.flatMap(g=>g.members.map(m=>'award:'+m.noticeId)))];
  const fresh=await q`select id::text,content_hash,endpoint_version,payload from raw.raw_documents
-  where external_id=any(${external}::text[]) and endpoint_version in ('award-list:v1','award-contracts:v1') and id<=${boundary}::bigint`;
+  where source='elicitatie' and external_id=any(${external}::text[]) and endpoint_version in ('award-list:v1','award-contracts:v1') and id<=${boundary}::bigint`;
  const archives=[...bundle.archives,...fresh.map(r=>({source:'production-current',rawId:String(r.id),hash:String(r.content_hash),endpoint:String(r.endpoint_version),payload:r.payload}))];
  const byNotice=new Map<string,ArchivedAward[]>();
  for(const a of archives){const key=String(a.payload.caNoticeId);byNotice.set(key,[...(byNotice.get(key)??[]),a]);}

@@ -106,7 +106,7 @@ export async function* approvedRevalidationBatches(q:DbSql,bundle:IdentityRepair
   const rows=await readContractIdentityMembers(q,contracts.map(r=>String(r.id))) as MemberRow[];
   const external=[...new Set(rows.map(r=>'award:'+r.identity.noticeId))];
   const fresh=await q`select id::text,content_hash,endpoint_version,payload from raw.raw_documents
-    where external_id=any(${external}::text[]) and endpoint_version in ('award-list:v1','award-contracts:v1') and id<=${boundary}::bigint`;
+    where source='elicitatie' and external_id=any(${external}::text[]) and endpoint_version in ('award-list:v1','award-contracts:v1') and id<=${boundary}::bigint`;
   const archives=[...external.flatMap(e=>historical.get(e.slice('award:'.length))??[]),...await readRecoveredIdentityArchives(q,external),
    ...fresh.map(r=>({source:'production-current',rawId:String(r.id),hash:String(r.content_hash),endpoint:String(r.endpoint_version),payload:r.payload}))];
   const verified=verifyApprovedBatch(registry as unknown as RegistryRow[],rows,archives,used);
