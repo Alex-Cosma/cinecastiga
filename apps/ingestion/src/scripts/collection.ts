@@ -1,6 +1,6 @@
 import {activateNationalDa} from '../collection/da-activation.js';
 import {advanceRecovery} from '../collection/advance.js';
-import {enqueueAwardDetailBackfill,refillAwardBackfill,retryFailedAwardBackfill,retryFailedOrdinaryAwardDetails,setBackgroundLanes} from '../collection/award-backfill.js';
+import {enqueueAwardDetailBackfill,refillAwardBackfill,retryFailedAwardBackfill,retryFailedAwardContractPages,retryFailedOrdinaryAwardDetails,setBackgroundLanes} from '../collection/award-backfill.js';
 import {enqueueDaDetailBackfill,pruneDaDetailTasks,refillDaDetailBackfill,retryFailedDaDetails} from '../collection/da-detail-backfill.js';
 import {enqueueDaAwardBackfill} from '../collection/da-award-backfill.js';
 import {enableTedCollection} from '../collection/ted-activation.js';
@@ -24,6 +24,11 @@ try{
   // Ordinary (non-background) award details that failed on proxy errors; background ones use backfill-award-details --retry-failed.
   if(args.length!==1)throw Error('Usage: collection retry-failed-award-details');
   console.log(JSON.stringify({...await retryFailedOrdinaryAwardDetails(q),networkRequests:0}));
+ }
+ else if(args[0]==='retry-failed-award-contracts'){
+  // Contract pages of award notices that failed on proxy errors (not the pages of a contracts audit).
+  if(args.length!==1)throw Error('Usage: collection retry-failed-award-contracts');
+  console.log(JSON.stringify({...await retryFailedAwardContractPages(q),networkRequests:0}));
  }
  else if(args[0]==='backfill-award-details'){
   const limitArg=args.find(a=>a.startsWith('--limit='));if(!limitArg)throw Error('--limit=N is required');
@@ -96,5 +101,5 @@ try{
    const failed=results.find(r=>r.status==='rejected');if(failed?.status==='rejected')throw failed.reason;
    console.log(JSON.stringify({event:'recovery-worker-exit',tasks:attempts,bounded:bound!==Infinity}));
   }finally{await lock`select pg_advisory_unlock(${RECOVERY_LOCK[0]},${RECOVERY_LOCK[1]})`.catch(()=>{});lock.release();}
- }else throw Error('Usage: collection seed [closed-end-day] | follow-latest | national-da | ted-enable | backfill-award-details --limit=N [--pilot] | backfill-award-details --retry-failed | retry-failed-award-details | backfill-da-details --limit=N [--pilot] [--from=YYYY-MM-DD] [--restart] | backfill-da-details --retry-failed | backfill-da-awards --from=YYYY-MM-DD --to=YYYY-MM-DD | background-lanes <0..30> | contracts-audit --tag=<tag> < ids | contracts-audit --cancel --tag=<tag> | contracts-audit --capability | run [--max-tasks=N]');
+ }else throw Error('Usage: collection seed [closed-end-day] | follow-latest | national-da | ted-enable | backfill-award-details --limit=N [--pilot] | backfill-award-details --retry-failed | retry-failed-award-details | retry-failed-award-contracts | backfill-da-details --limit=N [--pilot] [--from=YYYY-MM-DD] [--restart] | backfill-da-details --retry-failed | backfill-da-awards --from=YYYY-MM-DD --to=YYYY-MM-DD | background-lanes <0..30> | contracts-audit --tag=<tag> < ids | contracts-audit --cancel --tag=<tag> | contracts-audit --capability | run [--max-tasks=N]');
 }finally{await closeSharedDb();}

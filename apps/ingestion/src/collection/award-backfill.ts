@@ -142,3 +142,28 @@ export async function retryFailedOrdinaryAwardDetails(q:DbSql){
   return result;
  });
 }
+/** Metadata only, no source traffic. The same for the contract pages of award notices (kind `contracts`): the pages
+ * of the single collecting batch that failed on proxy errors return to the queue, keeping their priority. A notice
+ * whose contract page never arrived has no contracts in the data, and a republished notice then keeps the values of
+ * its previous publication (CAN1138556, 19 December 2026). The pages of a contracts audit (fetch-only, their own tag
+ * and cancel command) and any other failure stay failed and are only counted. */
+export async function retryFailedAwardContractPages(q:DbSql){
+ return q.begin(async tx=>{
+  await tx`set local lock_timeout='10s'`;
+  const batches=await tx`select id,status from app.collection_batches order by created_at`;
+  if(batches.length!==1||batches[0]!.status!=='collecting')throw Error('Exactly one collecting recovery batch is required.');
+  if((await tx`select id from app.processing_runs where status='running' limit 1`).length)throw Error('A processing run is running; retry after it finishes.');
+  const batchId=String(batches[0]!.id);
+  const [b]=await tx`select status from app.collection_batches where id=${batchId} for update`;
+  if(b?.status!=='collecting')throw Error('The recovery batch closed while preparing the retry; nothing was queued.');
+  const failed=await tx`select id::text,key,priority,(params->>'noticeId')::bigint notice_id,(params->>'page')::int page,left(error,300) error from app.collection_tasks
+   where batch_id=${batchId} and stream='awards' and kind='contracts' and status='failed' and priority<${BACKGROUND_PRIORITY} and not (params ? 'audit') order by id for update`;
+  const chosen=failed.filter(r=>isProxyFailure(r.error));
+  const retryBudgets=await requeueFailedTasks(tx as unknown as DbSql,chosen.map(r=>String(r.id)));
+  const result={batchId,requeued:chosen.length,keys:chosen.map(r=>String(r.key)),otherFailures:failed.length-chosen.length};
+  await tx`insert into app.collection_audit(actor_id,actor_name,action,before,after) values('system:award-contracts-retry','Operator — reluare pagini de contracte eșuate','award-contracts-retry',
+   ${JSON.stringify({batchId,failed:chosen.map(r=>({id:r.id,key:r.key,priority:Number(r.priority),noticeId:Number(r.notice_id),page:Number(r.page),error:r.error})),retryBudgets})}::jsonb,
+   ${JSON.stringify({...result,reason:'proxy-failure'})}::jsonb)`;
+  return result;
+ });
+}

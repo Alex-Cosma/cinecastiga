@@ -2,7 +2,7 @@ import {afterAll,beforeAll,beforeEach,describe,expect,it} from 'vitest';
 import {CollectionSuspendedError,createDb} from '@seap/db';
 import {insertTasks,recoveryStep} from './runner.js';
 import {task,type Task} from './plan.js';
-import {AWARD_BACKFILL_REFILL_BELOW,enqueueAwardDetailBackfill,refillAwardBackfill,retryFailedAwardBackfill,retryFailedOrdinaryAwardDetails,setBackgroundLanes} from './award-backfill.js';
+import {AWARD_BACKFILL_REFILL_BELOW,enqueueAwardDetailBackfill,refillAwardBackfill,retryFailedAwardBackfill,retryFailedAwardContractPages,retryFailedOrdinaryAwardDetails,setBackgroundLanes} from './award-backfill.js';
 const url=process.env['TEST_DATABASE_URL'];
 if(url&&!/^seap_test_/.test(new URL(url).pathname.slice(1)))throw Error('Isolated test DB required');
 const db=url?createDb(url):null;
@@ -166,6 +166,30 @@ describe.skipIf(!db)('background award detail backfill (isolated DB, no source t
   await expect(retryFailedOrdinaryAwardDetails(q)).rejects.toThrow('collecting recovery batch');
   expect((await q`select status from app.collection_tasks`)[0]!.status).toBe('failed');
   expect(await audits()).toBe(before);
+ });
+ it('returns only the contract pages that failed on proxy errors to the queue, never an audit page',async()=>{
+  const page=(noticeId:number,extra:Record<string,unknown>={},priority=1)=>task('fixture','awards','contracts',{noticeId,page:0,...extra},priority);
+  const first=page(100663366),second=page(100664390),mismatch=page(100156806),audit=page(100145757,{audit:'f27-20261021'},60),
+   unrelated=[task('fixture','awards','detail',{noticeId:1086297,page:0,noticeType:3},1),background(99000001)];
+  await insertTasks(q,[first,second,mismatch,audit,...unrelated]);
+  await q`update app.collection_tasks set status='failed',error=${PROXY_EXHAUSTED},finished_at=now()`;
+  await q`update app.collection_tasks set error='Numărul de contracte unice nu corespunde totalului SEAP.' where key=${mismatch.key}`;
+  const ids=Object.fromEntries((await q`select key,id::text from app.collection_tasks`).map(r=>[r.key,String(r.id)]));
+  await budget(ids[first.key]!,'stopped',3);
+  expect(await retryFailedAwardContractPages(q)).toEqual({batchId:'fixture',requeued:2,keys:[first.key,second.key],otherFailures:1});
+  const rows=await q`select key,status,priority from app.collection_tasks order by id`;
+  expect(rows.map(r=>[r.key,r.status,r.priority])).toEqual([[first.key,'pending',1],[second.key,'pending',1],[mismatch.key,'failed',1],[audit.key,'failed',60],...unrelated.map(u=>[u.key,'failed',u.priority])]);
+  expect(await q`select 1 from app.collection_retries`).toHaveLength(0);
+  const [entry]=await q`select actor_id,before,after from app.collection_audit where action='award-contracts-retry' order by id desc limit 1`;
+  expect(entry!.actor_id).toBe('system:award-contracts-retry');
+  expect(entry!.after).toEqual({batchId:'fixture',requeued:2,keys:[first.key,second.key],otherFailures:1,reason:'proxy-failure'});
+  expect(entry!.before.failed).toEqual([{id:ids[first.key],key:first.key,priority:1,noticeId:100663366,page:0,error:PROXY_EXHAUSTED},{id:ids[second.key],key:second.key,priority:1,noticeId:100664390,page:0,error:PROXY_EXHAUSTED}]);
+  expect(entry!.before.retryBudgets).toMatchObject([{task_id:ids[first.key],timeouts:3,status:'stopped'}]);
+  // Claimable again: a stopped proxy budget left in place would hide the page from every claim.
+  expect((await claimOnce())?.key).toBe(first.key);
+  expect(await retryFailedAwardContractPages(q)).toMatchObject({requeued:0,keys:[],otherFailures:1});
+  await q`insert into app.processing_runs(scheduled_day,trigger,scope,control_revision,before_control) values('2026-10-16','manual','daily',1,'{}')`;
+  await expect(retryFailedAwardContractPages(q)).rejects.toThrow('processing run');
  });
  it('refills a started backfill from the collector until nothing is unscheduled',async()=>{
   for(let i=1;i<=3;i++)await archive(`award:9900003${i}`,'award-list:v1',listRow(99000030+i,{noticeStateDate:`2026-04-0${i}T10:00:00+02:00`}));
