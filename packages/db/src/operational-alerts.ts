@@ -9,18 +9,30 @@ const STALLED_MINUTES = 15;
 // Older incidents are not announced retroactively when alerting is first deployed.
 const LOOKBACK_HOURS = 24;
 export const ALERT_MAX_ATTEMPTS = 5;
+/** Owner, 19 December 2026: a mail of its own only when something is broken (a processing run stopped or silent, the
+ * collection stopped, the collector or the document worker silent). These kinds stop nothing: publication and
+ * collection went on without them, so they wait for one daily summary. A kind not listed here is mailed at once. */
+export const DIGEST_ALERT_KINDS: readonly string[] = ['contract-value', 'identity-revoked', 'quarantine', 'stream-auto-paused'];
+/** The summary leaves once a day, from this hour of Romania on: after the morning's processing. */
+export const DIGEST_HOUR = 8;
 
 export async function detectOperationalAlerts(q: DbSql, origin: string): Promise<OperationalAlert[]> {
   const admin = `${origin}/admin`;
   const alerts: OperationalAlert[] = [];
-  const failed = await q`select id::text,scheduled_day::text run_day,stage,
+  const failed = await q`select id::text,scheduled_day::text run_day,stage,mode,
       to_char(completed_at at time zone 'Europe/Bucharest','DD.MM.YYYY HH24:MI') seen
     from app.processing_runs where status='failed' and completed_at>now()-make_interval(hours=>${LOOKBACK_HOURS})`;
-  for (const r of failed) alerts.push({
-    key: `processing-failed:${r.id}`, kind: 'processing-failed',
-    subject: `Procesarea din ${r.run_day} s-a oprit — site-ul rămâne în mentenanță`,
-    body: `Procesarea programată pentru ${r.run_day} s-a oprit la etapa „${r.stage}”, la ${r.seen} (ora României).\n\nSite-ul public rămâne în mentenanță până la o recuperare verificată. Nu există reîncercare automată.\n\nVerifică jurnalul rulării pe server și starea din ${admin}/procesare.`,
-  });
+  for (const r of failed) {
+    // A run built in the shadow schemas (blue/green, 9 November 2026) never closed the site.
+    const shadow = r.mode === 'shadow';
+    alerts.push({
+      key: `processing-failed:${r.id}`, kind: 'processing-failed',
+      subject: `Procesarea din ${r.run_day} s-a oprit — site-ul rămâne ${shadow ? 'pe publicarea precedentă' : 'în mentenanță'}`,
+      body: `Procesarea pentru ${r.run_day} s-a oprit la etapa „${r.stage}”, la ${r.seen} (ora României).\n\n${shadow
+        ? 'Site-ul public a rămas deschis, pe publicarea precedentă: datele noi nu au fost publicate.'
+        : 'Site-ul public rămâne în mentenanță până la o recuperare verificată.'} Nu există reîncercare automată.\n\nVerifică jurnalul rulării pe server și starea din ${admin}/procesare.`,
+    });
+  }
   const stalled = await q`select id::text,scheduled_day::text run_day,stage,
       to_char(heartbeat_at at time zone 'Europe/Bucharest','DD.MM.YYYY HH24:MI') seen
     from app.processing_runs where status='running' and heartbeat_at<now()-make_interval(mins=>${STALLED_MINUTES})`;
@@ -154,11 +166,22 @@ export async function pendingOperationalAlerts(q: DbSql, origin: string) {
   if (found.length) await q`insert into app.operational_alerts(key,kind,subject,body)
     select key,kind,subject,body from jsonb_to_recordset(${JSON.stringify(found)}::jsonb) x(key text,kind text,subject text,body text)
     on conflict(key) do nothing`;
-  return q`select key,subject,body,attempts from app.operational_alerts
+  return q`select key,kind,subject,body,attempts from app.operational_alerts
     where status='pending' and attempts<${ALERT_MAX_ATTEMPTS} order by detected_at,key`;
 }
 
-export async function operationalAlertRecipients(q: DbSql) {
+/** Whether a summary already left on the Romanian calendar day of `now`. */
+export async function digestSentOn(q: DbSql, now: Date) {
+  const [row] = await q`select 1 from app.operational_alerts where kind=any(${DIGEST_ALERT_KINDS as string[]}::text[]) and status='sent'
+    and sent_at>=date_trunc('day',${now.toISOString()}::timestamptz at time zone 'Europe/Bucharest') at time zone 'Europe/Bucharest' limit 1`;
+  return !!row;
+}
+
+/** The addresses set for the installation (ALERT_RECIPIENTS, comma separated; owner, 19 December 2026: one address,
+ * not every administrator). Without the setting, every verified administrator, as before. */
+export async function operationalAlertRecipients(q: DbSql, configured?: string) {
+  const set = [...new Set((configured ?? '').split(',').map(a => a.trim()).filter(a => /^[^\s@]+@[^\s@]+$/.test(a)))];
+  if (set.length) return set;
   return (await q`select email from auth.users where role='admin' and email_verified and banned is not true order by email`).map(r => String(r.email));
 }
 

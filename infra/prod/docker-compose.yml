@@ -213,6 +213,8 @@ services:
       # stops to verified admins; unset SMTP only logs them.
       NODE_OPTIONS: --max-old-space-size=4096
       ALERT_ORIGIN: https://${DOMAIN:-cinecastiga.ro}
+      # Who receives them; empty = every verified administrator.
+      ALERT_RECIPIENTS: ${ALERT_RECIPIENTS:-}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_SECURE: ${SMTP_SECURE:-false}
