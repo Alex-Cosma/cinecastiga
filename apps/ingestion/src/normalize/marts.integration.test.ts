@@ -327,13 +327,17 @@ describe("runMarts canonical totals (isolated rollback fixture)", () => {
       // 1: an old year. 2: 31 December 2024 22:30 UTC is 1 January 2025 in Romania, so it is a sum of 2025.
       // 3: the year in progress, unadjusted. 4: no date, unadjusted. 5: over 2 mil. lei, in no total.
       // 6: the authority recorded as its own supplier (the inventory's sum; in the authority's total only).
-      await q`insert into core.direct_acquisitions(id,sicap_da_id,authority_entity_id,supplier_entity_id,state,closing_value,publication_date,finalization_date) values
-        (1,100060401,1,2,'Oferta acceptata',1000,'2019-03-01T08:00:00Z','2019-03-05T08:00:00Z'),
-        (2,100060402,1,2,'Oferta acceptata',200.5,'2024-12-30T08:00:00Z','2024-12-31T22:30:00Z'),
-        (3,100060403,1,3,'Oferta acceptata',300,${`${pending}-06-10T08:00:00Z`},${`${pending}-06-15T08:00:00Z`}),
-        (4,100060404,1,2,'Oferta acceptata',50,'2023-05-01T08:00:00Z',null),
-        (5,100060405,1,2,'Oferta acceptata',3000000,'2019-04-01T08:00:00Z','2019-04-05T08:00:00Z'),
-        (6,100060406,1,1,'Oferta acceptata',400,'2019-05-01T08:00:00Z','2019-05-05T08:00:00Z')`;
+      // 7: an offline acquisition (an award notice): no finalization, a sum of the year its notice was published.
+      // The first full run with such rows in the totals (20 December 2026) stopped at the profiles' check below:
+      // the rollups counted them and the profiles did not (rf-2026.27 counts them in both).
+      await q`insert into core.direct_acquisitions(id,sicap_da_id,authority_entity_id,supplier_entity_id,state,closing_value,publication_date,finalization_date,award_notice_id) values
+        (1,100060401,1,2,'Oferta acceptata',1000,'2019-03-01T08:00:00Z','2019-03-05T08:00:00Z',null),
+        (2,100060402,1,2,'Oferta acceptata',200.5,'2024-12-30T08:00:00Z','2024-12-31T22:30:00Z',null),
+        (3,100060403,1,3,'Oferta acceptata',300,${`${pending}-06-10T08:00:00Z`},${`${pending}-06-15T08:00:00Z`},null),
+        (4,100060404,1,2,'Oferta acceptata',50,'2023-05-01T08:00:00Z',null,null),
+        (5,100060405,1,2,'Oferta acceptata',3000000,'2019-04-01T08:00:00Z','2019-04-05T08:00:00Z',null),
+        (6,100060406,1,1,'Oferta acceptata',400,'2019-05-01T08:00:00Z','2019-05-05T08:00:00Z',null),
+        (7,-100060407,1,3,'Publicat',700,'2021-09-01T08:00:00Z',null,100060407)`;
       await q`insert into core.awards(id,ca_notice_id,notice_no,authority_entity_id,state_date) values(1,100,'CAN-REAL',1,'2019-01-10')`;
       await q`insert into core.contracts(id,ca_notice_contract_id,ca_notice_id,contract_no,contract_date,contract_value,currency,title) values
         (1,104222221,100,'1','2019-06-01T10:00:00Z',10000,'RON','Furnizare motorină'),
@@ -349,9 +353,9 @@ describe("runMarts canonical totals (isolated rollback fixture)", () => {
       // The risk profiles: the same acquisitions as total_ron, each by its own year.
       expect((await q`select entity_id::int e, role, total_ron::float8 v, total_ron_real::float8 r, price_base_year y from marts.entity_flags order by 1, 2`)
         .map(r => [r.e, r.role, r.v, r.r, r.y])).toEqual([
-          [1, "authority", 1950.5, lei(1000 * f(2019) + 200.5 * f(2025) + 300 * f(pending) + 50 + 400 * f(2019)), PRICE_BASE_YEAR],
+          [1, "authority", 2650.5, lei(1000 * f(2019) + 200.5 * f(2025) + 300 * f(pending) + 50 + 400 * f(2019) + 700 * f(2021)), PRICE_BASE_YEAR],
           [2, "supplier", 1250.5, lei(1000 * f(2019) + 200.5 * f(2025) + 50), PRICE_BASE_YEAR],
-          [3, "supplier", 300, lei(300 * f(pending)), PRICE_BASE_YEAR],
+          [3, "supplier", 1000, lei(300 * f(pending) + 700 * f(2021)), PRICE_BASE_YEAR],
         ]);
       // The relation: contracts and direct acquisitions, the pair's and the firm's.
       expect((await q`select supplier_id::int s, v_here::float8 vh, v_here_real::float8 vhr, da_here::float8 dh, da_here_real::float8 dhr,
@@ -359,8 +363,8 @@ describe("runMarts canonical totals (isolated rollback fixture)", () => {
           (c_frame + c_plain)::float8 window_sum, win_from, win_to, price_base_year y
         from marts.supplier_dependency where authority_id = 1 order by 1`).map(r => ({ ...r }))).toEqual([2, 3].map(s => {
           const contract = s === 2 ? 10000 * f(2019) : 500 * f(2024), nominal = s === 2 ? 10000 : 500;
-          const direct = s === 2 ? 1000 * f(2019) + 200.5 * f(2025) + 50 : 300 * f(pending);
-          return expect.objectContaining({ s, vh: nominal, vhr: lei(contract), dh: s === 2 ? 1250.5 : 300, dhr: lei(direct),
+          const direct = s === 2 ? 1000 * f(2019) + 200.5 * f(2025) + 50 : 300 * f(pending) + 700 * f(2021);
+          return expect.objectContaining({ s, vh: nominal, vhr: lei(contract), dh: s === 2 ? 1250.5 : 1000, dhr: lei(direct),
             var: lei(lei(contract) + lei(direct)), vtr: lei(contract + direct), vdr: lei(direct), y: PRICE_BASE_YEAR });
         }));
       // The window's sums follow the same rule: whatever the window holds of the pair's contracts, at their years' factors.
@@ -1285,6 +1289,61 @@ describe('approved publication identity in actual statistical builders',()=>{
 // goods/services, 900.400 lei works; in 2020: 135.060 lei goods/services.
 // Every name is fictitious.
 describe("risk score rules and profile score (rf-2026.20)", () => {
+  // rf-2026.27 (owner, 20 December 2026): an offline acquisition (an award notice) is a direct acquisition in the rules
+  // and in the profile, on the day its notice was published and under the ceiling its CPV points to; da_above_ceiling
+  // keeps reading the catalogue alone, and a notice that repeats a catalogue record counts nowhere.
+  it("reads the offline acquisitions in the rules and the profile, but not above the ceiling (rf-2026.27)", async () => {
+    const prefix = `offline_rules_fixture_${process.pid}_${Date.now()}`;
+    const rollback = Error("rollback offline rules fixture");
+    await expect(sql.begin(async tx => {
+      await tx`select set_config('TimeZone', 'UTC', true)`;
+      for (const [schema, names] of Object.entries(tables)) {
+        await tx.unsafe(`create schema ${prefix}_${schema}`);
+        for (const table of [...names, ...(schema === "marts" ? ["entity_flags", "flag_instances"] : [])])
+          await tx.unsafe(`create table ${prefix}_${schema}.${table} as table ${schema}.${table} with no data`);
+      }
+      const [view] = await tx`select pg_get_viewdef('marts.signal_lookup'::regclass, true) definition`;
+      await tx.unsafe(`create materialized view ${prefix}_marts.signal_lookup as ${String(view!.definition).replace(/;\s*$/, "").replace(/\b(core|marts|reference|raw)\./g, `${prefix}_$1.`)} with no data`);
+      const q = isolatedSql(tx as unknown as DbSql, prefix);
+      for (const threshold of DA_CEILING_SEED_ROWS) {
+        await q`insert into core.risk_thresholds (key,valid_from,valid_to,value_num,note)
+          values (${threshold.key},${threshold.validFrom + "T00:00:00Z"},${threshold.validTo ? threshold.validTo + "T00:00:00Z" : null},${threshold.valueNum},'fixture')`;
+      }
+      for (const [id, name] of [[1, "Primaria Comunei Alfa"], [10, "Furnizor 10 SRL"], [11, "Furnizor 11 SRL"]] as [number, string][])
+        await q`insert into core.entities (id,name_display,name_normalized) values (${id},${name},${name.toLowerCase()})`;
+      const goods = "30190000-7";
+      // Two catalogue offers of the pair (1, 10) in 2024: under the three a repeated purchase needs.
+      await q`insert into core.direct_acquisitions (id,sicap_da_id,authority_entity_id,supplier_entity_id,state,closing_value,estimated_value_ron,cpv_code,publication_date,finalization_date) values
+        (1,900001,1,10,'Oferta acceptata',100000,100000,${goods},'2024-03-04T09:00:00Z','2024-03-05T09:00:00Z'),
+        (2,900002,1,10,'Oferta acceptata',100000,100000,${goods},'2024-05-04T09:00:00Z','2024-05-05T09:00:00Z')`;
+      // Offline: 3 the pair's third purchase; 4 repeats the catalogue record 2; 5 at 98% of the ceiling; 6 above it.
+      await q`insert into core.direct_acquisitions (id,sicap_da_id,authority_entity_id,supplier_entity_id,state,closing_value,cpv_code,publication_date,award_notice_id,catalog_twin_da_id) values
+        (3,-100000003,1,10,'Publicat',100000,${goods},'2024-09-10T09:00:00Z',100000003,null),
+        (4,-100000004,1,10,'Publicat',100000,${goods},'2024-05-20T09:00:00Z',100000004,2),
+        (5,-100000005,1,11,'Publicat',265000,${goods},'2024-10-10T09:00:00Z',100000005,null),
+        (6,-100000006,1,11,'Publicat',400000,${goods},'2024-11-10T09:00:00Z',100000006,null)`;
+      await runMarts(q);
+      await runFlags(q);
+      const split = await q`select subject_id::int a, partner_id::int s, period, evidence from core.flags where flag_code='da_split'`;
+      expect(split.map(r => [r["a"], r["s"], r["period"]])).toEqual([[1, 10, "2024"]]);
+      expect(split[0]!["evidence"]).toMatchObject({ count: 3, total: 300000, ceiling: 270120, source_ids: ["-100000003", "900001", "900002"], type_inferred_count: 3 });
+      const round = await q`select subject_id::int s, period, evidence from core.flags where flag_code='da_round'`;
+      expect(round.map(r => [r["s"], r["period"]])).toEqual([[5, "2024"]]);
+      expect(round[0]!["evidence"]).toMatchObject({ closing: 265000, ceiling: 270120, type_basis: "cpv_inference", date_basis: "publication" });
+      expect(await q`select 1 from core.flags where flag_code='da_above_ceiling'`).toHaveLength(0);
+      await runFlagMarts(q);
+      // The publication checks: the groups' recorded ids take an offline acquisition's negative id, and the profiles
+      // agree with the rollups by year (the check that stopped the run of 20 December 2026).
+      const membership = (await validateBatch1Snapshot(q, { fullProfiles: true, allAnnual: true })).find(c => c.check === "annual_signal_source_membership")!;
+      expect(membership).toMatchObject({ passed: true, details: { checked: "1", mismatches: "0" } });
+      expect((await validatePriceTwins(q, { flagMartsRebuilt: true })).find(c => c.check === "price_twins_entity_flags")).toMatchObject({ passed: true });
+      // The profile: the two catalogue offers and the three offline acquisitions that are not a repeat.
+      expect((await q`select entity_id::int e, role, n_das::int n, total_ron::float8 v from marts.entity_flags order by 1, 2`).map(r => [r["e"], r["role"], r["n"], r["v"]]))
+        .toEqual([[1, "authority", 5, 965000], [10, "supplier", 3, 300000], [11, "supplier", 2, 665000]]);
+      throw rollback;
+    })).rejects.toBe(rollback);
+    expect(await sql`select nspname from pg_namespace where nspname like ${`${prefix}_%`}`).toHaveLength(0);
+  }, 60_000);
   it("flags the sharper DA signals, the safe above-ceiling scope and writes each profile's score", async () => {
     const prefix = `risk_score_fixture_${process.pid}_${Date.now()}`;
     const rollback = Error("rollback risk score fixture");

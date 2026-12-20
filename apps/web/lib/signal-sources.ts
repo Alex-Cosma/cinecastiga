@@ -1,4 +1,4 @@
-import { contractOriginalValue, contractOriginalCurrency } from "@seap/db";
+import { contractOriginalValue, contractOriginalCurrency, daActivityDate } from "@seap/db";
 import { createDb, type DbSql } from "@seap/db";
 
 export interface SourceFinding {
@@ -17,8 +17,9 @@ export interface SourceFinding {
 }
 const globalDb = globalThis as unknown as { __seapSql?: DbSql };
 
+/** The ids a rule recorded, as strings of digits. An offline acquisition's id is negative (its award notice's, migration 0128). */
 export function numericSourceIds(value: unknown): string[] {
-  return Array.isArray(value) ? [...new Set(value.filter((id): id is string => typeof id === "string" && /^\d{1,18}$/.test(id)))] : [];
+  return Array.isArray(value) ? [...new Set(value.filter((id): id is string => typeof id === "string" && /^-?\d{1,18}$/.test(id)))] : [];
 }
 
 /** Exact source membership recorded by the rule; never silently expand to a pair/year. */
@@ -40,7 +41,7 @@ export async function getSignalSources(id: string, page: number, database?: DbSq
     from core.direct_acquisitions where sicap_da_id = any(${sourceIds}::bigint[])` : [{ n: 0, total: "0", totals_match: false }];
   const safePage = Math.max(0, Math.min(Number.isSafeInteger(page) ? page : 0, Math.ceil(sourceIds.length / 50) - 1));
   const records = sourceIds.length ? await sql`select expected.id::text id, da.id is not null available, da.da_code code,
-    (da.finalization_date at time zone 'Europe/Bucharest')::date::text date, da.closing_value::text value, da.cpv_code cpv
+    (${daActivityDate(sql, "da")} at time zone 'Europe/Bucharest')::date::text date, da.closing_value::text value, da.cpv_code cpv
     from unnest(${sourceIds}::bigint[]) expected(id)
     left join core.direct_acquisitions da on da.sicap_da_id = expected.id
     order by expected.id limit 50 offset ${safePage * 50}` : [];

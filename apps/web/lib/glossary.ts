@@ -283,7 +283,7 @@ export const GLOSSARY = {
   // Ask's distribution (distribution-2, final distribution §7.9): the group, the population band and the criteria.
   "fata-de-cine": {
     title: "Față de cine?",
-    text: "Grupul cu care se compară entitatea: același tip sau populație apropiată, același județ, activitate apropiată ori toată țara. Intră doar profilurile cu cel puțin 10 achiziții directe acceptate; comparația cere cel puțin 5 alți membri.",
+    text: "Grupul cu care se compară entitatea: același tip sau populație apropiată, același județ, activitate apropiată ori toată țara. Intră doar profilurile cu cel puțin 10 achiziții directe; comparația cere cel puțin 5 alți membri.",
   },
   "populatie-apropiata": {
     title: "Populație apropiată",
@@ -291,7 +291,7 @@ export const GLOSSARY = {
   },
   "criterii-risc": {
     title: "Tiparele riscului",
-    text: "Cinci tipare la instituții și șapte la firme, mai ales din achizițiile directe acceptate ale întregii arhive, în cinci familii. Fiecare adaugă puncte după cât de pronunțat e; o familie singură ajunge cel mult la 80. Un semnal de verificat, nu o dovadă.",
+    text: "Cinci tipare la instituții și șapte la firme, mai ales din achizițiile directe ale întregii arhive, în cinci familii. Fiecare adaugă puncte după cât de pronunțat e; o familie singură ajunge cel mult la 80. Un semnal de verificat, nu o dovadă.",
   },
   // Ask's verification (fact_check-2, final fact_check §4.1, §4.4): its third verdict and its line "Concurență".
   "acord-cadru": {
@@ -356,7 +356,7 @@ export const GLOSSARY = {
   // Owner, 17 December 2026: direct acquisitions outside the catalogue, from their award notices (migration 0128).
   "achizitie-offline": {
     title: "Achiziție directă offline",
-    text: "Făcută în afara catalogului electronic SEAP; instituția a publicat doar anunțul de atribuire. Intră în totaluri. Fără listă de produse și fără semnale.",
+    text: "Făcută în afara catalogului electronic SEAP; instituția a publicat doar anunțul de atribuire. Intră în totaluri și în semnale. Fără listă de produse.",
   },
   "inregistrari-consortiu": {
     title: "Mai mulți câștigători",

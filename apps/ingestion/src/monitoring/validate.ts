@@ -141,8 +141,9 @@ export async function validateBatch1Snapshot(q: DbSql, options: {
       from sampled f
       cross join lateral (
         select count(*) expected_count, count(distinct item #>> '{}') distinct_count,
-          count(*) filter (where jsonb_typeof(item) <> 'string' or (item #>> '{}') !~ '^[0-9]{1,18}$') invalid_count,
-          array_agg(distinct (item #>> '{}')::bigint) filter (where jsonb_typeof(item) = 'string' and (item #>> '{}') ~ '^[0-9]{1,18}$') ids
+          -- An offline acquisition's id is negative (its award notice's, migration 0128; in the rules since rf-2026.27).
+          count(*) filter (where jsonb_typeof(item) <> 'string' or (item #>> '{}') !~ '^-?[0-9]{1,18}$') invalid_count,
+          array_agg(distinct (item #>> '{}')::bigint) filter (where jsonb_typeof(item) = 'string' and (item #>> '{}') ~ '^-?[0-9]{1,18}$') ids
         from jsonb_array_elements(case when jsonb_typeof(f.evidence->'source_ids') = 'array' then f.evidence->'source_ids' else '[]'::jsonb end) item
       ) members
       cross join lateral (

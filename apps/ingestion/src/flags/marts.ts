@@ -1,4 +1,4 @@
-import type { DbSql } from "@seap/db";
+import { countedDa, daActivityDate, type DbSql } from "@seap/db";
 import {buildTransactionMarts} from "../normalize/transaction-marts.js";
 import { priceBaseYearSql, realRoundSql, realValueSql, yearTextSql } from "../normalize/price-real.js";
 import { applyProfileScores } from "./score.js";
@@ -56,8 +56,8 @@ export async function applyMainCpvDivisions(q: TransactionSql, ceiling: number):
         lead(v) over (partition by eid order by v desc, division) next_v
       from (
         select supplier_entity_id eid, left(cpv_code, 2) division, sum(closing_value) v
-        from core.direct_acquisitions
-        where supplier_entity_id is not null and supplier_entity_id <> authority_entity_id and state = 'Oferta acceptata'
+        from core.direct_acquisitions da
+        where supplier_entity_id is not null and supplier_entity_id <> authority_entity_id and ${countedDa(q, "da")}
           and closing_value > 0 and closing_value <= ${ceiling} and cpv_code ~ '^[0-9]{2}'
         group by 1, 2
       ) per_division
@@ -76,17 +76,19 @@ export async function applyMainCpvDivisions(q: TransactionSql, ceiling: number):
  * rollup by year (monitoring/price-twins.ts).
  */
 export function profileTotalsSql(q: TransactionSql | DbSql, ceiling: number) {
-  const real = realRoundSql(q, q`sum(${realValueSql(q, q`closing_value`, yearTextSql(q, q`finalization_date`))})`);
+  // rf-2026.27 (owner, 20 December 2026): the profile counts what the totals count, the offline acquisitions too
+  // (countedDa), each in the year of its activity day (daActivityDate), as the rollups the snapshot check compares with.
+  const real = realRoundSql(q, q`sum(${realValueSql(q, q`closing_value`, yearTextSql(q, q`${daActivityDate(q, "da")}`))})`);
   return q`
     select authority_entity_id eid, 'authority' role, count(*) n, sum(closing_value) total, ${real} total_real
-    from core.direct_acquisitions
-    where authority_entity_id is not null and state = 'Oferta acceptata' and closing_value > 0 and closing_value <= ${ceiling}
+    from core.direct_acquisitions da
+    where authority_entity_id is not null and ${countedDa(q, "da")} and closing_value > 0 and closing_value <= ${ceiling}
     group by authority_entity_id
     union all
     -- A recorded supplier equal to the authority is not a supplier (audit F12).
     select supplier_entity_id, 'supplier', count(*), sum(closing_value), ${real}
-    from core.direct_acquisitions
-    where supplier_entity_id is not null and supplier_entity_id <> authority_entity_id and state = 'Oferta acceptata' and closing_value > 0 and closing_value <= ${ceiling}
+    from core.direct_acquisitions da
+    where supplier_entity_id is not null and supplier_entity_id <> authority_entity_id and ${countedDa(q, "da")} and closing_value > 0 and closing_value <= ${ceiling}
     group by supplier_entity_id`;
 }
 

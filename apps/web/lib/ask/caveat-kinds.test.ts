@@ -14,7 +14,7 @@ const INLINE: readonly [opening: string, kind: ReturnType<typeof caveatKind>, fr
   ["Sursă: DOAR contractele din proceduri.", "general"],
   ["Sursă: DOAR achiziții directe.", "general"],
   ["Sursă: achiziții directe + contracte din proceduri, fără dubluri.", "general"],
-  ["Sursă: profiluri istorice de achiziții directe acceptate", "general"],
+  ["Sursă: profiluri istorice de achiziții directe", "general"],
   ["Doar achizițiile directe acceptate («Ofertă acceptată»)", "general"],
   ["Riscul (0–100) este un semnal statistic", "general"],
   ["„O singură ofertă”: numărul de oferte e cunoscut doar", "general"],

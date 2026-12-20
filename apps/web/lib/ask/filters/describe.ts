@@ -232,7 +232,7 @@ const DESCRIBE: Partial<Record<FilterId, Describe>> = {
       ...(words ? { words } : {}),
       chip: STREAM_CHIP[ds] ?? STREAM_CHIP.all!,
       pills: procedure ? [] : [profile ? PROFILE_SOURCE_PILL : STREAM_PILL[ds] ?? STREAM_PILL.all!],
-      scope: [{ label: "Ce fel de achiziții", value: profile ? "Profil istoric: achiziții directe acceptate, cu valoare pozitivă de cel mult 2.000.000 lei" : STREAM_SCOPE[ds] ?? STREAM_SCOPE.all! }],
+      scope: [{ label: "Ce fel de achiziții", value: profile ? "Profil istoric: achiziții directe, cu valoare pozitivă de cel mult 2.000.000 lei" : STREAM_SCOPE[ds] ?? STREAM_SCOPE.all! }],
       ...(spec.dataset === "contracts" ? { summary: "Contracte din proceduri" } : spec.dataset === "da" ? { summary: "Achiziții directe" } : {}),
     };
   },

@@ -4,7 +4,8 @@ import { getSignalSources, numericSourceIds } from "./signal-sources";
 
 describe("signal source identifiers", () => {
   it("accepts recorded decimal strings and deduplicates identical IDs", () => {
-    expect(numericSourceIds(["12", "9", "12", 9, null, {}, "1 OR 1=1", "-7", "1.5", "", "1234567890123456789"])).toEqual(["12", "9"]);
+    // "-7": an offline acquisition's id is its award notice's, negated (migration 0128).
+    expect(numericSourceIds(["12", "9", "12", 9, null, {}, "1 OR 1=1", "-7", "--7", "7-", "1.5", "", "1234567890123456789"])).toEqual(["12", "9", "-7"]);
     expect(numericSourceIds({ source_ids: ["12"] })).toEqual([]);
   });
   it.each(["", "-1", "1.1", "1 OR 1=1", "1234567890123456789", "Infinity"])("rejects malformed finding ID %s before querying", async (id) => {

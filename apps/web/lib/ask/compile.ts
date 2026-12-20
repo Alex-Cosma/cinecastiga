@@ -2,7 +2,7 @@ import { canonicalAskIdentities } from "./canonical-identities";
 import { retiredChoicesText } from "./retired-terms";
 import { countWords } from "./answer-text";
 import { FORCE_CUSTOM_PLANS } from "../plan-cache";
-import { entityRedirectMap, type DbSql } from "@seap/db";
+import { countedDa, daActivityDate, entityRedirectMap, type DbSql } from "@seap/db";
 import { LOCAL_ADMIN_KIND, namedKind, NEWER_VERSION_LINK, unimplementedSpecKeys, type AskSpec, type Dim, type MonthWindow, type TrendChange } from "./spec";
 import type { Grounding } from "./ground";
 import { EVIDENCE_CSV_LIMIT, PROFILE_BLOCKS, riskBucketScore, sumDecimalStrings, validateEvidenceScope, type EvidenceScope, type EvidenceStatus, type EvidenceProfile } from "./evidence";
@@ -1527,7 +1527,7 @@ async function runSpecData(
       if (/^(Sursă:|Valorile peste)/.test(caveats[i]!) || caveats[i] === CONTRACT_CAP_CAVEAT || caveats[i] === DA_ACCEPTED_CAVEAT) caveats.splice(i, 1);
     }
     caveats.push(
-      "Sursă: profiluri istorice de achiziții directe acceptate, cu valori pozitive de cel mult 2 milioane lei. Totalurile sunt valori înregistrate, nu plăți. Lista surselor folosește aceeași selecție.",
+      "Sursă: profiluri istorice de achiziții directe, cu valori pozitive de cel mult 2 milioane lei. Totalurile sunt valori înregistrate, nu plăți. Lista surselor folosește aceeași selecție.",
     );
     caveats.push(
       "Riscul (0–100) este un semnal statistic, nu o dovadă de neregulă și nu o probabilitate de corupție. Tiparele au explicații legitime posibile — verifică întotdeauna detaliile.",
@@ -3177,18 +3177,20 @@ export async function runRows(
   const flagKeys = profile && flag ? flaggedRecordKeys(sql, role as "authority" | "supplier", flag, sql`select entity_id from ${cohort} selected_profiles`) : null;
   const txt = flagKeys ? sql`(select * from ${daTx} flagged where flagged.ref_id in (select k.ref_id from ${flagKeys} k))`
     : profile ? sql`(
-    select da.sicap_da_id as ref_id, da.da_code, to_char(da.finalization_date at time zone 'Europe/Bucharest', 'YYYY-MM-DD HH24:MI') as finalization_date,
+    select da.sicap_da_id as ref_id, da.da_code, to_char(${daActivityDate(sql, "da")} at time zone 'Europe/Bucharest', 'YYYY-MM-DD HH24:MI') as finalization_date,
            da.authority_entity_id as authority_id, a.name_display as authority_name,
            nullif(da.supplier_entity_id, da.authority_entity_id) as supplier_id, su.name_display as supplier_name,
            a.county, da.cpv_code, cpv.name_ro as cpv_name, da.closing_value,
            'da'::text as src, null::bigint as ca_notice_id, null::text as ted_pubnum,
-           da.estimated_value_ron, false as value_suspect, da.state,
+           da.estimated_value_ron, false as value_suspect, 'Oferta acceptata'::text as state,
            null::integer as n_winners, null::numeric as contract_value_full, null::boolean as is_single_bidder, null::text as procedure_type
     from core.direct_acquisitions da
     left join core.entities a on a.id = da.authority_entity_id
     left join core.entities su on su.id = da.supplier_entity_id
     left join core.cpv_codes cpv on cpv.code = da.cpv_code
-    where da.state = 'Oferta acceptata' and da.closing_value > 0 and da.closing_value <= ${DA_PLAFOND_RON}
+    -- The profile's population (rf-2026.27): what the totals count, the offline acquisitions too, each on its activity
+    -- day; the state is the channel's mark, as in the transactions mart (daTx above).
+    where ${countedDa(sql, "da")} and da.closing_value > 0 and da.closing_value <= ${DA_PLAFOND_RON}
       and ${partyCore} in (select entity_id from ${cohort} selected_profiles)
       ${smallFirmCohort ? sql`and da.supplier_entity_id in (select entity_id from ${cohort} indexed_profiles)` : sql``}
   )` : dataset === "da" ? daTx : dataset === "contracts" ? contractTx : sql`(select * from ${daTx} direct_rows union all select * from ${contractTx} contract_rows)`;
@@ -3197,7 +3199,7 @@ export async function runRows(
   // the two years of a trend, the value winner, the drawer's scope and its exclusions.
   const parts: ReturnType<DbSql>[] = profile ? [sql`true`] : rowPredicates(ctx, { years: spec.block !== "trend" });
   if (profile) {
-    notes.push("Profil istoric: achiziții directe acceptate, cu valoare pozitivă de cel mult 2 milioane lei. Totalul reprezintă valori înregistrate, nu plăți.");
+    notes.push("Profil istoric: achiziții directe, cu valoare pozitivă de cel mult 2 milioane lei. Totalul reprezintă valori înregistrate, nu plăți.");
     notes.push("Subiectul și perioada întrebării nu restrâng profilurile istorice; județul și tipul instituției selectează populația comparată. Riscul este un semnal statistic, nu o dovadă de neregulă.");
     // entity_card-3: a group in which nobody has a score („Nu are semnale în profil”) shows no row; its sources are still
     // the first profiles by value.

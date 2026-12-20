@@ -112,7 +112,7 @@ export async function readFlaggedDas(q: DbSql, state: Pick<SignalState, "role"> 
   const out: Record<string, string[]> = {};
   const add = (id: unknown, code: string) => {
     const key = id == null ? "" : String(id);
-    if (!/^\d+$/.test(key)) return;
+    if (!/^-?\d+$/.test(key)) return; // an offline acquisition's id is negative
     (out[key] ??= []).includes(code) || out[key]!.push(code);
   };
   for (const r of rows) {

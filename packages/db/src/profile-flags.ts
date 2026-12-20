@@ -45,6 +45,11 @@
  * level, whichever and however many of the two it has: the owner chose the
  * mild variant, in which such a firm alone reads 20 ("slab") and no profile
  * climbs a band by this family's size. The size stays in the evidence.
+ *
+ * rf-2026.27 (owner decision of 20 December 2026): the offline direct
+ * acquisitions (award notices, in the totals since 17 December) are direct
+ * acquisitions for the signals and the score too. The formula, the families
+ * and the thresholds do not change; the population they are measured on does.
  */
 /**
  * The methodology of the signals and the risk score, stamped on every flag
@@ -52,7 +57,7 @@
  * publication records it; when it differs, the next scheduled run is full
  * (processing.ts), since a daily run keeps the previous risk.
  */
-export const FLAGS_METHODOLOGY_VERSION = 'rf-2026.26';
+export const FLAGS_METHODOLOGY_VERSION = 'rf-2026.27';
 
 /**
  * Buyers reviewed by hand (owner decision S6 of 5 November 2026), by CUI:

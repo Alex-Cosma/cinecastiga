@@ -109,7 +109,7 @@ describe("the distribution's answer (distribution-3, the risk score)", () => {
 
   it("keeps the empty states: under 10 direct acquisitions, a group under 5 with its removals", () => {
     const below: DistributionDataV3 = { ...VASLUI_LIST, status: "below", focal: { ...VASLUI_LIST.focal, nDas: 7 } };
-    expect(text(render(below))).toContain("Municipiul Vaslui are 7 achiziții directe acceptate. Comparația începe de la 10.");
+    expect(text(render(below))).toContain("Municipiul Vaslui are 7 achiziții directe. Comparația începe de la 10.");
     const small: DistributionDataV3 = { ...VASLUI_LIST, status: "small", group: { ...VASLUI_LIST.group, others: 3 } };
     const shown = text(render(small));
     expect(shown).toContain("Grupul are doar 3 primării. Comparația cere cel puțin 5.");

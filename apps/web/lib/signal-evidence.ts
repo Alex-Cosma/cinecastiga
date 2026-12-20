@@ -1,4 +1,4 @@
-import { cuiCorroborated, onrcIdentityBirthDate, repRoleLinksFirms, type DbSql } from "@seap/db";
+import { countedDa, cuiCorroborated, daActivityDate, onrcIdentityBirthDate, repRoleLinksFirms, type DbSql } from "@seap/db";
 import { flagFindingLabel } from "./flags";
 import { numericSourceIds } from "./signal-sources";
 import { awardUrl, daUrl } from "./elicitatie";
@@ -46,7 +46,9 @@ export async function readSignalEvidence(sql: DbSql, id: string): Promise<Source
   let records: DrillRow[] = [];
   // A recorded DA supplier equal to its authority is not a supplier (audit F12):
   // the supplier-side selections below leave it out, as the flag build does.
-  const eligibleDa = sql`da.state = 'Oferta acceptata' and da.closing_value > 0 and da.closing_value <= 2000000`;
+  // The population the rules read (rf-2026.27): the acquisitions the totals count, the offline ones too, each on its activity day.
+  const eligibleDa = sql`${countedDa(sql, "da")} and da.closing_value > 0 and da.closing_value <= 2000000`;
+  const daYear = sql`extract(year from ${daActivityDate(sql, "da")})`;
   if (flag.subject_type === "da") {
     records = await readDaEvidence(sql, sql`da.id = ${flag.subject}`);
     context.membership = "recorded_subject";
@@ -77,7 +79,7 @@ export async function readSignalEvidence(sql: DbSql, id: string): Promise<Source
     warnings.push("Semnalul se numără o dată pentru fiecare anunț: versiunile republicate de SEAP sub același număr de anunț se numără o singură dată, iar lista arată contractele versiunii afișate. Același contract republicat sub alt număr de anunț, sau contractul subsecvent al unui acord-cadru, poate apărea ca semnal separat.");
   } else if (["da_concentration", "da_dependence", "da_year_end"].includes(code)) {
     const roleWhere = flag.subject_type === "authority" ? sql`da.authority_entity_id = ${flag.subject}` : sql`da.supplier_entity_id = ${flag.subject}`;
-    const period = code === "da_year_end" ? sql`and extract(year from da.finalization_date)::text = ${flag.period}` : sql``;
+    const period = code === "da_year_end" ? sql`and ${daYear}::text = ${flag.period}` : sql``;
     const knownParties = code === "da_year_end" ? sql`` : sql`and da.authority_entity_id is not null and da.supplier_entity_id is not null and da.supplier_entity_id <> da.authority_entity_id`;
     const all = await readDaEvidence(sql, sql`${eligibleDa} and ${roleWhere} ${period} ${knownParties}`);
     if (code === "da_year_end") records = all;
@@ -102,7 +104,7 @@ export async function readSignalEvidence(sql: DbSql, id: string): Promise<Source
     context.financials = financials;
     const years = financials.map(row => Number(row.year));
     if (years.length) records = [
-      ...await readDaEvidence(sql, sql`${eligibleDa} and da.supplier_entity_id = ${flag.subject} and da.supplier_entity_id is distinct from da.authority_entity_id and extract(year from da.finalization_date)::int = any(${years}::int[])`),
+      ...await readDaEvidence(sql, sql`${eligibleDa} and da.supplier_entity_id = ${flag.subject} and da.supplier_entity_id is distinct from da.authority_entity_id and ${daYear}::int = any(${years}::int[])`),
       ...await readContractEvidence(sql, sql`ct.supplier_id = ${flag.subject} and left(ct.finalization_date,4)::int = any(${years}::int[])`),
     ];
     warnings.push("Valorile contractate nu sunt plăți sau venituri încasate. Datele bilanțului sunt păstrate separat de înregistrările de achiziție.");
@@ -113,7 +115,7 @@ export async function readSignalEvidence(sql: DbSql, id: string): Promise<Source
     context.financials = await sql`select f.year, f.employees, f.net_turnover::text turnover
       from reference.company_financials f join core.entities ent on ent.cui_canonical = f.cui where ent.id = ${flag.subject} and ${cuiCorroborated(sql, "ent")}
         and f.year between ${year - 2} and ${year} order by f.year`;
-    records = await readDaEvidence(sql, sql`${eligibleDa} and da.supplier_entity_id = ${flag.subject} and da.supplier_entity_id is distinct from da.authority_entity_id and extract(year from da.finalization_date)::int = ${year}`);
+    records = await readDaEvidence(sql, sql`${eligibleDa} and da.supplier_entity_id = ${flag.subject} and da.supplier_entity_id is distinct from da.authority_entity_id and ${daYear}::int = ${year}`);
     warnings.push("Achizițiile directe sunt valori înregistrate, nu încasări; cifra de afaceri vine din bilanțul anual. Contractele multianuale și subcontractarea pot explica diferența.");
   } else if (code === "net_shared_admin") {
     // The old flag stores name/year, not a stable person key. Resolve only an

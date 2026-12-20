@@ -3,15 +3,15 @@ type Query = DbSql | Parameters<Parameters<DbSql['begin']>[1]>[0];
 
 /**
  * Which rows of core.direct_acquisitions are direct acquisitions in the totals (owner, 17 December 2026: the offline
- * ones from day one, data and pages only, no signal and no score).
+ * ones from day one) and, since rf-2026.27 (owner, 20 December 2026), in the signals and the score too.
  *
  * - A catalogue record: its offer accepted (state 'Oferta acceptata'), as always.
  * - An award notice (award_notice_id set, migration 0128): published ('Publicat'), and not a repeat of a catalogue
  *   acquisition: neither listed by SEAP under its filter for catalogue notices (core.da_award_online) nor linked to a
  *   catalogue record of the same authority, supplier and value (catalog_twin_da_id).
  *
- * The value bound (da_max_plausible) and `closing_value > 0` stay with each reader, as before. Signals, the score and
- * unit prices keep reading accepted catalogue offers only.
+ * The value bound (da_max_plausible) and `closing_value > 0` stay with each reader, as before. Still read on accepted
+ * catalogue offers only: da_above_ceiling, the package signal, unit prices and Radiografie's window pattern.
  */
 export function countedDa(q: Query, alias = 'da') {
   const a = q(alias);

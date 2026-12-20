@@ -39,7 +39,7 @@ const labels: Record<string, string> = {
   // The groups in the trend's vocabulary (defs/trend.ts), as on the answer's buttons.
   ...TREND_LIST_LABELS, equal: TREND_EQUAL_LABEL, eligible: `${TREND_LIST_LABELS.up} de la pragul ales`,
   // distribution-2 (F6a): the group, the criteria ("tipare" since rf-2026.18) and the position among the others.
-  status: "Starea comparației", criteria: "Tiparele", nDas: "Achiziții directe acceptate", inGroup: "Entitatea face parte din grup",
+  status: "Starea comparației", criteria: "Tiparele", nDas: "Achiziții directe", inGroup: "Entitatea face parte din grup",
   ticks: "Grupul ales", legacy: "Condiții din link", others: "Ceilalți membri", memberIds: "Membrii grupului",
   position: "Poziția în grup", more: "Cu mai multe tipare", same: "Cu tot atâtea tipare", fewer: "Cu mai puține tipare",
   hist: "Membrii după numărul de tipare", k: "Număr de tipare", perCriterion: "Tipar cu tipar",

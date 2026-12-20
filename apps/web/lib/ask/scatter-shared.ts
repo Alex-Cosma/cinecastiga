@@ -38,7 +38,7 @@ export const SCATTER_LIST_MIN_DAS = 20;
  * „Cum am calculat”). A stored scatter-2 answer speaks of „semnale”.
  */
 export const scatterNote = (legacy = false): string =>
-  `${legacy ? "Semnalele" : "Tiparele"} sunt piste, nu dovezi. Valori înregistrate, nu plăți: suma achizițiilor directe acceptate, fiecare de cel mult 2 mil. lei. Contractele din proceduri nu intră în profil.`;
+  `${legacy ? "Semnalele" : "Tiparele"} sunt piste, nu dovezi. Valori înregistrate, nu plăți: suma achizițiilor directe, fiecare de cel mult 2 mil. lei. Contractele din proceduri nu intră în profil.`;
 /** The list holds at most this many profiles; the rest is on /semnale. */
 export const SCATTER_LIST_MAX = 50;
 /** Rows shown at first, and added by „Arată încă 10”. */
@@ -46,7 +46,7 @@ export const SCATTER_LIST_PAGE = 10;
 /** Up to this many profiles the cloud is every point; above, density cells (by tenths of the score) with the named points exact (final §3.6). */
 export const SCATTER_POINTS_MAX = 2000;
 /** The profile basis in the pill (R0-pill-profile). */
-export const SCATTER_PROFILE_PILL = "profil istoric: achiziții directe acceptate";
+export const SCATTER_PROFILE_PILL = "profil istoric: achiziții directe";
 
 /** A signal in the order the strip lists it: the risk score's criteria (RISK_CRITERIA); the role keeps the ones it can meet. */
 export const SCATTER_FLAG_ORDER: readonly ScatterFlag[] = SCATTER_FLAGS;

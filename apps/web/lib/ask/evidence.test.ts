@@ -264,7 +264,10 @@ describe("source query regression", () => {
     expect(result).toMatchObject({ profile: true, profileCount: 1, profileReconciled: true });
     const query = db.statements.find((s) => s.includes("group by d.state"))!;
     expect(query).toContain("core.direct_acquisitions da");
-    expect(query).toContain("da.state = 'Oferta acceptata' and da.closing_value > 0 and da.closing_value <=");
+    // The profile's population (rf-2026.27): what the totals count, the offline acquisitions too.
+    expect(query).toContain("da.award_notice_id is null and da.state = 'Oferta acceptata'");
+    expect(query).toContain("da.award_notice_id is not null and da.state = 'Publicat' and da.catalog_twin_da_id is null");
+    expect(query.replace(/\s+/g, " ")).toContain("and da.closing_value > 0 and da.closing_value <=");
     expect(query).not.toContain("d.closing_value > 0");
     expect(query).not.toContain("marts.da_transactions");
     expect(query).not.toContain("substr(d.finalization_date");

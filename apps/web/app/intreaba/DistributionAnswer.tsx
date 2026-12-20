@@ -91,7 +91,7 @@ function GroupHead({ distribution: d, spec, onChangeGroup }: VersionProps<AnyDis
   const groupTip = [
     `${group.words.charAt(0).toLocaleUpperCase("ro-RO")}${group.words.slice(1)}.`,
     ...(group.coverage ? [coverageWords(group.coverage)] : []),
-    `Intră profilurile cu cel puțin ${PROFILE_MIN_DAS} achiziții directe acceptate; ${name} nu e numărat.`,
+    `Intră profilurile cu cel puțin ${PROFILE_MIN_DAS} achiziții directe; ${name} nu e numărat.`,
   ].join(" ");
   const close = () => { setOpen(false); setPending(null); };
   // The (?) opens over the whole row (qb-tipwrap on the row), not over the words "Grup: 29 de primării".
@@ -112,7 +112,7 @@ function groupEmpty({ distribution: d, spec, onChangeGroup }: VersionProps<AnyDi
   if (d.status === "below") {
     const stat = { block: "stat", measure: "value", dataset: "da", filters: Object.fromEntries(Object.entries(applied.filters).filter(([key]) => /^(authority|supplier)(Id|Name)$/.test(key))) };
     return <div className="dist">
-      <EmptyState message={`${name} are ${countWords(focal.nDas, "achiziție directă acceptată", "achiziții directe acceptate")}. Comparația începe de la ${PROFILE_MIN_DAS}.`} />
+      <EmptyState message={`${name} are ${countWords(focal.nDas, "achiziție directă", "achiziții directe")}. Comparația începe de la ${PROFILE_MIN_DAS}.`} />
       {/* Another question on this page: a plain <a> (a full load), since a client navigation kept this answer (15 November 2026). */}
       <p className="dist-links"><a className="qb-relax-link" href={askLink(stat as QuestionSpec)}>Vezi achizițiile<span className="qb-glyph" aria-hidden="true">›</span></a></p>
     </div>;

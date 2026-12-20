@@ -66,7 +66,8 @@ const KIT_SCOPE_VALUES: Readonly<Record<string, string>> = {
 };
 const kitScope = (row: { label: string; value: string }) => ({
   label: KIT_SCOPE_LABELS[row.label] ?? row.label,
-  value: (KIT_SCOPE_VALUES[row.value] ?? row.value).replace(/^Profiluri istorice:/, "Profil istoric:"),
+  // „acceptate” left the profile's wording on 20 December 2026: it counts the offline acquisitions too (rf-2026.27).
+  value: (KIT_SCOPE_VALUES[row.value] ?? row.value).replace(/^Profiluri istorice:/, "Profil istoric:").replace(/^(Profil istoric: achiziții directe) acceptate/, "$1"),
 });
 /**
  * S3 F2-merge-fixes (MF-bare-ids): a precise selection in the chip's words, naming every entity it

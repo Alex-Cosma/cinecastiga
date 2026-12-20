@@ -1,4 +1,4 @@
-import { cuiCorroborated, onrcIdentityBirthDate, repRoleLinksFirms, type DbSql } from "@seap/db";
+import { countedDa, cuiCorroborated, onrcIdentityBirthDate, repRoleLinksFirms, type DbSql } from "@seap/db";
 import { daThresholdDateSql, daThresholdKeySql } from "./thresholds.js";
 
 type Fragment = ReturnType<DbSql>;
@@ -42,7 +42,7 @@ export const FIRST_MONTH = {
 
 export interface FirstMonthTables {
   /** As core.direct_acquisitions: sicap_da_id, authority_entity_id, supplier_entity_id, state, closing_value,
-   *  publication_date, finalization_date, cpv_code, acquisition_type. */
+   *  publication_date, finalization_date, cpv_code, acquisition_type, award_notice_id, catalog_twin_da_id. */
   acquisitions?: Fragment;
   /** Supplier profiles with their registration day: (entity_id, registered_on). */
   registrations?: Fragment;
@@ -84,7 +84,8 @@ export function firstMonthCasesSql(sql: DbSql, limits: { maxPlausible: number; b
   const day = daThresholdDateSql(sql, sql`d.publication_date`, sql`d.finalization_date`);
   const key = daThresholdKeySql(sql, sql`d.cpv_code`, sql`d.acquisition_type`);
   const { days, minTotal, nearCeiling, maxPersonFirms, severityReference } = FIRST_MONTH;
-  const accepted = sql`d.state = 'Oferta acceptata' and d.authority_entity_id is not null
+  // rf-2026.27: the offline acquisitions too (countedDa); theirs is the day the notice was published.
+  const accepted = sql`${countedDa(sql, "d")} and d.authority_entity_id is not null
     and d.supplier_entity_id <> d.authority_entity_id -- not a supplier (audit F12)
     and d.closing_value > 0 and d.closing_value <= ${limits.maxPlausible}::numeric`;
   return sql`

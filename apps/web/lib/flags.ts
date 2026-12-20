@@ -130,11 +130,11 @@ export const FLAG_META: Record<string, FlagMeta> = {
   da_first_month: {
     code: "da_first_month",
     title: "Contracte în prima lună de la înființare",
-    entityRule: "Achizițiile directe acceptate ale firmei, publicate în primele 30 de zile de la înmatricularea ei, însumează cel puțin 100.000 lei. În scor valorează o treaptă, oricât de mare e suma; împreună cu „Statul, client principal la început”, tot o treaptă.",
+    entityRule: "Achizițiile directe ale firmei, publicate în primele 30 de zile de la înmatricularea ei, însumează cel puțin 100.000 lei. În scor valorează o treaptă, oricât de mare e suma; împreună cu „Statul, client principal la început”, tot o treaptă.",
     subject: "supplier",
     short: "Achizițiile directe din primele 30 de zile de la înmatricularea firmei însumează cel puțin 100.000 lei.",
     description:
-      "Achizițiile directe acceptate ale firmei, publicate în primele 30 de zile de la înmatricularea ei la Registrul Comerțului, însumează cel puțin 100.000 lei. Vârsta firmei se numără de la cea mai veche înmatriculare a CUI-ului (o mutare de sediu dă un număr nou, nu o firmă nouă) până la ziua publicării achiziției. Se numără doar achizițiile instituțiilor pe care le obligă plafoanele achiziției directe, nu ale companiilor private sau ale asociațiilor. Un CUI se leagă de ONRC doar când firma nu este indicată drept străină sau ONRC înregistrează numărul sub un nume asemănător.",
+      "Achizițiile directe ale firmei, publicate în primele 30 de zile de la înmatricularea ei la Registrul Comerțului, însumează cel puțin 100.000 lei. Vârsta firmei se numără de la cea mai veche înmatriculare a CUI-ului (o mutare de sediu dă un număr nou, nu o firmă nouă) până la ziua publicării achiziției. Se numără doar achizițiile instituțiilor pe care le obligă plafoanele achiziției directe, nu ale companiilor private sau ale asociațiilor. Un CUI se leagă de ONRC doar când firma nu este indicată drept străină sau ONRC înregistrează numărul sub un nume asemănător.",
     rationale:
       "O firmă abia înființată nu are încă istoric de arătat. Merită verificat cum a fost aleasă, cine o conduce și cine a executat contractul.",
     caveat:
@@ -146,7 +146,7 @@ export const FLAG_META: Record<string, FlagMeta> = {
     subject: "authority",
     short: "Achiziții directe de cel puțin 100.000 lei cu o firmă aflată în primele 30 de zile de la înmatriculare.",
     description:
-      "Instituția are, cu aceeași firmă, achiziții directe acceptate de cel puțin 100.000 lei, publicate în primele 30 de zile de la înmatricularea firmei la Registrul Comerțului. Fiecare firmă este un caz. Vârsta firmei se numără de la cea mai veche înmatriculare a CUI-ului până la ziua publicării achiziției. Este reversul semnalului „Contracte în prima lună de la înființare” al firmei.",
+      "Instituția are, cu aceeași firmă, achiziții directe de cel puțin 100.000 lei, publicate în primele 30 de zile de la înmatricularea firmei la Registrul Comerțului. Fiecare firmă este un caz. Vârsta firmei se numără de la cea mai veche înmatriculare a CUI-ului până la ziua publicării achiziției. Este reversul semnalului „Contracte în prima lună de la înființare” al firmei.",
     rationale:
       "Merită verificat cum a fost aleasă o firmă fără istoric: ce oferte au mai fost cerute, cine o conduce și cine a executat contractul.",
     caveat:

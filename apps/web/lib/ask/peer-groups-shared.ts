@@ -228,7 +228,7 @@ export function peerRowTip(id: PeerRowId, facts: PeerFacts): string {
         ? "Sediul firmei din registrul nostru, nu județul instituțiilor care cumpără de la ea. Firmele fără sediu cunoscut nu intră."
         : "Județul instituției din registrul nostru.";
     case "activity":
-      return `Între jumătate și dublul achizițiilor directe acceptate ale lui ${facts.name} (${formatInt(facts.nDas)}). `
+      return `Între jumătate și dublul achizițiilor directe ale lui ${facts.name} (${formatInt(facts.nDas)}). `
         + "Nu e buget, personal sau populație. Criteriile apar mai des la cine are mai multe achiziții.";
     case "domain":
       return "Diviziunea CPV cu cel puțin jumătate din valoarea achizițiilor directe ale firmei. Codurile CPV sunt alese de cumpărători.";

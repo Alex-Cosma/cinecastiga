@@ -1,4 +1,4 @@
-import type { DbSql } from "@seap/db";
+import { daActivityDate, type DbSql } from "@seap/db";
 import type { DrillRow } from "./ask/compile";
 import { sumDecimalStrings } from "./ask/evidence";
 import { roCount } from "./ro-count";
@@ -48,7 +48,7 @@ export async function readRecordTitles(sql: DbSql, records: readonly Pick<DrillR
 
 /** Aliases are da (raw acquisition), a (authority), s (supplier). */
 export async function readDaEvidence(sql: DbSql, where: ReturnType<DbSql>): Promise<SourceRecord[]> {
-  const rows = await sql`select da.da_code "daCode", (da.finalization_date at time zone 'Europe/Bucharest')::date::text date,
+  const rows = await sql`select da.da_code "daCode", (${daActivityDate(sql, "da")} at time zone 'Europe/Bucharest')::date::text date,
       da.authority_entity_id::text "authorityId", a.name_display authority, a.county,
       -- A recorded supplier equal to the authority is not a supplier (audit F12), as in
       -- marts.da_transactions: no supplier entity or link, the source name stays.

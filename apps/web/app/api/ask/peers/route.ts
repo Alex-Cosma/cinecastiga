@@ -40,7 +40,7 @@ export async function GET(req: Request) {
       await tx.unsafe("set local statement_timeout = '8s'");
       return peerDialog(tx as unknown as DbSql, role, id, spec);
     });
-    if (!data) return NextResponse.json({ ok: false, error: "Entitatea nu are achiziții directe acceptate." }, { status: 404 });
+    if (!data) return NextResponse.json({ ok: false, error: "Entitatea nu are achiziții directe." }, { status: 404 });
     return NextResponse.json({ ok: true, data }, { headers: { "cache-control": "private, max-age=60" } });
   } catch {
     return NextResponse.json({ ok: false, error: "Grupul nu a putut fi calculat acum. Reîncearcă." }, { status: 503 });
