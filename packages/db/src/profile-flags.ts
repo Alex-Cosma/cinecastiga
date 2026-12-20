@@ -47,9 +47,10 @@
  * climbs a band by this family's size. The size stays in the evidence.
  *
  * rf-2026.27 (owner decision of 20 December 2026): the offline direct
- * acquisitions (award notices, in the totals since 17 December) are direct
- * acquisitions for the signals and the score too. The formula, the families
- * and the thresholds do not change; the population they are measured on does.
+ * acquisitions (award notices, in the totals since 17 December) count in a
+ * profile's own number and sum and in the signals that add up money; the
+ * signals about a ceiling or a day keep reading the catalogue. The formula,
+ * the families and the thresholds do not change.
  */
 /**
  * The methodology of the signals and the risk score, stamped on every flag

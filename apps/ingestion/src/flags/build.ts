@@ -136,9 +136,12 @@ async function buildFlags(
   const daKey = daThresholdKeySql(sql, sql`da.cpv_code`, sql`da.acquisition_type`);
   const daDate = daThresholdDateSql(sql, sql`da.publication_date`, sql`da.finalization_date`);
   // rf-2026.27 (owner, 20 December 2026): an offline acquisition (an award notice, counted in the totals since
-  // 17 December) is a direct acquisition in the rules too. It counts on the day its notice was published (it has
-  // no finalization) and, as SEAP gives it no type, under the ceiling its CPV points to. One rule keeps reading the
-  // catalogue alone: da_above_ceiling, whose guards need the estimate and the declared type an offline one lacks.
+  // 17 December) is a direct acquisition in the rules that add up money: a supplier's share of an institution, an
+  // institution's share of a firm, a firm's sales against its balance sheet, sibling firms at one institution, the
+  // first month of a firm. There it counts in the year its notice was published (it has no finalization day).
+  // The rules about a ceiling or a day keep reading the catalogue alone (da_round, da_split, da_above_ceiling,
+  // da_year_end): an award notice has no declared type, no estimate and no purchase day, and by its own title it
+  // is often not a new purchase at all (a call-off, an addendum, a rent, a monthly fee of a contract).
   const counted = countedDa(sql, "da");
   const activity = daActivityDate(sql, "da");
   const maxPlausible = await t("da_max_plausible");
@@ -193,13 +196,13 @@ async function buildFlags(
   // ── da_round: closing just under the applicable ceiling (per DA) ─────────
   await sql`
     insert into core.flags (subject_type, subject_id, flag_code, period, triggered, severity, evidence, methodology_version)
-    select 'da', id, 'da_round', to_char(activity_date,'YYYY'), true,
+    select 'da', id, 'da_round', to_char(finalization_date,'YYYY'), true,
       least(1, closing_value / ceil),
       jsonb_build_object('closing', closing_value, 'ceiling', ceil, 'type', typ,
         'threshold_date', threshold_date, 'date_basis', date_basis, 'type_basis', type_basis,
         'threshold_law', threshold_law), ${V}
     from (
-      select da.id, ${activity} activity_date, da.closing_value,
+      select da.id, da.finalization_date, da.closing_value,
         th.value_num::numeric as ceil,
         th.key as typ, ${daDate} threshold_date, th.note threshold_law,
         case when da.publication_date is null then 'finalization_fallback' else 'publication' end date_basis,
@@ -209,10 +212,10 @@ async function buildFlags(
         on th.key = ${daKey}
        and (th.valid_from at time zone 'UTC')::date <= ${daDate}
        and (th.valid_to is null or (th.valid_to at time zone 'UTC')::date > ${daDate})
-      where ${counted}
+      where da.state = 'Oferta acceptata'
         and da.closing_value is not null and da.closing_value > 0
         and da.closing_value <= ${maxPlausible}
-        and ${activity} is not null
+        and da.finalization_date is not null
     ) d
     where closing_value >= ${roundFloor}::float8 * ceil and closing_value < ceil
   `;
@@ -222,7 +225,7 @@ async function buildFlags(
     insert into core.flags (subject_type, subject_id, partner_id, flag_code, period, triggered, severity, evidence, methodology_version)
     with da as (
       select da.authority_entity_id a, da.supplier_entity_id s, da.sicap_da_id,
-        extract(year from ${activity})::int y, da.closing_value cv,
+        extract(year from da.finalization_date)::int y, da.closing_value cv,
         left(btrim(da.cpv_code), 4) cpv_class, th.key typ, th.value_num::numeric ceil,
         da.publication_date is null date_fallback,
         nullif(btrim(da.acquisition_type), '') is null type_inferred
@@ -231,11 +234,11 @@ async function buildFlags(
         on th.key = ${daKey}
        and (th.valid_from at time zone 'UTC')::date <= ${daDate}
        and (th.valid_to is null or (th.valid_to at time zone 'UTC')::date > ${daDate})
-      where ${counted}
+      where da.state = 'Oferta acceptata'
         and da.authority_entity_id is not null and da.supplier_entity_id is not null
         and da.supplier_entity_id <> da.authority_entity_id -- not a supplier (audit F12)
         and da.closing_value > 0 and da.closing_value <= ${maxPlausible}
-        and ${activity} is not null
+        and da.finalization_date is not null
         and btrim(da.cpv_code) ~ ${DA_CPV_TYPE_PATTERN}
         and not ${privateBuyer(sql`da.authority_entity_id`)}
     ),

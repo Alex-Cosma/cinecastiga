@@ -57,13 +57,17 @@ import { FLAGS_METHODOLOGY_VERSION } from "@seap/db";
 //   signal, or both, is one level (the mild variant the owner chose from the simulation of that day). Institutions
 //   unchanged; no other signal or rule changes.
 // rf-2026.27: the offline direct acquisitions (owner, 20 December 2026). An award notice of an acquisition made outside
-//   the catalogue, counted in the totals since 17 December (countedDa in @seap/db), is a direct acquisition in every
-//   rule that reads them and in the profiles the score is measured on. It counts on the day its notice was published
-//   (it has no finalization day) and under the ceiling its CPV points to (SEAP gives it no type). Kept on the
-//   catalogue alone: da_above_ceiling (its guards need the estimate and the declared type), the package signal and
-//   unit prices (no product lines) and Radiografie's window pattern da_slicing (its days are purchase days). No
-//   threshold, formula or family changes. The first full run with offline acquisitions in the totals (20 December)
-//   stopped at the snapshot check that compares the profiles with the rollups: the two read different populations.
+//   the catalogue, counted in the totals since 17 December (countedDa in @seap/db), counts in the profiles the score
+//   is measured on and in the rules that add up money: da_concentration, da_dependence, da_capacity, fin_tiny_staff,
+//   fin_public_reliance, fin_young_reliance, net_shared_admin, da_first_month (and its reverse). It counts in the year
+//   its notice was published (it has no finalization day). The rules about a ceiling or a day read the catalogue
+//   alone: da_round, da_split, da_above_ceiling, da_year_end, Radiografie's window pattern; so do the package signal
+//   and unit prices (no product lines). No threshold, formula or family changes.
+//   Why: the first full run with offline acquisitions in the totals (20 December) stopped at the snapshot check that
+//   compares the profiles with the rollups, which read different populations. A first cut of this version, deployed
+//   that morning and never published, also read the offline acquisitions in the ceiling rules; a sample of the notices
+//   showed that many are not new purchases (call-offs, addenda, rents, monthly fees of a contract, energy bought on the
+//   exchange), so those rules stay on the catalogue until such notices can be told apart.
 // The version itself lives in @seap/db, where the nightly scheduler reads it.
 export const METHODOLOGY_VERSION = FLAGS_METHODOLOGY_VERSION;
 

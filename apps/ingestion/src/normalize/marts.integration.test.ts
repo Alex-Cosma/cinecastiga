@@ -1289,10 +1289,10 @@ describe('approved publication identity in actual statistical builders',()=>{
 // goods/services, 900.400 lei works; in 2020: 135.060 lei goods/services.
 // Every name is fictitious.
 describe("risk score rules and profile score (rf-2026.20)", () => {
-  // rf-2026.27 (owner, 20 December 2026): an offline acquisition (an award notice) is a direct acquisition in the rules
-  // and in the profile, on the day its notice was published and under the ceiling its CPV points to; da_above_ceiling
-  // keeps reading the catalogue alone, and a notice that repeats a catalogue record counts nowhere.
-  it("reads the offline acquisitions in the rules and the profile, but not above the ceiling (rf-2026.27)", async () => {
+  // rf-2026.27 (owner, 20 December 2026): an offline acquisition (an award notice) counts in the profile and in the
+  // rules that add up money, in the year its notice was published; the rules about a ceiling or a day keep reading
+  // the catalogue alone, and a notice that repeats a catalogue record counts nowhere.
+  it("reads the offline acquisitions in the profile and the money rules, not in the ceiling rules (rf-2026.27)", async () => {
     const prefix = `offline_rules_fixture_${process.pid}_${Date.now()}`;
     const rollback = Error("rollback offline rules fixture");
     await expect(sql.begin(async tx => {
@@ -1309,37 +1309,46 @@ describe("risk score rules and profile score (rf-2026.20)", () => {
         await q`insert into core.risk_thresholds (key,valid_from,valid_to,value_num,note)
           values (${threshold.key},${threshold.validFrom + "T00:00:00Z"},${threshold.validTo ? threshold.validTo + "T00:00:00Z" : null},${threshold.valueNum},'fixture')`;
       }
-      for (const [id, name] of [[1, "Primaria Comunei Alfa"], [10, "Furnizor 10 SRL"], [11, "Furnizor 11 SRL"]] as [number, string][])
+      for (const [id, name] of [[1, "Primaria Comunei Alfa"], [10, "Furnizor 10 SRL"], [11, "Furnizor 11 SRL"], [12, "Furnizor 12 SRL"]] as [number, string][])
         await q`insert into core.entities (id,name_display,name_normalized) values (${id},${name},${name.toLowerCase()})`;
       const goods = "30190000-7";
-      // Two catalogue offers of the pair (1, 10) in 2024: under the three a repeated purchase needs.
+      // The catalogue: two offers of the pair (1, 10) in 2024, under the three a repeated purchase needs; three of
+      // firm 12 in 2023 (120,000 lei: under what dependence needs); a refused one that closes 2024 in the archive.
       await q`insert into core.direct_acquisitions (id,sicap_da_id,authority_entity_id,supplier_entity_id,state,closing_value,estimated_value_ron,cpv_code,publication_date,finalization_date) values
         (1,900001,1,10,'Oferta acceptata',100000,100000,${goods},'2024-03-04T09:00:00Z','2024-03-05T09:00:00Z'),
-        (2,900002,1,10,'Oferta acceptata',100000,100000,${goods},'2024-05-04T09:00:00Z','2024-05-05T09:00:00Z')`;
-      // Offline: 3 the pair's third purchase; 4 repeats the catalogue record 2; 5 at 98% of the ceiling; 6 above it.
+        (2,900002,1,10,'Oferta acceptata',100000,100000,${goods},'2024-05-04T09:00:00Z','2024-05-05T09:00:00Z'),
+        (7,900007,1,12,'Oferta acceptata',40000,40000,null,'2023-03-04T09:00:00Z','2023-03-05T09:00:00Z'),
+        (8,900008,1,12,'Oferta acceptata',40000,40000,null,'2023-04-04T09:00:00Z','2023-04-05T09:00:00Z'),
+        (9,900009,1,12,'Oferta acceptata',40000,40000,null,'2023-05-04T09:00:00Z','2023-05-05T09:00:00Z'),
+        (20,900020,1,10,'Oferta refuzata',1,1,null,'2025-01-04T09:00:00Z','2025-01-05T09:00:00Z')`;
+      // Offline: 3 would be the pair's third purchase; 4 repeats the catalogue record 2; 5 is at 98% of the ceiling;
+      // 6 is above it, in December (41% of the institution's year, were it counted); 10–12 are firm 12's in 2024.
       await q`insert into core.direct_acquisitions (id,sicap_da_id,authority_entity_id,supplier_entity_id,state,closing_value,cpv_code,publication_date,award_notice_id,catalog_twin_da_id) values
         (3,-100000003,1,10,'Publicat',100000,${goods},'2024-09-10T09:00:00Z',100000003,null),
         (4,-100000004,1,10,'Publicat',100000,${goods},'2024-05-20T09:00:00Z',100000004,2),
         (5,-100000005,1,11,'Publicat',265000,${goods},'2024-10-10T09:00:00Z',100000005,null),
-        (6,-100000006,1,11,'Publicat',400000,${goods},'2024-11-10T09:00:00Z',100000006,null)`;
+        (6,-100000006,1,11,'Publicat',400000,${goods},'2024-12-10T09:00:00Z',100000006,null),
+        (10,-100000010,1,12,'Publicat',50000,null,'2024-02-10T09:00:00Z',100000010,null),
+        (11,-100000011,1,12,'Publicat',50000,null,'2024-03-10T09:00:00Z',100000011,null),
+        (12,-100000012,1,12,'Publicat',50000,null,'2024-04-10T09:00:00Z',100000012,null)`;
       await runMarts(q);
       await runFlags(q);
-      const split = await q`select subject_id::int a, partner_id::int s, period, evidence from core.flags where flag_code='da_split'`;
-      expect(split.map(r => [r["a"], r["s"], r["period"]])).toEqual([[1, 10, "2024"]]);
-      expect(split[0]!["evidence"]).toMatchObject({ count: 3, total: 300000, ceiling: 270120, source_ids: ["-100000003", "900001", "900002"], type_inferred_count: 3 });
-      const round = await q`select subject_id::int s, period, evidence from core.flags where flag_code='da_round'`;
-      expect(round.map(r => [r["s"], r["period"]])).toEqual([[5, "2024"]]);
-      expect(round[0]!["evidence"]).toMatchObject({ closing: 265000, ceiling: 270120, type_basis: "cpv_inference", date_basis: "publication" });
-      expect(await q`select 1 from core.flags where flag_code='da_above_ceiling'`).toHaveLength(0);
+      // The rules about a ceiling or a day read the catalogue alone: no repeated purchase from two offers, no price
+      // just under the ceiling, nothing above it, no December.
+      expect(await q`select flag_code from core.flags where flag_code in ('da_split','da_round','da_above_ceiling','da_year_end')`).toHaveLength(0);
+      // A rule that adds up money reads them: firm 12 depends on the institution only with its offline sales
+      // (270,000 lei in six acquisitions over two years; the catalogue alone holds 120,000 lei in one year).
+      const dependence = await q`select subject_id::int s, partner_id::int a, evidence from core.flags where flag_code='da_dependence'`;
+      expect(dependence.map(r => [r["s"], r["a"]])).toEqual([[12, 1]]);
+      expect(dependence[0]!["evidence"]).toMatchObject({ total: 270000, top_authority: 1, top_authority_count: 6, top_authority_years: 2, top_authority_pct: 1 });
       await runFlagMarts(q);
-      // The publication checks: the groups' recorded ids take an offline acquisition's negative id, and the profiles
-      // agree with the rollups by year (the check that stopped the run of 20 December 2026).
-      const membership = (await validateBatch1Snapshot(q, { fullProfiles: true, allAnnual: true })).find(c => c.check === "annual_signal_source_membership")!;
-      expect(membership).toMatchObject({ passed: true, details: { checked: "1", mismatches: "0" } });
+      // The publication checks: the profiles agree with the rollups by year (the check that stopped the run of
+      // 20 December 2026), and the groups' recorded ids still reconcile.
       expect((await validatePriceTwins(q, { flagMartsRebuilt: true })).find(c => c.check === "price_twins_entity_flags")).toMatchObject({ passed: true });
-      // The profile: the two catalogue offers and the three offline acquisitions that are not a repeat.
+      expect((await validateBatch1Snapshot(q, { fullProfiles: true, allAnnual: true })).find(c => c.check === "annual_signal_source_membership")).toMatchObject({ passed: true });
+      // The profile: every catalogue offer and every offline acquisition that is not a repeat.
       expect((await q`select entity_id::int e, role, n_das::int n, total_ron::float8 v from marts.entity_flags order by 1, 2`).map(r => [r["e"], r["role"], r["n"], r["v"]]))
-        .toEqual([[1, "authority", 5, 965000], [10, "supplier", 3, 300000], [11, "supplier", 2, 665000]]);
+        .toEqual([[1, "authority", 11, 1235000], [10, "supplier", 3, 300000], [11, "supplier", 2, 665000], [12, "supplier", 6, 270000]]);
       throw rollback;
     })).rejects.toBe(rollback);
     expect(await sql`select nspname from pg_namespace where nspname like ${`${prefix}_%`}`).toHaveLength(0);

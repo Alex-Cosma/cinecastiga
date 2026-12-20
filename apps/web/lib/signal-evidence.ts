@@ -46,7 +46,8 @@ export async function readSignalEvidence(sql: DbSql, id: string): Promise<Source
   let records: DrillRow[] = [];
   // A recorded DA supplier equal to its authority is not a supplier (audit F12):
   // the supplier-side selections below leave it out, as the flag build does.
-  // The population the rules read (rf-2026.27): the acquisitions the totals count, the offline ones too, each on its activity day.
+  // The population the money rules read (rf-2026.27): the acquisitions the totals count, the offline ones too, each
+  // in the year of its activity day. December (da_year_end) reads the catalogue alone, as its rule does.
   const eligibleDa = sql`${countedDa(sql, "da")} and da.closing_value > 0 and da.closing_value <= 2000000`;
   const daYear = sql`extract(year from ${daActivityDate(sql, "da")})`;
   if (flag.subject_type === "da") {
@@ -81,7 +82,8 @@ export async function readSignalEvidence(sql: DbSql, id: string): Promise<Source
     const roleWhere = flag.subject_type === "authority" ? sql`da.authority_entity_id = ${flag.subject}` : sql`da.supplier_entity_id = ${flag.subject}`;
     const period = code === "da_year_end" ? sql`and ${daYear}::text = ${flag.period}` : sql``;
     const knownParties = code === "da_year_end" ? sql`` : sql`and da.authority_entity_id is not null and da.supplier_entity_id is not null and da.supplier_entity_id <> da.authority_entity_id`;
-    const all = await readDaEvidence(sql, sql`${eligibleDa} and ${roleWhere} ${period} ${knownParties}`);
+    const population = code === "da_year_end" ? sql`da.award_notice_id is null and ${eligibleDa}` : eligibleDa;
+    const all = await readDaEvidence(sql, sql`${population} and ${roleWhere} ${period} ${knownParties}`);
     if (code === "da_year_end") records = all;
     else {
       // The signal's sources are the acquisitions with the main partner (owner, 6 November 2026); the profile's

@@ -1,6 +1,6 @@
 import {
   PROFILE_FLAG_CODES, SCORE_BAND_MIN, SCORE_MIN_DAS, START_STRENGTH, firmDutyCap, scoreCountCap, scoreOfCriteria, scorePoints, scoreValueCap,
-  countedDa, daActivityDate, splitGroupWeight, strengthAbove, strengthCapacity, strengthConcentration, strengthDependence, strengthRound, strengthSplit,
+  splitGroupWeight, strengthAbove, strengthCapacity, strengthConcentration, strengthDependence, strengthRound, strengthSplit,
   strengthYearEnd, type DbSql, type FamilyContext, type ProfileFlagCode, type ProfileFlagRole,
 } from "@seap/db";
 import { buyerRegimeSql, entityNameSql, INHOUSE_SUPPLIER_NAME, UTILITY_SUPPLIER_NAME } from "./regime.js";
@@ -74,14 +74,12 @@ export function authorityDecemberSql(sql: DbSql, opts: { maxPlausible: number; m
       select min(finalization_date)::date date_from, max(finalization_date)::date date_to
       from core.direct_acquisitions
     ),
-    -- rf-2026.27: the offline acquisitions too, each on the day its notice was published (countedDa, daActivityDate).
-    -- The span stays the catalogue's: it is the archive whose first and last day the coverage states.
     m as (
-      select authority_entity_id a, extract(year from ${daActivityDate(sql, "da")})::int y, sum(closing_value) tot,
-        sum(case when extract(month from ${daActivityDate(sql, "da")}) = 12 then closing_value else 0 end) dec
-      from core.direct_acquisitions da
-      where ${countedDa(sql, "da")} and authority_entity_id is not null and closing_value > 0
-        and closing_value <= ${opts.maxPlausible} and ${daActivityDate(sql, "da")} is not null
+      select authority_entity_id a, extract(year from finalization_date)::int y, sum(closing_value) tot,
+        sum(case when extract(month from finalization_date) = 12 then closing_value else 0 end) dec
+      from core.direct_acquisitions
+      where state = 'Oferta acceptata' and authority_entity_id is not null and closing_value > 0
+        and closing_value <= ${opts.maxPlausible} and finalization_date is not null
       group by 1, 2
     ),
     kinds as (${authorityKindSql(sql)}),
@@ -243,16 +241,17 @@ const key = (role: unknown, eid: unknown) => `${String(role)}:${String(eid)}`;
 /**
  * Measure, score and write every profile of marts.entity_flags (inside the
  * flag marts transaction, after its rows are inserted). The population is the
- * profile's: the direct acquisitions the totals count (accepted catalogue offers
- * and, from rf-2026.27, the offline ones), 0 < value ≤ `maxPlausible`, a supplier
- * equal to the institution is not a supplier.
+ * rules': accepted catalogue offers, 0 < value ≤ `maxPlausible`, a supplier equal
+ * to the institution is not a supplier. The profile's own count and sum (n, v)
+ * also hold the offline acquisitions since rf-2026.27 (flags/marts.ts): they
+ * are the base the measures are weighed against, not rows the measures read.
  */
 type ScoreOptions = { maxPlausible: number; yearEndMinTotal: number; yearEndShare: number };
 
 /** The measures of every profile of marts.entity_flags (reads only; a temp table of buyer regimes). */
 export async function measureProfiles(q: DbSql, opts: ScoreOptions): Promise<ProfileMeasures[]> {
   const b = opts.maxPlausible;
-  const accepted = q`${countedDa(q, "d")} and d.closing_value > 0 and d.closing_value <= ${b}
+  const accepted = q`d.state = 'Oferta acceptata' and d.closing_value > 0 and d.closing_value <= ${b}
     and d.authority_entity_id is not null and d.supplier_entity_id is not null and d.supplier_entity_id <> d.authority_entity_id`;
   await q`drop table if exists pg_temp.score_regime`;
   await q`create temp table score_regime on commit drop as ${buyerRegimeSql(q)}`;
@@ -273,7 +272,7 @@ export async function measureProfiles(q: DbSql, opts: ScoreOptions): Promise<Pro
   // Above the ceiling: records, events (partner × month), value, the share of the top two partners.
   const above = (await q`
     with h as (
-      select d.authority_entity_id a, d.supplier_entity_id s, d.closing_value::float8 v, to_char(${daActivityDate(q, "d")}, 'YYYY-MM') m
+      select d.authority_entity_id a, d.supplier_entity_id s, d.closing_value::float8 v, to_char(d.finalization_date, 'YYYY-MM') m
       from core.flags f join core.direct_acquisitions d on d.id = f.subject_id
       where f.subject_type = 'da' and f.flag_code = 'da_above_ceiling' and ${accepted}
     ),
@@ -321,7 +320,7 @@ export async function measureProfiles(q: DbSql, opts: ScoreOptions): Promise<Pro
       join core.risk_thresholds th on th.key = ${daKey}
         and (th.valid_from at time zone 'UTC')::date <= ${daDate}
         and (th.valid_to is null or (th.valid_to at time zone 'UTC')::date > ${daDate})
-      where ${accepted} and ${daActivityDate(q, "d")} is not null
+      where ${accepted} and d.finalization_date is not null
     ),
     y as (select * from x where r >= 0.5 and r < 1),
     nat as (

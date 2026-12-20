@@ -3,7 +3,8 @@ type Query = DbSql | Parameters<Parameters<DbSql['begin']>[1]>[0];
 
 /**
  * Which rows of core.direct_acquisitions are direct acquisitions in the totals (owner, 17 December 2026: the offline
- * ones from day one) and, since rf-2026.27 (owner, 20 December 2026), in the signals and the score too.
+ * ones from day one) and, since rf-2026.27 (owner, 20 December 2026), in the risk profiles and the rules that add up
+ * money (flags/methodology.ts lists them).
  *
  * - A catalogue record: its offer accepted (state 'Oferta acceptata'), as always.
  * - An award notice (award_notice_id set, migration 0128): published ('Publicat'), and not a repeat of a catalogue
@@ -11,7 +12,8 @@ type Query = DbSql | Parameters<Parameters<DbSql['begin']>[1]>[0];
  *   catalogue record of the same authority, supplier and value (catalog_twin_da_id).
  *
  * The value bound (da_max_plausible) and `closing_value > 0` stay with each reader, as before. Still read on accepted
- * catalogue offers only: da_above_ceiling, the package signal, unit prices and Radiografie's window pattern.
+ * catalogue offers only: the rules about a ceiling or a day (da_round, da_split, da_above_ceiling, da_year_end,
+ * Radiografie's window pattern), the package signal and unit prices.
  */
 export function countedDa(q: Query, alias = 'da') {
   const a = q(alias);

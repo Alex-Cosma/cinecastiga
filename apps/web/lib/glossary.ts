@@ -356,7 +356,7 @@ export const GLOSSARY = {
   // Owner, 17 December 2026: direct acquisitions outside the catalogue, from their award notices (migration 0128).
   "achizitie-offline": {
     title: "Achiziție directă offline",
-    text: "Făcută în afara catalogului electronic SEAP; instituția a publicat doar anunțul de atribuire. Intră în totaluri și în semnale. Fără listă de produse.",
+    text: "Făcută în afara catalogului electronic SEAP; instituția a publicat doar anunțul de atribuire. Intră în totaluri și în tiparele care adună sume, nu în cele despre plafon. Fără listă de produse.",
   },
   "inregistrari-consortiu": {
     title: "Mai mulți câștigători",
