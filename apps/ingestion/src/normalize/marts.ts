@@ -1,5 +1,5 @@
 import { countedDa, daActivityDate, calloffCeilingScale, scaledCalloffValue, withoutNestedLoops, contractReportable, contractDatePlausible, cuiCorroborated, refreshCuiCorroborations } from '@seap/db';
-import { buildContractsOutsideTotals, contractRonValue, canonicalContract, assertContractIdentityQuality, assertContractExclusionsQuality, CONTRACT_VALUE_CAP_RON, buildContractValueReview, buildNoticeFrameworks, contractValueAdmitted, contractValueHeld, winnerIsSupplier, ensureTransactionMartIndexes, SEAT_ABROAD_LABEL, SEAT_UNKNOWN_LABEL } from "@seap/db";
+import { buildContractsOutsideTotals, buildDaValueReview, contractRonValue, canonicalContract, assertContractIdentityQuality, assertContractExclusionsQuality, CONTRACT_VALUE_CAP_RON, buildContractValueReview, buildNoticeFrameworks, contractValueAdmitted, contractValueHeld, winnerIsSupplier, ensureTransactionMartIndexes, SEAT_ABROAD_LABEL, SEAT_UNKNOWN_LABEL } from "@seap/db";
 import type { DbSql, SnapshotHashCache } from "@seap/db";
 import { applyFirmRegistry, type FirmRegistryReport } from "./firm-registry.js";
 import { linkDaAwardContractTwins } from "./da-award-notices.js";
@@ -215,6 +215,10 @@ export async function runMarts(
     // counted. Linked here, before anything below counts direct acquisitions (countedDa reads the link).
     const contractTwins = await linkDaAwardContractTwins(q);
     log(`marts award notices whose contract twin link changed: ${contractTwins}`);
+    // The value of a direct acquisition (owner, 21 December 2026): this run's reading of the administrators'
+    // decisions and the evidence for their list, from the contracts just loaded and the links just made.
+    const daValues = await buildDaValueReview(q);
+    log(`marts direct acquisition values under review: ${daValues.reviewed} (${daValues.held} held, ${daValues.added} new)`);
     const heldRows = (await insertContracts(true)).count;
     log(`marts contract_transactions_held: ${heldRows} rows of contracts held out of the totals`);
     // Frameworks and publications under review (owner, 6 December 2026): listed on the entity pages, in no total.

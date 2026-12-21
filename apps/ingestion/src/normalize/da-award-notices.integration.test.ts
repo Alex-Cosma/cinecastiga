@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { countedDa, createDb } from '@seap/db';
+import { buildDaValueReview, countedDa, createDb } from '@seap/db';
 import { runNormalize } from './pipeline.js';
 import { linkDaAwardCatalogTwins, linkDaAwardContractTwins } from './da-award-notices.js';
 import { buildTransactionMarts } from './transaction-marts.js';
@@ -119,6 +119,57 @@ describe.skipIf(!connection)('da-award-list:v1', () => {
       await tx`update core.direct_acquisitions set catalog_twin_da_id=1 where award_notice_id=604`;
       expect(await linkDaAwardContractTwins(tx)).toBe(1);
       expect((await links()).find((r) => r.id === 604)).toEqual({ id: 604, twin: null });
+      throw rollback;
+    })).rejects.toBe(rollback);
+  });
+
+  // Owner, 21 December 2026: a direct acquisition of any size counts unless an administrator takes it out; the review
+  // gathers what speaks for or against the value of the ones worth a look.
+  it('the value review holds what an administrator excluded and gathers the evidence for the rest', async () => {
+    await insert('da-award-list:v1', page([item(701, { awardedValue: 3_000_000 }), item(702, { awardedValue: 289_000_000 }),
+      item(703, { awardedValue: 289_000 }), item(70004, { awardedValue: 5_000_000 }),
+      item(705, { awardedValue: 5000, contractObject: 'Becuri - anulare a notificarii nr dan70004 la care a fost trecuta eronat valoarea' }),
+      item(706, { awardedValue: 900 }), item(707, { awardedValue: 4_000_000 })]));
+    await runNormalize(connection!.db, q(), { only: 'da-award-list:v1' });
+    const [ids] = await q()`select (select id from core.entities where cui_canonical=${AUTHORITY}) a, (select id from core.entities where cui_canonical=${SUPPLIER}) s`;
+    const rollback = Error('rollback value review fixture');
+    await expect(q().begin(async (tx) => {
+      await tx`set local time zone 'Europe/Bucharest'`;
+      await tx`truncate marts.contract_transactions, marts.da_value_review`;
+      await tx`delete from app.da_value_decisions`;
+      await tx`delete from reference.company_financials where cui=${SUPPLIER}`;
+      await tx`insert into marts.contract_transactions(contract_id,supplier_id,authority_id,closing_value,contract_value_full,n_winners,finalization_date) values
+        (81,${ids!.s},${ids!.a},1500000,1500000,1,'2024-05-01')`;
+      await tx`insert into reference.company_financials(cui,year,category,source_vintage,net_turnover) values (${SUPPLIER},2023,'fixture',2024,100000),(${SUPPLIER},2024,'fixture',2025,123456)`;
+      // 706 carries only a proposal; 707 is excluded.
+      await tx`insert into app.da_value_decisions(sicap_da_id,proposal,decision,reason,note,decided_by) values
+        (-706,'keep',null,null,'Sumă mică, de văzut.',null),
+        (-707,'exclude','exclude','aberrant','Suma nu poate fi reală pentru obiect.','test')`;
+      const review = () => tx`select sicap_da_id::int id, value_ron::float v, held, decision, reason, pair_n, pair_max::float pair_max,
+        authority_best_year::float best_year, supplier_best_turnover::float turnover, estimate_ron::float estimate, twin_da_id::int twin,
+        twin_factor factor, correction_da_id::int correction, first_seen_at = 'epoch'::timestamptz known
+        from marts.da_value_review order by sicap_da_id desc`;
+      expect(await buildDaValueReview(tx)).toEqual({ reviewed: 5, held: 1, added: 5 });
+      // The pair's other records at or under 2,000,000 lei are 703, 705 and 706; its contract is the largest (1.5 mil).
+      // The institution's best year is 2024 (the contract) against 294,900 lei of 2025.
+      const evidence = { pair_n: 3, pair_max: 1500000, best_year: 1500000, turnover: 123456, estimate: null, known: true };
+      expect(await review()).toEqual([
+        { id: -701, v: 3000000, held: false, decision: null, reason: null, twin: null, factor: null, correction: null, ...evidence },
+        { id: -702, v: 289000000, held: false, decision: null, reason: null, twin: -703, factor: 1000, correction: null, ...evidence },
+        { id: -706, v: 900, held: false, decision: null, reason: null, twin: null, factor: null, correction: null, ...evidence, pair_n: 2 },
+        { id: -707, v: 4000000, held: true, decision: 'exclude', reason: 'aberrant', twin: null, factor: null, correction: null, ...evidence },
+        // Its number (DAN70004) is named by notice 705, which also carries the value a thousand times smaller.
+        { id: -70004, v: 5000000, held: false, decision: null, reason: null, twin: -705, factor: 1000, correction: -705, ...evidence },
+      ]);
+      // The next run reads the decisions again: a kept one is not held, a withdrawn proposal leaves the review, and an
+      // acquisition seen for the first time after the first review is dated.
+      await tx`update app.da_value_decisions set decision='keep', reason=null where sicap_da_id=-707`;
+      await tx`delete from app.da_value_decisions where sicap_da_id=-706`;
+      await tx`insert into app.da_value_decisions(sicap_da_id,proposal,reason,note) values (-703,'exclude','republished','De probă.')`;
+      expect(await buildDaValueReview(tx)).toEqual({ reviewed: 5, held: 0, added: 1 });
+      const again = await review();
+      expect(again.map((r) => [r.id, r.held, r.decision, r.known])).toEqual([
+        [-701, false, null, true], [-702, false, null, true], [-703, false, null, false], [-707, false, 'keep', true], [-70004, false, null, true]]);
       throw rollback;
     })).rejects.toBe(rollback);
   });

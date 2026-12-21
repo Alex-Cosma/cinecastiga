@@ -925,6 +925,20 @@
       "when": 1797760800000,
       "tag": "0131_da_award_contract_twins",
       "breakpoints": true
+    },
+    {
+      "idx": 132,
+      "version": "7",
+      "when": 1797847200000,
+      "tag": "0132_da_value_review",
+      "breakpoints": true
+    },
+    {
+      "idx": 133,
+      "version": "7",
+      "when": 1797850800000,
+      "tag": "0133_da_value_proposals",
+      "breakpoints": true
     }
   ]
 }

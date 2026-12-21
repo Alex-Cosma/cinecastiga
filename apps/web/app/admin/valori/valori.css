@@ -1,0 +1,51 @@
+/* Valori (owner, 21 December 2026): the direct acquisitions whose value an administrator decides on. Scoped under
+   .admin-values with one class more than collection.css, like oameni.css, whose section and button rules it borrows. */
+
+.collection-admin .admin-values .value-quiet { color: var(--muted); }
+.collection-admin .admin-values .value-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 18px; }
+.collection-admin .admin-values .value-tabs button { padding: 6px 12px; border: 1px solid var(--line2); border-radius: 999px; background: var(--surface); color: var(--secondary); font-size: 13px; line-height: 1.4; }
+.collection-admin .admin-values .value-tabs button span { margin-left: 4px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.collection-admin .admin-values .value-tabs button:hover { background: var(--soft); }
+.collection-admin .admin-values .value-tabs button[aria-pressed="true"] { border-color: var(--accent); background: var(--soft); color: var(--accent); font-weight: 600; }
+.collection-admin .admin-values .value-tabs button[aria-pressed="true"] span { color: inherit; }
+.collection-admin .admin-values .value-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 14px; font-size: 14px; }
+
+.collection-admin .admin-values .value-table { width: 100%; margin-top: 14px; border-collapse: collapse; font-size: 14px; table-layout: fixed; }
+.collection-admin .admin-values .value-table thead th { width: auto; padding: 5px 12px; background: var(--sunk); color: var(--secondary); font-size: 13px; font-weight: 500; text-align: left; text-transform: none; letter-spacing: 0; white-space: nowrap; }
+.collection-admin .admin-values .value-table thead th:first-child { width: 30%; padding-left: 14px; }
+.collection-admin .admin-values .value-table thead .value-th-amount { width: 124px; text-align: right; }
+.collection-admin .admin-values .value-table thead th:last-child { width: 30%; }
+.collection-admin .admin-values .value-table tbody th,
+.collection-admin .admin-values .value-table td { width: auto; padding: 14px 12px; border-bottom: 1px solid var(--line); background: none; color: var(--ink); font-size: 14px; font-weight: 400; line-height: 1.5; text-align: left; white-space: normal; vertical-align: top; overflow-wrap: anywhere; }
+.collection-admin .admin-values .value-table tbody th { padding-left: 14px; }
+.collection-admin .admin-values .value-title { display: block; font-weight: 600; }
+.collection-admin .admin-values .value-parties { display: block; margin-top: 3px; font-size: 13px; }
+.collection-admin .admin-values .value-meta { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; }
+.collection-admin .admin-values .value-table td.value-amount { font-weight: 600; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.collection-admin .admin-values .value-table tr.is-out td.value-amount { color: var(--muted); text-decoration: line-through; text-decoration-thickness: 1px; }
+.collection-admin .admin-values .value-evidence { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.collection-admin .admin-values .value-evidence strong { font-weight: 600; }
+.collection-admin .admin-values .value-state { font-weight: 600; }
+.collection-admin .admin-values .value-state .value-quiet { font-weight: 400; }
+.collection-admin .admin-values .value-why { margin-top: 4px; font-size: 13px; }
+.collection-admin .admin-values .value-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 8px; }
+.collection-admin .admin-values .value-actions .text-button { font-size: 13px; }
+.collection-admin .admin-values .value-form { display: grid; gap: 10px; margin-top: 10px; padding: 12px 14px; border-radius: 8px; background: var(--sunk); }
+.collection-admin .admin-values .value-form label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; }
+.collection-admin .admin-values .value-form label span { font-weight: 400; color: var(--muted); }
+.collection-admin .admin-values .value-form :is(select, textarea, input) { width: 100%; min-width: 0; padding: 7px 10px; border: 1px solid var(--line2); border-radius: 6px; background: var(--surface); color: var(--ink); font: 400 14px/1.45 var(--body); outline-offset: 2px; }
+.collection-admin .admin-values .value-form textarea { resize: vertical; }
+.collection-admin .admin-values .value-form .value-actions { margin-top: 0; }
+.collection-admin .admin-values .value-table td.value-none { padding: 18px 14px; color: var(--secondary); }
+
+@media (max-width: 900px) {
+  .collection-admin .admin-values .value-table,
+  .collection-admin .admin-values .value-table tbody { display: block; }
+  .collection-admin .admin-values .value-table thead { display: none; }
+  .collection-admin .admin-values .value-table tbody tr { display: grid; gap: 8px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+  .collection-admin .admin-values .value-table tbody th,
+  .collection-admin .admin-values .value-table td { display: block; padding: 0; border: 0; }
+  .collection-admin .admin-values .value-table td.value-amount { text-align: left; font-size: 16px; }
+  .collection-admin .admin-values .value-table td[data-label="Ce spun datele"]::before { content: "Ce spun datele"; display: block; margin-bottom: 2px; color: var(--muted); font-size: 12px; }
+  .collection-admin .admin-values .value-table td.value-none { padding: 14px 0; }
+}
