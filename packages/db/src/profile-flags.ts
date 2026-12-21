@@ -51,6 +51,11 @@
  * profile's own number and sum and in the signals that add up money; the
  * signals about a ceiling or a day keep reading the catalogue. The formula,
  * the families and the thresholds do not change.
+ *
+ * rf-2026.28 (owner decision of 20 December 2026): an offline acquisition
+ * that repeats a contract from a procedure (same institution, firm and
+ * value, at most 30 days apart) is not counted; the contract is. The
+ * formula, the families and the thresholds do not change.
  */
 /**
  * The methodology of the signals and the risk score, stamped on every flag
@@ -58,7 +63,7 @@
  * publication records it; when it differs, the next scheduled run is full
  * (processing.ts), since a daily run keeps the previous risk.
  */
-export const FLAGS_METHODOLOGY_VERSION = 'rf-2026.27';
+export const FLAGS_METHODOLOGY_VERSION = 'rf-2026.28';
 
 /**
  * Buyers reviewed by hand (owner decision S6 of 5 November 2026), by CUI:

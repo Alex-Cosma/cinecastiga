@@ -97,10 +97,15 @@ export default async function Acquisition({ params }: { params: Promise<{ id: st
 
   // Why it stays out of the totals opens from a mark (owner, 17 November 2026: less small print); the fact stays.
   const outWhy = closing != null && closing > 2_000_000 ? "Peste 2 milioane lei, limita de plauzibilitate a site-ului." : closing != null && closing <= 0 ? "Valoare zero." : null;
-  // A notice that repeats a catalogue acquisition: the catalogue's record is the one counted.
-  const repeat = d.repeatOf == null ? null : d.repeatOf === "online"
+  // A notice that repeats a catalogue acquisition: the catalogue's record is the one counted. Likewise one that
+  // repeats a contract from a procedure (owner, 20 December 2026): the contract is the one counted.
+  const repeats = d.repeatOf != null || d.repeatsContract;
+  const repeat = d.repeatOf != null ? d.repeatOf === "online"
     ? <>Nu intră în totaluri <InfoMark title="Motivul" text="SEAP o arată printre anunțurile achizițiilor din catalog; achiziția din catalog e cea numărată." /></>
-    : <>Nu intră în totaluri: repetă <Link href={`/achizitii/${d.repeatOf}`} prefetch={false}>achiziția din catalog</Link>, numărată o dată.</>;
+    : <>Nu intră în totaluri: repetă <Link href={`/achizitii/${d.repeatOf}`} prefetch={false}>achiziția din catalog</Link>, numărată o dată.</>
+    : !d.repeatsContract ? null
+    // The facts, not „repetă” (owner, 21 December 2026): a few of these pairs may be two different purchases.
+    : <>Nu intră în totaluri: aceeași instituție, firmă și valoare ca {d.repeatContractId ? <Link href={`/contracte/${d.repeatContractId}`} prefetch={false}>un contract din procedură</Link> : "un contract din procedură"}, la câteva zile distanță.</>;
   const notes = [
     repeat ?? (!purchase || x.counted || sameParty ? null : outWhy ? <>Nu intră în totaluri <InfoMark title="Motivul" text={outWhy} /></> : "Nu intră în totaluri."),
     x.valueSuspect === true && purchase && "Valoare de verificat: diferă mult de estimare.",
@@ -137,7 +142,7 @@ export default async function Acquisition({ params }: { params: Promise<{ id: st
         // "nu e plată" once on the page, beside the figure (UX audit Z7-08, Z7-09).
         label: purchase ? <>{offline ? "Valoarea atribuită" : "Valoare de închidere"}{d.value != null && <> <span className="record-not-paid">· nu e plată</span></>} <Term tip id="valoare-inregistrata" /></> : "Valoarea ofertei", notes }}
       // A notice that repeats a catalogue acquisition is not an offline one: it is that acquisition's notice.
-      meta={[<span className="record-kind" key="k">{offline && d.repeatOf != null ? "Anunț de atribuire" : "Achiziție directă"}{offline && d.repeatOf == null && <> offline <Term tip id="achizitie-offline" /></>}</span>,
+      meta={[<span className="record-kind" key="k">{offline && repeats ? "Anunț de atribuire" : "Achiziție directă"}{offline && !repeats && <> offline <Term tip id="achizitie-offline" /></>}</span>,
         namedByProducts ? <span key="t">fără titlu în SEAP <Term tip title="Fără titlu în SEAP" text="Titlul lipsește în SEAP; numim achiziția după primele ei produse, cu cuvintele instituției. Categoria CPV e în Datele achiziției." /></span>
           : !d.title && d.cpvName && <span key="t">titlu din categoria CPV <Term tip id="titlu-cpv" /></span>,
         // An accepted offer is the default state (a refused one has its own row); the code is in Sources (Z7-07, Z7-29).

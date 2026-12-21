@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { z } from "zod";
-import { daAwardOnline, directAcquisitions, type DbSql } from "@seap/db";
+import { daAwardOnline, directAcquisitions, withoutNestedLoops, type DbSql } from "@seap/db";
 import type { NormalizeCtx } from "./context.js";
 import { parseCpvString, resolveCpv } from "./cpv.js";
 import { parseVatPrefixedString } from "./foreign.js";
@@ -19,7 +19,8 @@ import { resolveEntity, type EntityNamespace } from "./resolve-entity.js";
  * (`request.isOnline === true`) also records its ids in core.da_award_online: those notices stay out of totals. SEAP
  * answered that filter with no notice for every day asked (2,602 days, 18 December 2026), so those lists are no longer
  * requested; the archived answers are still read, and the repeats of catalogue records are found by
- * linkDaAwardCatalogTwins alone.
+ * linkDaAwardCatalogTwins alone. A notice may also repeat a contract published under its procedure: the marts stage
+ * links those, from the contracts it counts (linkDaAwardContractTwins).
  *
  * The notice carries no award date, no currency and no SEAP ids for the parties: `finalization_date` stays empty
  * (the marts use the publication date and say so), and the parties are resolved by their CUI as the catalogue list's.
@@ -184,6 +185,65 @@ export async function linkDaAwardCatalogTwins(q: DbSql, since: string | null = n
     )
     update core.direct_acquisitions d set catalog_twin_da_id = l.twin
     from linked l where d.id = l.id and d.catalog_twin_da_id is distinct from l.twin
+    returning d.id`;
+  return rows.length;
+}
+
+type Query = DbSql | Parameters<Parameters<DbSql["begin"]>[1]>[0];
+
+/** A notice is compared with contracts from this value up: below it, equal values of one pair are everyday prices. */
+export const DA_CONTRACT_TWIN_MIN_RON = 1000;
+/** A notice and the contract it repeats are published days apart (measured 20 December 2026: 144 of 154 after it). */
+export const DA_CONTRACT_TWIN_DAYS = 30;
+
+/**
+ * Contract twins (owner, 20 December 2026): some institutions publish an award notice of a direct acquisition for a
+ * contract they also published under its procedure (own norms, simplified procedure, negotiation without publication).
+ * A notice whose authority, supplier and value equal a counted contract dated at most 30 days from the notice's
+ * publication is that contract published twice: the contract is counted, the notice is not (countedDa). The value is
+ * the contract's whole value or this winner's share of it, exactly, and at least 1,000 lei; one to one, as for the
+ * catalogue twins (each is the other's nearest in time). On the live data of 20 December 2026: 154 notices, 85.4
+ * million lei (six of them above the plausibility limit, 62 million); the titles of 121 agree word for word and most
+ * of the rest are lots whose contract is titled "Contract furnizare Lot 5". Wider than 30 days the matches are mostly
+ * recurring values of one pair.
+ *
+ * Read from marts.contract_transactions, so it runs in the marts stage right after that table is filled and before
+ * anything counts direct acquisitions; every run matches all notices again and clears a link that no longer holds.
+ * The table was just loaded: its statistics are refreshed and the match runs without nested loops, so both sides
+ * are read once (3 s on the live data). The few hundred pairs are then written by id.
+ */
+export async function linkDaAwardContractTwins(q: Query): Promise<number> {
+  await q`analyze marts.contract_transactions`;
+  const pairs = await withoutNestedLoops(q, () => q<{ id: string; contract_id: string }[]>`
+    with n as (
+      select d.id, d.authority_entity_id a, d.supplier_entity_id s, d.closing_value v,
+        (d.publication_date at time zone 'Europe/Bucharest')::date pd
+      from core.direct_acquisitions d
+      where d.award_notice_id is not null and d.state = 'Publicat' and d.catalog_twin_da_id is null
+        and not exists (select 1 from core.da_award_online o where o.notice_id = d.award_notice_id)
+        and d.closing_value >= ${DA_CONTRACT_TWIN_MIN_RON} and d.supplier_entity_id <> d.authority_entity_id
+    ), pair as (
+      select n.id, c.contract_id,
+        row_number() over (partition by n.id order by abs(n.pd - c.finalization_date::date), c.contract_id) by_notice,
+        row_number() over (partition by c.contract_id order by abs(n.pd - c.finalization_date::date), n.id) by_contract
+      from n join marts.contract_transactions c on c.authority_id = n.a and c.supplier_id = n.s
+        and (c.contract_value_full = n.v or c.closing_value = n.v)
+      where c.finalization_date is not null and abs(n.pd - c.finalization_date::date) <= ${DA_CONTRACT_TWIN_DAYS}
+    )
+    select id::text, contract_id::text from pair where by_notice = 1 and by_contract = 1`);
+  // The links to set, and the links of before that no longer hold (read among the notices, by their partial index).
+  const rows = await q`
+    with best as (
+      select * from jsonb_to_recordset(${JSON.stringify(pairs)}::jsonb) b(id bigint, contract_id bigint)
+    ), target as (
+      select id, contract_id from best
+      union all
+      select d.id, null from core.direct_acquisitions d
+      where d.award_notice_id is not null and d.contract_twin_id is not null
+        and not exists (select 1 from best b where b.id = d.id)
+    )
+    update core.direct_acquisitions d set contract_twin_id = t.contract_id
+    from target t where d.id = t.id and d.contract_twin_id is distinct from t.contract_id
     returning d.id`;
   return rows.length;
 }

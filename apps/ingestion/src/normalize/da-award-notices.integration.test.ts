@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { countedDa, createDb } from '@seap/db';
 import { runNormalize } from './pipeline.js';
-import { linkDaAwardCatalogTwins } from './da-award-notices.js';
+import { linkDaAwardCatalogTwins, linkDaAwardContractTwins } from './da-award-notices.js';
 import { buildTransactionMarts } from './transaction-marts.js';
 
 // Award notices of direct acquisitions (owner, 17 December 2026): a page of SEAP's list becomes one row per notice,
@@ -83,6 +83,44 @@ describe.skipIf(!connection)('da-award-list:v1', () => {
     await q()`update core.direct_acquisitions set closing_value=687 where sicap_da_id=9001`;
     expect(await linkDaAwardCatalogTwins(q())).toBe(1);
     expect(await counted()).toEqual([301, 302, 303, 304]);
+  });
+
+  // Owner, 20 December 2026: a notice that repeats a contract published under its procedure is not counted.
+  it('a notice repeating a counted contract of the same parties and value, days apart, is linked one to one', async () => {
+    await insert('da-award-list:v1', page([item(601, { awardedValue: 5000 }), item(602, { awardedValue: 5000 }), item(603, { awardedValue: 900 }),
+      item(604, { awardedValue: 7000 }), item(605, { awardedValue: 5000, supplier: `RO ${OTHER} Alta Firma SRL` }), item(606, { awardedValue: 8000 })]));
+    await runNormalize(connection!.db, q(), { only: 'da-award-list:v1' });
+    const [ids] = await q()`select (select id from core.entities where cui_canonical=${AUTHORITY}) a, (select id from core.entities where cui_canonical=${SUPPLIER}) s`;
+    const rollback = Error('rollback contract fixture');
+    await expect(q().begin(async (tx) => {
+      await tx`truncate marts.contract_transactions`;
+      // The notices were published on 12 June 2025.
+      await tx`insert into marts.contract_transactions(contract_id,supplier_id,authority_id,closing_value,contract_value_full,n_winners,finalization_date) values
+        (71,${ids!.s},${ids!.a},5000,5000,1,'2025-06-05'),
+        (72,${ids!.s},${ids!.a},900,900,1,'2025-06-05'),
+        (73,${ids!.s},${ids!.a},3500,7000,2,'2025-06-20'),
+        (74,${ids!.s},${ids!.a},5000,5000,1,'2025-04-01'),
+        (75,${ids!.s},${ids!.a},8000,8000,1,null)`;
+      const links = () => tx`select award_notice_id::int id, contract_twin_id::int twin from core.direct_acquisitions where award_notice_id is not null order by 1`;
+      const countedIds = async () => (await tx`select award_notice_id::int id from core.direct_acquisitions da
+        where award_notice_id is not null and ${countedDa(tx)} order by 1`).map((r) => r.id);
+      // 601 and 602 both equal contract 71: one of them is it. 603 is under 1,000 lei. 604 equals the whole value of a
+      // contract with two winners. 605 is another firm's. 606 equals a contract without a date. 74 is 72 days before.
+      expect(await linkDaAwardContractTwins(tx)).toBe(2);
+      expect(await links()).toEqual([{ id: 601, twin: 71 }, { id: 602, twin: null }, { id: 603, twin: null }, { id: 604, twin: 73 },
+        { id: 605, twin: null }, { id: 606, twin: null }]);
+      expect(await countedIds()).toEqual([602, 603, 605, 606]);
+      // Idempotent; and a link that no longer holds is cleared.
+      expect(await linkDaAwardContractTwins(tx)).toBe(0);
+      await tx`update marts.contract_transactions set closing_value=4999, contract_value_full=4999 where contract_id=71`;
+      expect(await linkDaAwardContractTwins(tx)).toBe(1);
+      expect(await countedIds()).toEqual([601, 602, 603, 605, 606]);
+      // A notice that already repeats a catalogue record is not compared with contracts.
+      await tx`update core.direct_acquisitions set catalog_twin_da_id=1 where award_notice_id=604`;
+      expect(await linkDaAwardContractTwins(tx)).toBe(1);
+      expect((await links()).find((r) => r.id === 604)).toEqual({ id: 604, twin: null });
+      throw rollback;
+    })).rejects.toBe(rollback);
   });
 
   it('the transactions mart holds the counted notices, on their publication day, under their negative key', async () => {

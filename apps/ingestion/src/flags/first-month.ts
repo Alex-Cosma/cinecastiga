@@ -42,7 +42,8 @@ export const FIRST_MONTH = {
 
 export interface FirstMonthTables {
   /** As core.direct_acquisitions: sicap_da_id, authority_entity_id, supplier_entity_id, state, closing_value,
-   *  publication_date, finalization_date, cpv_code, acquisition_type, award_notice_id, catalog_twin_da_id. */
+   *  publication_date, finalization_date, cpv_code, acquisition_type, award_notice_id, catalog_twin_da_id,
+   *  contract_twin_id (what countedDa reads). */
   acquisitions?: Fragment;
   /** Supplier profiles with their registration day: (entity_id, registered_on). */
   registrations?: Fragment;

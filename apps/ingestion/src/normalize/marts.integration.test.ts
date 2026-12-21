@@ -1291,7 +1291,8 @@ describe('approved publication identity in actual statistical builders',()=>{
 describe("risk score rules and profile score (rf-2026.20)", () => {
   // rf-2026.27 (owner, 20 December 2026): an offline acquisition (an award notice) counts in the profile and in the
   // rules that add up money, in the year its notice was published; the rules about a ceiling or a day keep reading
-  // the catalogue alone, and a notice that repeats a catalogue record counts nowhere.
+  // the catalogue alone, and a notice that repeats a catalogue record counts nowhere. Nor does one that repeats a
+  // contract from a procedure (rf-2026.28).
   it("reads the offline acquisitions in the profile and the money rules, not in the ceiling rules (rf-2026.27)", async () => {
     const prefix = `offline_rules_fixture_${process.pid}_${Date.now()}`;
     const rollback = Error("rollback offline rules fixture");
@@ -1309,7 +1310,7 @@ describe("risk score rules and profile score (rf-2026.20)", () => {
         await q`insert into core.risk_thresholds (key,valid_from,valid_to,value_num,note)
           values (${threshold.key},${threshold.validFrom + "T00:00:00Z"},${threshold.validTo ? threshold.validTo + "T00:00:00Z" : null},${threshold.valueNum},'fixture')`;
       }
-      for (const [id, name] of [[1, "Primaria Comunei Alfa"], [10, "Furnizor 10 SRL"], [11, "Furnizor 11 SRL"], [12, "Furnizor 12 SRL"]] as [number, string][])
+      for (const [id, name] of [[1, "Primaria Comunei Alfa"], [10, "Furnizor 10 SRL"], [11, "Furnizor 11 SRL"], [12, "Furnizor 12 SRL"], [13, "Furnizor 13 SRL"]] as [number, string][])
         await q`insert into core.entities (id,name_display,name_normalized) values (${id},${name},${name.toLowerCase()})`;
       const goods = "30190000-7";
       // The catalogue: two offers of the pair (1, 10) in 2024, under the three a repeated purchase needs; three of
@@ -1331,7 +1332,20 @@ describe("risk score rules and profile score (rf-2026.20)", () => {
         (10,-100000010,1,12,'Publicat',50000,null,'2024-02-10T09:00:00Z',100000010,null),
         (11,-100000011,1,12,'Publicat',50000,null,'2024-03-10T09:00:00Z',100000011,null),
         (12,-100000012,1,12,'Publicat',50000,null,'2024-04-10T09:00:00Z',100000012,null)`;
+      // rf-2026.28 (owner, 20 December 2026): firm 13 has a contract from a procedure, and two offline notices of
+      // exactly its value: 13, four days after the contract, is the contract published twice and counts nowhere;
+      // 14, weeks later, is one notice too many for one contract and counts.
+      await q`insert into core.awards (id,ca_notice_id,authority_entity_id) values (1,5000,1)`;
+      await q`insert into core.contracts (id,ca_notice_id,contract_date,contract_value,currency,title) values (500,5000,'2024-06-01T09:00:00Z',80000,'RON','Contract furnizare')`;
+      await q`insert into core.contract_winners (contract_id,entity_id) values (500,13)`;
+      await q`insert into core.direct_acquisitions (id,sicap_da_id,authority_entity_id,supplier_entity_id,state,closing_value,cpv_code,publication_date,award_notice_id) values
+        (13,-100000013,1,13,'Publicat',80000,null,'2024-06-05T09:00:00Z',100000013),
+        (14,-100000014,1,13,'Publicat',80000,null,'2024-06-25T09:00:00Z',100000014)`;
       await runMarts(q);
+      expect((await q`select id::int id, contract_twin_id::int twin from core.direct_acquisitions where award_notice_id is not null and contract_twin_id is not null`)
+        .map(r => [r["id"], r["twin"]])).toEqual([[13, 500]]);
+      expect((await q`select role, n_das::int n, n_contracts::int c, total_ron_split::float8 v from marts.entity_profile where entity_id = 13`)
+        .map(r => [r["role"], r["n"], r["c"], r["v"]])).toEqual([["supplier", 1, 1, 160000]]);
       await runFlags(q);
       // The rules about a ceiling or a day read the catalogue alone: no repeated purchase from two offers, no price
       // just under the ceiling, nothing above it, no December.
@@ -1348,7 +1362,7 @@ describe("risk score rules and profile score (rf-2026.20)", () => {
       expect((await validateBatch1Snapshot(q, { fullProfiles: true, allAnnual: true })).find(c => c.check === "annual_signal_source_membership")).toMatchObject({ passed: true });
       // The profile: every catalogue offer and every offline acquisition that is not a repeat.
       expect((await q`select entity_id::int e, role, n_das::int n, total_ron::float8 v from marts.entity_flags order by 1, 2`).map(r => [r["e"], r["role"], r["n"], r["v"]]))
-        .toEqual([[1, "authority", 11, 1235000], [10, "supplier", 3, 300000], [11, "supplier", 2, 665000], [12, "supplier", 6, 270000]]);
+        .toEqual([[1, "authority", 12, 1315000], [10, "supplier", 3, 300000], [11, "supplier", 2, 665000], [12, "supplier", 6, 270000], [13, "supplier", 1, 80000]]);
       throw rollback;
     })).rejects.toBe(rollback);
     expect(await sql`select nspname from pg_namespace where nspname like ${`${prefix}_%`}`).toHaveLength(0);

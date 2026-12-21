@@ -12,7 +12,7 @@ const thresholds = (q: DbSql) => q`select * from jsonb_to_recordset(${JSON.strin
 })))}::jsonb) as r(key text, valid_from timestamptz, valid_to timestamptz, value_num numeric)`;
 
 /** `notice`: an offline acquisition (an award notice; no finalization, state „Publicat”); `twin`: the catalogue record it repeats. */
-interface Award { supplier: number; authority: number; value: number; published: string | null; finalized?: string; cpv?: string; state?: string; notice?: number; twin?: number }
+interface Award { supplier: number; authority: number; value: number; published: string | null; finalized?: string; cpv?: string; state?: string; notice?: number; twin?: number; contract?: number }
 
 async function cases(q: DbSql, fixture: {
   firms: [id: number, registered: string | null][];
@@ -25,13 +25,13 @@ async function cases(q: DbSql, fixture: {
   const acquisitions = fixture.awards.map((a, i) => ({
     sicap_da_id: 9000 + i, authority_entity_id: a.authority, supplier_entity_id: a.supplier, state: a.state ?? (a.notice ? "Publicat" : "Oferta acceptata"),
     closing_value: a.value, publication_date: a.published, finalization_date: a.notice ? null : a.finalized ?? a.published, cpv_code: a.cpv ?? "79400000-8", acquisition_type: null,
-    award_notice_id: a.notice ?? null, catalog_twin_da_id: a.twin ?? null,
+    award_notice_id: a.notice ?? null, catalog_twin_da_id: a.twin ?? null, contract_twin_id: a.contract ?? null,
   }));
   const rows = await q`
     with acquisitions as (select * from jsonb_to_recordset(${JSON.stringify(acquisitions)}::jsonb) as r(
       sicap_da_id bigint, authority_entity_id bigint, supplier_entity_id bigint, state text, closing_value numeric,
       publication_date timestamptz, finalization_date timestamptz, cpv_code text, acquisition_type text,
-      award_notice_id bigint, catalog_twin_da_id bigint)),
+      award_notice_id bigint, catalog_twin_da_id bigint, contract_twin_id bigint)),
     registrations as (select * from jsonb_to_recordset(${JSON.stringify(fixture.firms.map(([entity_id, registered_on]) => ({ entity_id, registered_on })))}::jsonb)
       as r(entity_id bigint, registered_on date)),
     representatives as (select * from jsonb_to_recordset(${JSON.stringify((fixture.representatives ?? []).map(([person_key, sid, firms]) => ({ person_key, sid, firms })))}::jsonb)
@@ -51,10 +51,10 @@ async function cases(q: DbSql, fixture: {
 const read = <T>(work: (q: DbSql) => Promise<T>) => sql.begin("read only", (tx) => work(tx as unknown as DbSql));
 
 describe("contracte în prima lună de la înființare (rf-2026.24, read-only fixtures)", () => {
-  it("counts an offline acquisition on the day its notice was published, and never a notice that repeats a catalogue record (rf-2026.27)", async () => {
+  it("counts an offline acquisition on the day its notice was published, and never a notice that repeats a catalogue record (rf-2026.27) or a contract (rf-2026.28)", async () => {
     await read(async (q) => {
       const rows = await cases(q, {
-        firms: [[20, "2024-03-01"], [21, "2024-03-01"]],
+        firms: [[20, "2024-03-01"], [21, "2024-03-01"], [22, "2024-03-01"]],
         buyers: [1],
         awards: [
           // 20: a catalogue offer and an offline acquisition together reach the sum.
@@ -63,6 +63,8 @@ describe("contracte în prima lună de la înființare (rf-2026.24, read-only fi
           // 21: the notice repeats the catalogue record, so the 60,000 lei count once.
           { supplier: 21, authority: 1, value: 60_000, published: "2024-03-05T09:00:00Z" },
           { supplier: 21, authority: 1, value: 60_000, published: "2024-03-12T09:00:00Z", notice: 100000002, twin: 9002 },
+          // 22: the notice alone would reach the sum, but it repeats a contract from a procedure: not a direct acquisition.
+          { supplier: 22, authority: 1, value: 120_000, published: "2024-03-10T09:00:00Z", notice: 100000003, contract: 77 },
         ],
       });
       expect(rows.map((r) => [r.side, r.subject, r.partner, r.period])).toEqual([["authority", 1, 20, "2024"], ["supplier", 20, 1, "2024"]]);

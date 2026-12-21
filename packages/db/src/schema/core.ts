@@ -394,6 +394,9 @@ export const directAcquisitions = coreSchema.table(
     /** Award notices only: sicap_da_id of an accepted catalogue record of the same authority, supplier and value
      * finished between 60 days before and 5 days after the notice; such a notice stays out of totals. */
     catalogTwinDaId: bigint("catalog_twin_da_id", { mode: "bigint" }),
+    /** Award notices only: core.contracts.id of a counted contract of the same authority, supplier and value dated at
+     * most 30 days from the notice (migration 0131); such a notice stays out of totals. */
+    contractTwinId: bigint("contract_twin_id", { mode: "bigint" }),
   },
   (t) => [
     uniqueIndex("direct_acquisitions_sicap_da_id_uq").on(t.sicapDaId),

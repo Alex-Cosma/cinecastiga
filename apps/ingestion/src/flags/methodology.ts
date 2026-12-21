@@ -68,6 +68,14 @@ import { FLAGS_METHODOLOGY_VERSION } from "@seap/db";
 //   that morning and never published, also read the offline acquisitions in the ceiling rules; a sample of the notices
 //   showed that many are not new purchases (call-offs, addenda, rents, monthly fees of a contract, energy bought on the
 //   exchange), so those rules stay on the catalogue until such notices can be told apart.
+// rf-2026.28: an offline acquisition that repeats a contract from a procedure (owner, 20 December 2026). An award
+//   notice with the institution, the firm and exactly the value (at least 1,000 lei) of a counted contract dated at
+//   most 30 days from its publication is that contract published twice: it leaves the totals, the profiles and the
+//   rules that add up money (countedDa reads contract_twin_id, set in the marts stage by linkDaAwardContractTwins);
+//   the contract stays. Live data of 20 December 2026: 154 notices, 85.4 million lei, of which 148 notices and 23.4
+//   million lei were within the plausibility limit and so in the totals. No threshold, formula or family changes.
+//   Not done, measured the same day: notices whose value differs from a catalogue record's by VAT or by under one
+//   leu. Of 3,018 such pairs, the titles of 1,044 agree; most of the rest are different purchases of one pair.
 // The version itself lives in @seap/db, where the nightly scheduler reads it.
 export const METHODOLOGY_VERSION = FLAGS_METHODOLOGY_VERSION;
 

@@ -2,6 +2,7 @@ import { countedDa, daActivityDate, calloffCeilingScale, scaledCalloffValue, wit
 import { buildContractsOutsideTotals, contractRonValue, canonicalContract, assertContractIdentityQuality, assertContractExclusionsQuality, CONTRACT_VALUE_CAP_RON, buildContractValueReview, buildNoticeFrameworks, contractValueAdmitted, contractValueHeld, winnerIsSupplier, ensureTransactionMartIndexes, SEAT_ABROAD_LABEL, SEAT_UNKNOWN_LABEL } from "@seap/db";
 import type { DbSql, SnapshotHashCache } from "@seap/db";
 import { applyFirmRegistry, type FirmRegistryReport } from "./firm-registry.js";
+import { linkDaAwardContractTwins } from "./da-award-notices.js";
 
 /**
  * Rebuild display marts atomically from the same procurement population used by
@@ -210,6 +211,10 @@ export async function runMarts(
       left join core.ted_notices tn on tn.id = tlr.ted_notice_id
     `;
     await insertContracts(false);
+    // An offline acquisition that repeats one of these contracts (owner, 20 December 2026): the contract is the one
+    // counted. Linked here, before anything below counts direct acquisitions (countedDa reads the link).
+    const contractTwins = await linkDaAwardContractTwins(q);
+    log(`marts award notices whose contract twin link changed: ${contractTwins}`);
     const heldRows = (await insertContracts(true)).count;
     log(`marts contract_transactions_held: ${heldRows} rows of contracts held out of the totals`);
     // Frameworks and publications under review (owner, 6 December 2026): listed on the entity pages, in no total.

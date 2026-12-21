@@ -24,6 +24,10 @@ export interface AcquisitionDetail {
   /** An award notice kept out of the totals because it repeats a catalogue acquisition: the catalogue record's id, or
    * "online" when SEAP lists the notice among the catalogue's own. Null otherwise. */
   repeatOf: string | null;
+  /** An award notice kept out of the totals because it repeats a contract from a procedure (owner, 20 December 2026,
+   * migration 0131), with the contract's page key when it has one. */
+  repeatsContract: boolean;
+  repeatContractId: string | null;
 }
 
 /** A direct acquisition's page key: a catalogue record's SEAP id, or an award notice's id negated (migration 0128). */
@@ -48,7 +52,9 @@ export async function getAcquisitionDetail(id: string, database?: DbSql): Promis
       d.award_notice_id::text "awardNoticeId",
       case when d.award_notice_id is null then null
         when exists (select 1 from core.da_award_online o where o.notice_id = d.award_notice_id) then 'online'
-        else d.catalog_twin_da_id::text end "repeatOf"
+        else d.catalog_twin_da_id::text end "repeatOf",
+      d.contract_twin_id is not null "repeatsContract",
+      (select k.ca_notice_contract_id::text from core.contracts k where k.id = d.contract_twin_id) "repeatContractId"
     from core.direct_acquisitions d
     -- A notice's raw document is a whole page of the list: its title is the notice's object.
     left join raw.raw_documents r on r.id = d.raw_id and d.award_notice_id is null
