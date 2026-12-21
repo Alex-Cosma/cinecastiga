@@ -939,6 +939,13 @@
       "when": 1797850800000,
       "tag": "0133_da_value_proposals",
       "breakpoints": true
+    },
+    {
+      "idx": 134,
+      "version": "7",
+      "when": 1797854400000,
+      "tag": "0134_da_outside_totals",
+      "breakpoints": true
     }
   ]
 }

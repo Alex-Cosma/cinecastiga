@@ -572,33 +572,24 @@ html[data-sume="ajustat"] .ent-years-bar.is-dual>i{height:var(--hr,var(--hn))}
    site's amber, never the signals' colours. */
 .ent-tx .package-tag{margin-top:3px}
 
-/* „În afara totalurilor” (owner, 6 December 2026): a list of its own under the counted one. Sunk and dashed so it does
-   not read as part of the totals above; the tag for a publication SEAP names in two ways wears the site's amber, a
-   framework's is quiet. On a phone each row is a card: date and value on the first line, then what, then the source. */
-.ent-outside{padding:18px 20px;border:1px dashed var(--line2,var(--line));border-radius:10px;background:var(--sunk)}
-.ent-outside>h2{margin-top:0}
-.ent-out td{vertical-align:top}
-.ent-out .col-date{width:11ch}
-.ent-out .col-links{width:9ch}
-.ent-out td.c-what{white-space:normal;min-width:0}
-.ent-out .out-head{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
-.ent-out .out-title{font-weight:600;overflow-wrap:anywhere}
-.ent-out .out-sub{display:block;margin-top:2px;font:12.5px/1.45 var(--body);color:var(--muted);white-space:normal}
-.ent-out td.num .out-sub{text-align:right}
-.ent-out .out-tag{display:inline-flex;align-items:center;padding:1px 7px;border:0;border-radius:6px;background:var(--paper,var(--bg));color:var(--ink2);font:600 12px/1.4 var(--body);white-space:nowrap;cursor:help}
+/* „În afara totalurilor” (owner, 21 December 2026): the records table's own model (.ent-tx above: the same header,
+   funnels, rows and phone cards), with the reason in a column of its own. The tag of a value or a type in doubt wears
+   the site's amber; a fact (a ceiling, a repeat, no value) is quiet. The link under a tag leads to the record the
+   reason points at. */
+.ent-out th.col-why{width:204px}
+.ent-out td.c-why{white-space:normal;overflow:visible;text-overflow:clip}
+.ent-out .out-tag{display:inline-block;max-width:100%;padding:1px 7px;border:0;border-radius:6px;background:var(--sunk);color:var(--ink2);font:600 12px/1.45 var(--body);white-space:normal;text-align:left;cursor:help}
 .ent-out .out-tag.is-doubt{background:var(--amber-soft);color:var(--amber-ink)}
-.ent-out td.c-links{white-space:normal}
-.ent-out td.c-links .tx-seap{display:block;margin-top:2px;font-size:12px;color:var(--muted)}
+.ent-out .out-ref{display:block;width:fit-content;margin-top:3px;font-size:12px}
+@media (max-width:1000px){
+  /* On a card the reason sits beside the date, where the records table has the record's type. */
+  .ent-out td.c-why{grid-column:2;grid-row:1;justify-self:start;align-self:center;display:flex;flex-wrap:wrap;align-items:center;gap:2px 12px}
+  .ent-out .out-ref{margin:0;font-size:13px}
+}
 @media (max-width:700px){
-  .ent-outside{padding:14px 12px}
-  .ent-out thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-  .ent-out tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:10px 0;border-bottom:1px solid var(--line)}
-  .ent-out tbody tr:last-child{border-bottom:0}
-  .ent-out tbody td{display:block;padding:0;border:0}
-  .ent-out td.c-date{grid-column:1;grid-row:1;color:var(--muted);font-size:13px}
-  .ent-out td.c-val{grid-column:2;grid-row:1;font-weight:600}
-  .ent-out td.c-what{grid-column:1/-1}
-  .ent-out td.c-links{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:0 14px;font-size:13px}
-  .ent-out td.c-links a{display:inline-flex;align-items:center;min-height:44px;margin:-8px 0}
-  .ent-out td.c-links .tx-seap{display:inline-flex;margin:-8px 0}
+  /* On a phone the first line is the date and the value; the reason has the line under it, whole, then the rest. */
+  .ent-out td.c-why{grid-column:1/-1;grid-row:2}
+  .ent-out td.c-party{grid-row:3}
+  .ent-out .out-tag{font-size:12.5px}
+  .ent-out .out-ref{display:inline-flex;align-items:center;min-height:32px;margin:0}
 }

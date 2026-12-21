@@ -24,6 +24,7 @@ export * from './data-repairs.js';
 export * from './contract-identity.js';
 export * from './contract-value-review.js';
 export * from './da-value-review.js';
+export * from './da-outside.js';
 export * from './contract-notice-frameworks.js';
 export * from './entity-packages.js';
 export * from './contracts-outside.js';

@@ -68,6 +68,7 @@ import EntityBrief, { SummaryNotes } from "./EntityBrief";
 import { composeEntitySummary } from "@/lib/entity-summary";
 import { getEntityPackages } from "@/lib/entity-packages";
 import { getEntityOutside } from "@/lib/entity-outside";
+import { OUTSIDE_PAGE_PARAM, outsideColumns } from "@/lib/entity-outside-columns";
 import OutsideTable from "./OutsideTable";
 import ExportButton from "./ExportButton";
 import { countWords } from "@/lib/ask/answer-text";
@@ -128,12 +129,12 @@ export async function generateMetadata({
 }
 
 /**
- * An entity's records in a role, as its tabs and its ledger count them (owner, 15 December 2026): an institution's
- * contract once, whatever the number of its winners; a firm's row is a contract. `listed` adds the contracts the
- * records table lists, marked, although the totals leave them out, so a tab's number is the table's.
+ * An entity's records in a role, as its tabs, its ledger and its records table count them (owner, 15 December 2026): an
+ * institution's contract once, whatever the number of its winners; a firm's row is a contract. What no total counts is
+ * not among them: it has its own list, „În afara totalurilor” (owner, 21 December 2026).
  */
-function recordCount(c: EntityActivity, role: Role, listed = false): number {
-  return c.nDa + (role === "authority" ? c.nContracts : c.nCt) + (listed ? c.nHeld : 0);
+function recordCount(c: EntityActivity, role: Role): number {
+  return c.nDa + (role === "authority" ? c.nContracts : c.nCt);
 }
 
 /** The direct acquisitions' share of the money, one decimal under 10% ("0,4%"), whole above ("35%"). */
@@ -191,6 +192,9 @@ export default async function EntityPage({
   const txFilters = readFilters(txColumns(role === "authority"), (key) => sp[key]);
   // The records table's page from the address (UX audit Z5-29).
   const txPage = /^[1-9]\d{0,5}$/.test(sp["p"] ?? "") ? Number(sp["p"]) : 1;
+  // The same for the list outside the totals, whose parameters have their own names (lib/entity-outside-columns.ts).
+  const outsideFilters = readFilters(outsideColumns(role === "authority"), (key) => sp[key]);
+  const outsidePage = /^[1-9]\d{0,5}$/.test(sp[OUTSIDE_PAGE_PARAM] ?? "") ? Number(sp[OUTSIDE_PAGE_PARAM]) : 1;
 
   const cui = flagRows.find((r) => r.cui)?.cui ?? null;
   const correctionAt = getCorrectionAnchor(id, cui).catch(() => null);
@@ -229,8 +233,8 @@ export default async function EntityPage({
       role === "supplier" ? getEntityRegistered(id).catch(() => null) : null,
       // Goods written in SEAP as packages (owner, 3 December 2026); the page stands without the line.
       getEntityPackages(id, role).catch(() => null),
-      // Frameworks and publications SEAP names in two ways (owner, 6 December 2026); the page stands without the list.
-      getEntityOutside(id, role).catch((e: unknown) => { console.error("entity-outside first page", { id, role }, e); return null; }),
+      // What no total counts, each row with its reason (owner, 6 and 21 December 2026); the page stands without the list.
+      getEntityOutside(id, role, { filters: outsideFilters, page: outsidePage }).catch((e: unknown) => { console.error("entity-outside first page", { id, role }, e); return null; }),
       // The domains and page 1 of the partners at the base year's prices (lib/sum-mode.ts): ranked by the adjusted
       // value, in the page beside the nominal ones. The page stands without them.
       getEntitySubjects(id, role, 3, undefined, true).catch(() => null),
@@ -327,8 +331,6 @@ export default async function EntityPage({
   // What each analysis shows, on hover, focus or a long press; with few records Radiografie and Legături are quieter and
   // say so, never hidden (UX audit Z5-21, 16 November 2026).
   const nRecords = recordCount(txCounts, role);
-  // The records the table lists: the tabs' number.
-  const nListed = recordCount(txCounts, role, true);
   const fewRecords = nRecords < 10;
   const few = fewRecords ? ` Puține date: ${countWords(nRecords, "înregistrare", "înregistrări")}.` : "";
   const views: { href: string; label: string; icon: AnalysisKey; note?: string; noteWords?: string; band?: string; hint: string; thin?: boolean }[] = [
@@ -400,9 +402,9 @@ export default async function EntityPage({
                 return (
                   <Link key={r} href={q(base, { rol: r === "supplier" ? "furnizor" : "autoritate", p: undefined })}
                     aria-current={r === role ? "page" : undefined}
-                    title={counts ? `${ROLE_LABEL[r]}: ${countWords(recordCount(counts, r, true), "înregistrare", "înregistrări")}` : ROLE_LABEL[r]}>
+                    title={counts ? `${ROLE_LABEL[r]}: ${countWords(recordCount(counts, r), "înregistrare", "înregistrări")}` : ROLE_LABEL[r]}>
                     <span>{r === "authority" ? "Cumpără · autoritate" : "Vinde · furnizor"}</span>
-                    {counts && <span className="n">{formatInt(recordCount(counts, r, true))}</span>}
+                    {counts && <span className="n">{formatInt(recordCount(counts, r))}</span>}
                   </Link>
                 );
               })}
@@ -523,7 +525,7 @@ export default async function EntityPage({
           // Then the partners and the acquisitions (owner, 4 November 2026); the signals are their own page, "Semnale →"
           // among the analyses, and the score's parts are in the top (owner, 6 November 2026).
           ...(partnersRepeatTable ? [] : [{ id: "parteneri", label: isAuth ? "Furnizori" : "Autorități" }]),
-          { id: "achizitii", label: "Achiziții", count: formatInt(nListed), countWords: countWords(nListed, "înregistrare", "înregistrări") },
+          { id: "achizitii", label: "Achiziții", count: formatInt(nRecords), countWords: countWords(nRecords, "înregistrare", "înregistrări") },
           ...(reps.length === 0 && holderTwin ? [{ id: "conducere", label: "Titular" }] : []),
           ...views,
         ]}
@@ -769,17 +771,26 @@ export default async function EntityPage({
           first={txFirst}
           initialPage={txPage}
           askHref={entityTxSearchUrl(id, cleanName(row.name), role, "all")}
-          count={nListed}
+          count={nRecords}
         />
       </section>
 
-      {/* What the totals leave out and no list showed (owner, 6 December 2026, after a visitor looked for an award
-          notice in a firm's list): framework agreements, which are ceilings, and publications SEAP names in two ways.
-          A list of its own under the counted one; absent when there is nothing to list. */}
-      {outside && outside.total > 0 && (
+      {/* What the totals leave out (owner, 6 December 2026, after a visitor looked for an award notice in a firm's
+          list; 21 December 2026: one table for all of it, in the records table's model, the reason in its own column):
+          framework agreements, publications SEAP names in two ways, contracts whose value is held as a probable mistake
+          and the direct acquisitions no total counts. Absent when the entity has nothing outside the totals. */}
+      {outside && outside.all > 0 && (
         <section className="section ent-outside" id="in-afara-totalurilor">
           <h2 className="ent-tip">În afara totalurilor <Term tip id="in-afara-totalurilor" /></h2>
-          <OutsideTable key={`${id}:${rolParam}`} entityId={id} role={rolParam as "furnizor" | "autoritate"} isAuth={isAuth} initial={outside} />
+          <OutsideTable
+            key={`${id}:${rolParam}:${writeFilters(outsideColumns(isAuth), "", outsideFilters)}`}
+            entityId={id}
+            role={rolParam as "furnizor" | "autoritate"}
+            isAuth={isAuth}
+            initial={outsideFilters}
+            first={outside}
+            initialPage={outsidePage}
+          />
         </section>
       )}
 
@@ -816,8 +827,8 @@ export default async function EntityPage({
           </>}
           {isAuth && subjects.nConsortium > 0 && <span className="ent-how-n">{roCount(subjects.nConsortium, "Un contract are", "contracte au")} mai mulți câștigători: totalul instituției {subjects.nConsortium === 1 ? "îl" : "le"} numără o dată; între firme, valoarea e împărțită egal, ca estimare.</span>}
           <span className="ent-how-n">Înregistrări datate: {txCounts.dateFrom ? formatCalendarDate(txCounts.dateFrom) : "dată necunoscută"} — {txCounts.dateTo ? formatCalendarDate(txCounts.dateTo) : "dată necunoscută"}.</span>
-          {txCounts.excludedDa > 0 && <span className="ent-how-n">{txCounts.excludedDa === 1 ? "O achiziție directă cu valoare nulă, nepozitivă sau peste plafon este separată" : `${countWords(txCounts.excludedDa, "", "achiziții directe")} cu valori nule, nepozitive sau peste plafon sunt separate`} de total.</span>}
-          {aboveCap.count > 0 && <span className="ent-how-n">Contractele cu valoare probabil greșită nu intră în totaluri și nici în lista partenerilor; în tabelul de mai sus sunt marcate.</span>}
+          {/* One line for everything the totals leave out (owner, 21 December 2026): the list says why, row by row. */}
+          {outside && outside.all > 0 && <span className="ent-how-n">Ce nu intră în totaluri e listat la <a href="#in-afara-totalurilor">„În afara totalurilor”</a>, cu motivul pe fiecare rând.</span>}
           {cuiUncorroborated && <span className="ent-how-n">{registryCollision
             ? <>Numărul {cui} apare în SEAP la această firmă, dar ONRC îl înregistrează la o altă firmă. Am verificat manual diferența. Nu afișăm pentru el reprezentanți ONRC, date din bilanț sau semnale bazate pe bilanț.</>
             : <>Numărul {cui} trece cifra de control a unui CUI românesc, dar sursa indică o firmă străină, iar ONRC nu înregistrează acest număr sub un nume asemănător. Poate fi un cod fiscal străin. Nu afișăm pentru el reprezentanți ONRC, date din bilanț sau semnale bazate pe bilanț.</>}</span>}

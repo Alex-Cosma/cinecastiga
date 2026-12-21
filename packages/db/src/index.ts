@@ -29,6 +29,7 @@ export * from "./contract-money-quality.js";
 export * from "./contract-identity.js";
 export * from "./contract-value-review.js";
 export * from "./da-value-review.js";
+export * from "./da-outside.js";
 export * from "./contract-reporting.js";
 export * from "./calloff-ceiling.js";
 export * from "./contract-dates.js";

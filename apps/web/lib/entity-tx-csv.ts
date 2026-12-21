@@ -24,8 +24,9 @@ export const ENTITY_CSV_MAX = 20_000;
  * firm's file holds the firm's contracts at their whole value, so its sum is what the firm won alone or with other
  * winners. Values are as recorded, never adjusted for inflation.
  *
- * The last column (owner, 26 November 2026): „eroare_probabila” on a contract held out of the totals by the value
- * review, so that a sum over the file can leave it out as the site's totals do; empty on every other row.
+ * „in_afara_totalurilor” (owner, 26 November 2026) said „eroare_probabila” on a contract held out of the totals by the
+ * value review. Since 21 December 2026 such a contract is not a row of the records table (it is listed under it, in
+ * „În afara totalurilor”), so the column stays for the file's shape and is empty: every row of the file is counted.
  * After it (owner, 3 December 2026): „da” on a direct purchase of goods written as packages, without products or prices.
  * „tip” (owner, 17 December 2026): „achizitie_directa_offline” for a direct acquisition made outside the catalogue, known
  * from its award notice; its „data” is the notice's publication day.

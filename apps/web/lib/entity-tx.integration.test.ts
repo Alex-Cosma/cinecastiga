@@ -5,8 +5,8 @@ import type { FilterState } from "./table-filters/types";
 
 /*
  * The entity table's column filters on real PostgreSQL (owner decision of 4 November 2026): every filter kind on the
- * rows, every funnel's counts under the other filters, the names looked up for the shown options only, and the
- * excluded direct acquisitions read only when the type funnel chooses them. Fictive rows on a dedicated seap_test_*
+ * rows, every funnel's counts under the other filters and the names looked up for the shown options only. A direct
+ * acquisition no total counts is not a row of this table (owner, 21 December 2026). Fictive rows on a dedicated seap_test_*
  * database, removed afterwards.
  */
 
@@ -63,16 +63,17 @@ describe.skipIf(!url)("entity table column filters (isolated PostgreSQL)", () =>
     expect(await total({ semnale: { kind: "options", values: ["fara"] } })).toBe(2);
   });
 
-  it("reads the excluded direct acquisitions only when chosen", async () => {
-    const { rows, total: n } = await getEntityTransactions(A, "authority", { filters: { tip: { kind: "options", values: ["excluse"] } }, pageSize: 10 });
-    expect(n).toBe(1);
-    expect(rows[0]).toMatchObject({ sicapDaId: "992271004", src: "da" });
+  it("leaves out the direct acquisition without a value, whatever the type", async () => {
+    const { rows } = await getEntityTransactions(A, "authority", { filters: {}, pageSize: 10 });
+    expect(rows.map((r) => r.sicapDaId)).not.toContain("992271004");
+    expect(await total({ tip: { kind: "options", values: ["directe"] } })).toBe(3);
+    expect(await total({ tip: { kind: "options", values: ["excluse"] } })).toBe(0);
   });
 
   it("counts each funnel under the other filters, its own left out", async () => {
     expect(await getEntityTxFacet(A, "authority", "tip", {})).toEqual({
       kind: "options", more: false,
-      options: [{ value: "directe", label: "achiziții directe", n: 3 }, { value: "contracte", label: "contracte", n: 1 }, { value: "excluse", label: "excluse din total", n: 1 }],
+      options: [{ value: "directe", label: "achiziții directe", n: 3 }, { value: "contracte", label: "contracte", n: 1 }],
     });
     const partners = await getEntityTxFacet(A, "authority", "partener", years("2022"));
     expect(partners).toEqual({ kind: "pick", more: false, options: [{ value: BETA, label: "Beta Topografie SRL", n: 2 }] });

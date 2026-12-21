@@ -6,13 +6,14 @@ import type { ColumnDef, FilterValue, TableColumns } from "./table-filters/types
  * The filterable columns of the entity page's records table (owner decision of 4 November 2026: a funnel per column,
  * the old bar above the table gone). Shared by the page, the table and the API; the SQL lives in entity-tx.ts.
  *
- * The record's type is an options column whose values are the table's channels: direct acquisitions, contracts and the
- * direct acquisitions outside the total, which appear only when chosen (they used to be the „Arată excluse” box).
+ * The record's type is an options column whose values are the table's channels: direct acquisitions and contracts.
+ * What no total counts is not a type of this table (owner, 21 December 2026): it is listed under it, in „În afara
+ * totalurilor”, with its reason (lib/entity-outside-columns.ts).
  * The signals column offers what the Semnale column shows: the signals marked on direct acquisitions, a single bidder
  * on a contract, and no signal at all.
  */
 
-export const TX_TYPES = { directe: "achiziții directe", contracte: "contracte", excluse: "excluse din total" } as const;
+export const TX_TYPES = { directe: "achiziții directe", contracte: "contracte" } as const;
 export type TxType = keyof typeof TX_TYPES;
 
 /** A contract with one reported offer; and a row with no lead in its Semnale column. */
@@ -54,9 +55,12 @@ const SIGNAL_CODE = new RegExp(`^(${Object.keys(SIGNAL_LABELS).join("|")})$`);
 
 const LEGACY_CHANNEL: Readonly<Record<string, TxType>> = { directe: "directe", contracte: "contracte" };
 
-/** The table's type filter from the addresses before 4 November 2026 (?canal=directe|contracte, ?excluse=1). */
+/**
+ * The table's type filter from the addresses before 4 November 2026 (?canal=directe|contracte). „?excluse=1” and
+ * „?tip=excluse” showed the direct acquisitions outside the total, which now have their own list under the table: the
+ * parameter is dropped and the table opens unfiltered.
+ */
 function legacyType(get: (key: string) => string | null): FilterValue | null {
-  if (get("excluse") === "1") return { kind: "options", values: ["excluse"] };
   const channel = LEGACY_CHANNEL[get("canal") ?? ""];
   return channel ? { kind: "options", values: [channel] } : null;
 }
@@ -67,7 +71,7 @@ function columns(isAuth: boolean): TableColumns {
     : { key: "partener", kind: "pick", label: "Autoritate", chip: "autoritate", param: "autoritate", valuePattern: /^\d{1,16}$/ };
   return [
     { key: "data", kind: "dates", label: "Data", chip: "", param: "an" },
-    { key: "tip", kind: "options", label: "Tip", chip: "", param: "tip", valuePattern: /^(directe|contracte|excluse)$/, labels: TX_TYPES,
+    { key: "tip", kind: "options", label: "Tip", chip: "", param: "tip", valuePattern: /^(directe|contracte)$/, labels: TX_TYPES,
       legacy: { params: ["canal", "excluse"], read: legacyType } },
     // A firm's table only: an institution's row is the contract with all its winners.
     ...(isAuth ? [] : [{ key: WINNERS, kind: "options" as const, label: "Câștigate", chip: "câștigate", param: "castigatori",

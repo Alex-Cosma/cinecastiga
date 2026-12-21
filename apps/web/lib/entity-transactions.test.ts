@@ -47,9 +47,10 @@ describe("entity source pagination", () => {
     expect(page.values.slice(-2)).toEqual([10, 20]);
     for (const { query, values } of statements) {
       expect(query).toContain("where t.authority_id = ? and coalesce(t.contract_value_full, t.closing_value) > 0");
-      // The counted contracts and, marked, the held ones (owner, 26 November 2026).
-      expect(query).toContain("from marts.contract_transactions x");
-      expect(query).toContain("union all select h.*, true from marts.contract_transactions_held h) t");
+      // The counted contracts only: the held ones and the direct acquisitions no total counts are the list under the
+      // table (owner, 21 December 2026).
+      expect(query).toContain("from marts.contract_transactions t left join core.contracts cc");
+      expect(query).not.toContain("marts.contract_transactions_held");
       expect(query).not.toContain("t.closing_value is null or");
       expect(values).toContainEqual(["2025"]);
     }
@@ -62,7 +63,7 @@ describe("entity source pagination", () => {
     for (const { query } of statements) {
       // One row per contract, with all its winners beside it; the institution named where its index serves the read.
       expect(query).toContain("row_number() over (partition by x.contract_id order by x.supplier_id) member_no");
-      expect(query).toContain("from marts.contract_transactions c where c.authority_id = ?");
+      expect(query).toContain("from marts.contract_transactions x where x.authority_id = ?");
       expect(query).toContain("where y.member_no = 1) t");
       // A chosen firm keeps the contracts it is one of the winners of.
       expect(query).toContain("t.winner_ids && ?::bigint[]");
@@ -82,14 +83,13 @@ describe("entity source pagination", () => {
       expect(query).toContain("coalesce(t.contract_value_full, t.closing_value) <= ?::numeric");
     }
   });
-  it("reads the excluded direct acquisitions only when the type funnel chooses them, and nothing else", async () => {
+  it("has no channel for what the totals leave out: the old type „excluse” reads nothing", async () => {
+    // Since 21 December 2026 the direct acquisitions without a value or above the bound are the list under the table.
     const statements = database();
-    await getEntityTransactions("123", "supplier", { filters: { tip: { kind: "options", values: ["excluse"] } } });
-    for (const { query } of statements) {
-      expect(query).toContain("t.supplier_id = ?");
-      expect(query).toContain("t.closing_value is null or t.closing_value <= 0 or t.closing_value > ?");
-      expect(query).not.toContain("from marts.contract_transactions");
-    }
+    expect(await getEntityTransactions("123", "supplier", { filters: { tip: { kind: "options", values: ["excluse"] } } })).toEqual({ rows: [], total: 0 });
+    expect(statements).toHaveLength(0);
+    await getEntityTransactions("123", "supplier", { filters: {} });
+    for (const { query } of statements) expect(query).toContain("t.closing_value > 0 and t.closing_value <= ?");
   });
   it("filters signals on each channel by what its Semnale column shows", async () => {
     const statements = database();

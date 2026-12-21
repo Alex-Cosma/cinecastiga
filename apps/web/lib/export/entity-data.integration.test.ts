@@ -55,6 +55,21 @@ it.skipIf(!connection)("reads the page's populations, orders by the amount as a 
     expect(period.records.map((r) => r.date)).toEqual(["2026-06-22", "2026-03-01", "2026-02-01", "2025-06-01"]);
     expect(period.outside).toMatchObject({ total: 1, rows: [{ title: "Acord Cadru" }] });
 
+    // Everything no total counts is in the same list (owner, 21 December 2026): a contract whose value is held and the
+    // direct acquisitions outside the totals, each with its reason, by value.
+    await q`insert into marts.contract_transactions_held(contract_id,supplier_id,authority_id,authority_name,supplier_name,cpv_name,closing_value,contract_value_full,n_winners,finalization_date)
+      values (99394,${c},${authority},'PRIMARIA DE PROBA','FIRMA C','Lucrări de drumuri','2000000000','2000000000',1,'2025-03-03')`;
+    await q`insert into marts.da_outside_totals(sicap_da_id,authority_id,supplier_id,authority_name,supplier_name,title,cpv_name,value_ron,record_date,offline,reason)
+      values (-99395,${authority},${a},'PRIMARIA DE PROBA','FIRMA A','720 de scaune','Mobilier','79000000','2025-04-04',true,'aberrant'),
+        (99396,${authority},${b},'PRIMARIA DE PROBA','FIRMA B',null,'Papetărie',null,'2023-01-01',false,'no_value')`;
+    const outside = (await getEntityExportData(authority, "authority", options("cu=afara"), q))!.outside;
+    expect(outside.total).toBe(5);
+    expect(outside.rows.map((r) => [r.kind, r.title, r.partner, r.value])).toEqual([
+      ["value_held", "Lucrări de drumuri", "FIRMA C", 2000000000], ["aberrant", "720 de scaune", "FIRMA A", 79000000],
+      ["contract_framework", "Acord Cadru", "FIRMA A", 760983], ["framework", "Acord-cadru carburanți", "FIRMA B", 90000], ["no_value", "Papetărie", "FIRMA B", null],
+    ]);
+    expect((await getEntityExportData(c, "supplier", options("cu=afara&din=2025&pana=2025"), q))!.outside.rows.map((r) => [r.kind, r.partner])).toEqual([["value_held", "PRIMARIA DE PROBA"]]);
+
     // The firm's side of the same records: what it won alone and, whole, the contract won with another winner.
     const firm = (await getEntityExportData(a, "supplier", options("cu=parteneri,inregistrari"), q))!;
     expect(firm.summary).toMatchObject({ nDa: 2, nCt: 1, value: 3010300, alone: 10300, joint: 3000000, nJoint: 1 });

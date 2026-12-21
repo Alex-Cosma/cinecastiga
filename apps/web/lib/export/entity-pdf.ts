@@ -1,7 +1,7 @@
 import { cleanName, countyLabel, formatCalendarDate, formatInt, formatRon, formatRonFull } from "../format";
 import { countWords } from "../ask/answer-text";
 import { coWinnersText, ESTIMATED_SHARES, WITH_OTHERS } from "../consortium";
-import { outsideWords } from "../outside-totals-words";
+import { outsideReasonWords } from "../outside-totals-words";
 import { procedureLabel } from "../record-labels";
 import { titleName } from "../tidy-name";
 import type { EntityExportData, ExportOutside, ExportPartner, ExportRecord } from "./entity-data";
@@ -216,16 +216,16 @@ export function buildEntityPdf(data: EntityExportData, o: ExportOptions, generat
   }
 
   if (want("afara") && data.outside.rows.length > 0) {
-    heading(l, "În afara totalurilor", "Publicațiile de aici nu intră în sumele de mai sus. Un acord-cadru e un plafon, nu o cumpărare: banii se numără la comenzile subsecvente. Unde SEAP numește o publicație în două feluri, nu ghicim și nu o adunăm.");
+    heading(l, "În afara totalurilor", "Înregistrările de aici nu intră în sumele de mai sus. Coloana „Motiv” spune de ce: un acord-cadru e un plafon, nu o cumpărare; o valoare e cel mai probabil greșită în SEAP; un anunț repetă o achiziție deja numărată.");
     const columns: Column<ExportOutside>[] = [
       { label: "Data", width: 58, text: (r) => r.date ? formatCalendarDate(r.date) : "fără dată" },
       { label: "Ce", width: l.width - 58 - 150 - 96, text: (r) => r.title ? cleanName(r.title) : "Fără titlu în sursă", lines: 2,
         sub: (r) => r.partner ? `${titleName(r.partner)}${r.nPartners > 1 ? ` și încă ${countWords(r.nPartners - 1, "firmă", "firme")}` : ""}` : null },
-      { label: "Ce este", width: 150, text: (r) => outsideWords(r.kind).label },
-      { label: "Valoare nenumărată", width: 96, align: "right", text: (r) => formatRonFull(r.value) },
+      { label: "Motiv", width: 150, text: (r) => outsideReasonWords(r.kind).label },
+      { label: "Valoare nenumărată", width: 96, align: "right", text: (r) => r.value == null ? "—" : formatRonFull(r.value) },
     ];
     table(l, columns, data.outside.rows);
-    cutNote(l, data.outside.rows.length, data.outside.total, o, ["publicație", "publicații"]);
+    cutNote(l, data.outside.rows.length, data.outside.total, o, ["înregistrare", "înregistrări"]);
   }
 
   if (want("semnale")) {

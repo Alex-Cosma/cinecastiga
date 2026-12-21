@@ -247,9 +247,10 @@ describe("the entity page's top", () => {
   });
 
   it("counts an institution's contract once on its tabs, and the tabs' number is the table's", () => {
-    expect(page).toContain('return c.nDa + (role === "authority" ? c.nContracts : c.nCt) + (listed ? c.nHeld : 0);');
-    expect(page).toContain('count: formatInt(nListed)');
-    expect(page).toContain("count={nListed}");
+    // What no total counts is not among the table's rows since 21 December 2026 (it has its own list under it).
+    expect(page).toContain('return c.nDa + (role === "authority" ? c.nContracts : c.nCt);');
+    expect(page).toContain('count: formatInt(nRecords)');
+    expect(page).toContain("count={nRecords}");
     expect(page).not.toContain("txCounts.nDa + txCounts.nCt");
   });
 

@@ -17,7 +17,7 @@ const SECTIONS: { key: ExportSection; label: (isAuth: boolean) => string; note: 
   { key: "rezumat", label: () => "Rezumat cu grafice", note: "cifrele perioadei, anii, primii 10 parteneri" },
   { key: "parteneri", label: (isAuth) => isAuth ? "Furnizorii, după valoare" : "Autoritățile, după valoare", note: "clasamentul, cu valoarea și partea din total", firmNote: "clasamentul, cu valoarea" },
   { key: "inregistrari", label: () => "Înregistrările", note: "achizițiile directe și contractele, una câte una" },
-  { key: "afara", label: () => "În afara totalurilor", note: "acorduri-cadru și publicații cu tipul contrazis" },
+  { key: "afara", label: () => "În afara totalurilor", note: "ce nu intră în totaluri, cu motivul" },
   { key: "semnale", label: () => "Semnalele", note: "piste de verificat, nu dovezi" },
 ];
 

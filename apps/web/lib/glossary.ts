@@ -347,7 +347,7 @@ export const GLOSSARY = {
   // Owner, 3 December 2026: a description of the record, never a signal (packages/db/src/opaque-packages.ts).
   "in-afara-totalurilor": {
     title: "În afara totalurilor",
-    text: "Publicațiile de aici nu intră în sumele de mai sus. Un acord-cadru e un plafon, nu o cumpărare: banii se numără la comenzile subsecvente.",
+    text: "Înregistrările de aici nu intră în sumele de mai sus. Coloana „Motiv” spune de ce: un acord-cadru e doar un plafon, o valoare e cel mai probabil greșită în SEAP sau un anunț repetă o achiziție deja numărată.",
   },
   "pachet-fara-detalii": {
     title: "Pachet fără detalii",

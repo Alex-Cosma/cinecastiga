@@ -1,5 +1,5 @@
 import { countedDa, daActivityDate, calloffCeilingScale, scaledCalloffValue, withoutNestedLoops, contractReportable, contractDatePlausible, cuiCorroborated, refreshCuiCorroborations } from '@seap/db';
-import { buildContractsOutsideTotals, buildDaValueReview, contractRonValue, canonicalContract, assertContractIdentityQuality, assertContractExclusionsQuality, CONTRACT_VALUE_CAP_RON, buildContractValueReview, buildNoticeFrameworks, contractValueAdmitted, contractValueHeld, winnerIsSupplier, ensureTransactionMartIndexes, SEAT_ABROAD_LABEL, SEAT_UNKNOWN_LABEL } from "@seap/db";
+import { buildContractsOutsideTotals, buildDaOutsideTotals, buildDaValueReview, contractRonValue, canonicalContract, assertContractIdentityQuality, assertContractExclusionsQuality, CONTRACT_VALUE_CAP_RON, buildContractValueReview, buildNoticeFrameworks, contractValueAdmitted, contractValueHeld, winnerIsSupplier, ensureTransactionMartIndexes, SEAT_ABROAD_LABEL, SEAT_UNKNOWN_LABEL } from "@seap/db";
 import type { DbSql, SnapshotHashCache } from "@seap/db";
 import { applyFirmRegistry, type FirmRegistryReport } from "./firm-registry.js";
 import { linkDaAwardContractTwins } from "./da-award-notices.js";
@@ -224,6 +224,9 @@ export async function runMarts(
     // Frameworks and publications under review (owner, 6 December 2026): listed on the entity pages, in no total.
     const outside = await buildContractsOutsideTotals(q);
     log(`marts contracts_outside_totals: ${outside.rows} rows (${outside.frameworks} of frameworks, ${outside.review} under review)`);
+    // The direct acquisitions outside the totals (owner, 21 December 2026): listed the same way, each with its reason.
+    const daOutside = await buildDaOutsideTotals(q);
+    log(`marts da_outside_totals: ${daOutside.rows} rows (${daOutside.byValue} by their value, ${daOutside.twins} notices that repeat a record)`);
     // Ask's county/CPV answers read these index-only; recreated here if lost.
     const createdIndexes = await ensureTransactionMartIndexes(q, "contract_transactions");
 

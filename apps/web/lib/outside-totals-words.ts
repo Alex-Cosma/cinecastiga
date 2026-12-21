@@ -60,3 +60,80 @@ export const outsideInDoubt = (kind: string | null | undefined) => kind !== "fra
 
 /** What the generic places say, where a row's own reason is not at hand (a filter, a count, a notice's summary). */
 export const REVIEW_KIND_SHORT = "tip contrazis de titlu";
+
+/*
+ * One list for everything outside the totals (owner, 21 December 2026): the frameworks and the publications under
+ * review above, the contracts whose value is held as a probable mistake, and the direct acquisitions no total counts
+ * (marts.da_outside_totals; @seap/db da-outside.ts). Each row says why in a column of its own, „Motiv”, which is also
+ * the column's filter. A reason is a fact about the record, never a signal.
+ */
+export const OUTSIDE_REASONS = [
+  "framework", "contract_framework", "calloff_framework", "framework_calloff", "stale",
+  "value_held",
+  "corrected", "republished", "aberrant", "over_bound", "no_value",
+  "catalog_twin", "catalog_list", "contract_twin",
+] as const;
+export type OutsideReason = (typeof OUTSIDE_REASONS)[number];
+
+export interface ReasonWords {
+  /** The tag on a row and the option in the column's filter. */
+  label: string;
+  /** What the tag says on hover or a tap. */
+  tip: string;
+  /** A value or a type in doubt wears the site's amber; a fact (a ceiling, a repeat, no value) is quiet. */
+  doubt: boolean;
+}
+
+const ONCE = "O numărăm o singură dată.";
+
+export const OUTSIDE_REASON_WORDS: Record<OutsideReason, ReasonWords> = {
+  framework: { label: OUTSIDE_WORDS.framework.label, tip: OUTSIDE_WORDS.framework.tip, doubt: false },
+  contract_framework: { label: OUTSIDE_WORDS.contract_framework.label, tip: OUTSIDE_WORDS.contract_framework.tip, doubt: true },
+  calloff_framework: { label: OUTSIDE_WORDS.calloff_framework.label, tip: OUTSIDE_WORDS.calloff_framework.tip, doubt: true },
+  framework_calloff: { label: OUTSIDE_WORDS.framework_calloff.label, tip: OUTSIDE_WORDS.framework_calloff.tip, doubt: true },
+  stale: { label: OUTSIDE_WORDS.stale.label, tip: OUTSIDE_WORDS.stale.tip, doubt: true },
+  value_held: {
+    label: "Eroare probabilă",
+    tip: "Valoarea din SEAP conține cel mai probabil o greșeală de redactare. Contractul nu intră în totaluri și statistici.",
+    doubt: true,
+  },
+  corrected: {
+    label: "Valoare corectată de instituție",
+    tip: "Instituția a publicat o corecție pentru această achiziție. Valoarea de aici nu intră în totaluri.",
+    doubt: true,
+  },
+  republished: {
+    label: "Publicată și cu altă valoare",
+    tip: "Aceeași instituție și aceeași firmă au publicat achiziția și cu altă valoare. Valoarea de aici nu intră în totaluri.",
+    doubt: true,
+  },
+  aberrant: {
+    label: "Sumă aberantă",
+    tip: "Suma nu poate fi reală pentru ce s-a cumpărat și pentru mărimea instituției. Nu intră în totaluri.",
+    doubt: true,
+  },
+  over_bound: {
+    label: "Peste 2 milioane lei",
+    tip: "Achizițiile directe de peste 2 milioane lei nu intră deocamdată în totaluri: o parte au valoarea greșită în SEAP.",
+    doubt: true,
+  },
+  no_value: { label: "Fără valoare", tip: "SEAP nu îi dă o valoare peste zero, deci nu are ce aduna la totaluri.", doubt: false },
+  catalog_twin: { label: "Repetă o achiziție din catalog", tip: `Anunțul repetă o achiziție publicată și în catalogul SEAP. ${ONCE}`, doubt: false },
+  catalog_list: { label: "Apare și în catalog", tip: `SEAP arată anunțul și printre achizițiile din catalog. ${ONCE}`, doubt: false },
+  // The facts, not „repetă” (owner, 21 December 2026): a few of these pairs may be two different purchases.
+  contract_twin: {
+    label: "La fel ca un contract",
+    tip: "Aceeași instituție, firmă și valoare ca un contract din procedură, la câteva zile distanță. Numărăm contractul.",
+    doubt: false,
+  },
+};
+
+/** A row's reason as the list names it: a publication kind we do not know yet reads as „de verificat”. */
+export const outsideReason = (reason: string | null | undefined): OutsideReason =>
+  (OUTSIDE_REASONS as readonly string[]).includes(reason ?? "") ? (reason as OutsideReason) : "stale";
+
+export const outsideReasonWords = (reason: string | null | undefined): ReasonWords => OUTSIDE_REASON_WORDS[outsideReason(reason)];
+
+/** The filter's options: every reason's label. */
+export const OUTSIDE_REASON_LABELS: Readonly<Record<string, string>> =
+  Object.fromEntries(OUTSIDE_REASONS.map((r) => [r, OUTSIDE_REASON_WORDS[r].label]));

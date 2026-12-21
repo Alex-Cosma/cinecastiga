@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { buildDaValueReview, countedDa, createDb } from '@seap/db';
+import { buildDaOutsideTotals, buildDaValueReview, countedDa, createDb } from '@seap/db';
 import { runNormalize } from './pipeline.js';
 import { linkDaAwardCatalogTwins, linkDaAwardContractTwins } from './da-award-notices.js';
 import { buildTransactionMarts } from './transaction-marts.js';
@@ -170,6 +170,55 @@ describe.skipIf(!connection)('da-award-list:v1', () => {
       const again = await review();
       expect(again.map((r) => [r.id, r.held, r.decision, r.known])).toEqual([
         [-701, false, null, true], [-702, false, null, true], [-703, false, null, false], [-707, false, 'keep', true], [-70004, false, null, true]]);
+      throw rollback;
+    })).rejects.toBe(rollback);
+  });
+
+  // Owner, 21 December 2026: what stays out of the totals is listed on the institution's and the firm's page, each
+  // with its reason in a column of its own.
+  it('the list outside the totals holds every acquisition no total counts, with its reason', async () => {
+    await insert('da-award-list:v1', page([item(801), item(802, { awardedValue: 0 }), item(803, { awardedValue: 3_000_000 }),
+      item(804, { awardedValue: 4_000_000, contractObject: '  Becuri\n  de   iluminat ' }), item(805), item(806), item(807, { awardedValue: 5000 }),
+      item(808, { awardedValue: 2_500_000 }), item(809, { sysNoticeState: { id: 5, text: 'Anulat' }, awardedValue: 0 })]));
+    await insert('da-award-list:v1', page([item(805)], true));
+    await runNormalize(connection!.db, q(), { only: 'da-award-list:v1' });
+    const [ids] = await q()`select (select id from core.entities where cui_canonical=${AUTHORITY}) a, (select id from core.entities where cui_canonical=${SUPPLIER}) s`;
+    const rollback = Error('rollback outside fixture');
+    await expect(q().begin(async (tx) => {
+      await tx`set local time zone 'Europe/Bucharest'`;
+      await tx`truncate marts.contract_transactions, marts.da_value_review`;
+      await tx`delete from app.da_value_decisions`;
+      // 804 is taken out by an administrator; 808 carries only a proposal, so the bound alone keeps it out.
+      await tx`insert into app.da_value_decisions(sicap_da_id,proposal,decision,reason,note,evidence_da_id,decided_by) values
+        (-804,'exclude','exclude','republished','Aceeași achiziție apare și la 4.000 lei.',-807,'test'),
+        (-808,'exclude',null,'aberrant','De văzut.',null,null)`;
+      // 806 repeats a catalogue acquisition; 807 a contract whose row is gone (no public id to point at).
+      await tx`update core.direct_acquisitions set catalog_twin_da_id=4242 where award_notice_id=806`;
+      await tx`update core.direct_acquisitions set contract_twin_id=999999 where award_notice_id=807`;
+      await buildDaValueReview(tx);
+      expect(await buildDaOutsideTotals(tx)).toEqual({ rows: 7, byValue: 4, twins: 3 });
+      const listed = await tx`select sicap_da_id::int id, reason, value_ron::float v, record_date, offline, title, cpv_code, cpv_name is null no_cpv_name,
+        authority_id = ${ids!.a} own_authority, supplier_id = ${ids!.s} own_supplier, authority_name, supplier_name, ref_da_id::int ref_da,
+        ref_contract_nat_id::int ref_contract, note from marts.da_outside_totals order by sicap_da_id desc`;
+      // The fixture database has no CPV catalogue, so a notice's code is not kept.
+      const row = { record_date: '2025-06-12', offline: true, cpv_code: null, own_authority: true, own_supplier: true,
+        ref_da: null, ref_contract: null, note: null };
+      expect(listed.map(({ authority_name: _a, supplier_name: _s, no_cpv_name: _c, ...r }) => r)).toEqual([
+        { ...row, id: -802, reason: 'no_value', v: 0, title: 'Obiect 802' },
+        { ...row, id: -803, reason: 'over_bound', v: 3000000, title: 'Obiect 803' },
+        // The decision's kind of evidence, its written reason and the acquisition it points at; the title on one line.
+        { ...row, id: -804, reason: 'republished', v: 4000000, title: 'Becuri de iluminat', ref_da: -807, note: 'Aceeași achiziție apare și la 4.000 lei.' },
+        { ...row, id: -805, reason: 'catalog_list', v: 100, title: 'Obiect 805' },
+        { ...row, id: -806, reason: 'catalog_twin', v: 100, title: 'Obiect 806', ref_da: 4242 },
+        { ...row, id: -807, reason: 'contract_twin', v: 5000, title: 'Obiect 807' },
+        { ...row, id: -808, reason: 'over_bound', v: 2500000, title: 'Obiect 808' },
+      ]);
+      expect(listed.every((r) => typeof r.authority_name === 'string' && typeof r.supplier_name === 'string')).toBe(true);
+      // Written again by every run: a withdrawn decision gives the acquisition back to the bound.
+      await tx`delete from app.da_value_decisions where sicap_da_id=-804`;
+      await buildDaValueReview(tx);
+      expect(await buildDaOutsideTotals(tx)).toEqual({ rows: 7, byValue: 4, twins: 3 });
+      expect(await tx`select reason, ref_da_id, note from marts.da_outside_totals where sicap_da_id=-804`).toEqual([{ reason: 'over_bound', ref_da_id: null, note: null }]);
       throw rollback;
     })).rejects.toBe(rollback);
   });

@@ -11,7 +11,6 @@ import { WINNERS, WON_WITH_OTHERS, type TxType } from "../../../lib/entity-tx-co
 const NOUNS: Record<TxType, [string, string]> = {
   directe: ["1 achiziție directă", "achiziții directe"],
   contracte: ["1 contract", "contracte"],
-  excluse: ["1 achiziție directă exclusă din total", "achiziții directe excluse din total"],
 };
 
 /** The records counted, in digits like the rest of the site (polish L12): „1 contract”, „4.536 de înregistrări”. */

@@ -36,7 +36,8 @@ export interface ExportRecord {
   /** A contract with several winners: the names of the others (beside `partner` on an institution's list, beside the firm on its own). */
   others: string[];
 }
-export interface ExportOutside { date: string | null; title: string | null; partner: string | null; nPartners: number; kind: string; value: number }
+/** A record outside the totals: `kind` is its reason (lib/outside-totals-words.ts); `value` null when the source gives none. */
+export interface ExportOutside { date: string | null; title: string | null; partner: string | null; nPartners: number; kind: string; value: number | null }
 export interface ExportSignal { label: string; short: string }
 
 export interface EntityExportData {
@@ -111,17 +112,31 @@ export async function getEntityExportData(entityId: string, role: Role, o: Expor
       select u.src, u.pid::text pid, u.pname, u.whole::text amount, u.d, u.obj, u.proc, u.nw, u.cid::text cid from (${population}) u
       where u.member_no = 1
       order by ${o.order === "data" ? q`u.d desc nulls last, u.whole desc` : q`u.whole desc, u.d desc nulls last`}, u.src, u.cid nulls last, u.pid nulls last limit ${o.rows}` : Promise.resolve([]),
+    // Everything no total counts, each with its reason (owner, 21 December 2026): frameworks and publications under
+    // review, contracts whose value is held, and the direct acquisitions outside the totals (lib/entity-outside.ts).
     want("afara") ? q`
       with mine as (
-        select x.contract_id, min(x.title) title, min(x.value_ron) v, min(x.contract_date) d, min(x.kind) kind,
+        select x.contract_id rid, 0 pos, min(x.title) title, min(x.value_ron) v, min(x.contract_date) d,
+          min(case when x.kind in ('framework', 'contract_framework', 'calloff_framework', 'framework_calloff') then x.kind else 'stale' end) kind,
           min(${isAuth ? q`x.supplier_name` : q`x.authority_name`}) pname,
           (select count(*)::int from marts.contracts_outside_totals w where w.contract_id = x.contract_id) np
         from marts.contracts_outside_totals x
         where ${isAuth ? q`x.authority_id` : q`x.supplier_id`} = ${id} and ${inPeriod(q`x.contract_date`)}
         group by x.contract_id
+        union all
+        select h.contract_id, 1, min(h.cpv_name), min(coalesce(h.contract_value_full, h.closing_value)), min(left(h.finalization_date, 10)), 'value_held',
+          min(${isAuth ? q`h.supplier_name` : q`h.authority_name`}),
+          (select count(*)::int from marts.contract_transactions_held w where w.contract_id = h.contract_id)
+        from marts.contract_transactions_held h
+        where ${isAuth ? q`h.authority_id` : q`h.supplier_id`} = ${id} and ${inPeriod(q`h.finalization_date`)}
+        group by h.contract_id
+        union all
+        select t.sicap_da_id, 2, coalesce(t.title, t.cpv_name), t.value_ron, t.record_date, t.reason, ${isAuth ? q`t.supplier_name` : q`t.authority_name`}, 1
+        from marts.da_outside_totals t
+        where ${isAuth ? q`t.authority_id` : q`t.supplier_id`} = ${id} and ${inPeriod(q`t.record_date`)}
       )
-      select m.contract_id, m.title, m.v::text amount, m.d, m.kind, m.pname, m.np, count(*) over ()::int total from mine m
-      order by ${o.order === "data" ? q`m.d desc nulls last, m.contract_id desc` : q`m.v desc, m.contract_id desc`} limit ${o.rows}` : Promise.resolve([]),
+      select m.rid, m.title, m.v::text amount, m.d, m.kind, m.pname, m.np, count(*) over ()::int total from mine m
+      order by ${o.order === "data" ? q`m.d desc nulls last, m.pos, m.rid desc` : q`m.v desc nulls last, m.pos, m.rid desc`} limit ${o.rows}` : Promise.resolve([]),
     want("semnale") ? getEntityFlags(id) : Promise.resolve([]),
   ]);
   const s = summaryRows[0]!;
@@ -152,7 +167,7 @@ export async function getEntityExportData(entityId: string, role: Role, o: Expor
     records: recordRows.map((r) => ({ date: (r.d as string | null) ?? null, src: r.src as "da" | "contract", partner: (r.pname as string | null) ?? null,
       object: (r.obj as string | null) ?? null, procedure: (r.proc as string | null) ?? null, value: Number(r.amount), nWinners: Number(r.nw ?? 1), others: Number(r.nw ?? 1) > 1 ? others(r) : [] })),
     outside: { total: Number(outsideRows[0]?.total ?? 0), rows: outsideRows.map((r) => ({ date: (r.d as string | null) ?? null, title: (r.title as string | null) ?? null,
-      partner: (r.pname as string | null) ?? null, nPartners: isAuth ? Number(r.np ?? 1) : 1, kind: String(r.kind), value: Number(r.amount) })) },
+      partner: (r.pname as string | null) ?? null, nPartners: isAuth ? Number(r.np ?? 1) : 1, kind: String(r.kind), value: r.amount == null ? null : Number(r.amount) })) },
     signals: (flags.find((f) => f.role === role)?.flags ?? []).flatMap((code) => { const m = FLAG_META[code]; return m ? [{ label: m.label ?? m.title, short: m.short }] : []; }),
   };
 }

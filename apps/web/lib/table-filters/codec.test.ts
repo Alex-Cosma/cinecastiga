@@ -41,7 +41,10 @@ describe("a table's filters in the address", () => {
 
   it("still reads the addresses before the funnels, and writes only the new ones", () => {
     expect(read("?canal=contracte").tip).toEqual({ kind: "options", values: ["contracte"] });
-    expect(read("?excluse=1&canal=directe").tip).toEqual({ kind: "options", values: ["excluse"] });
+    // „Excluse” is no longer a type of the table (owner, 21 December 2026): the old parameter is dropped.
+    expect(read("?excluse=1&canal=directe").tip).toEqual({ kind: "options", values: ["directe"] });
+    expect(read("?excluse=1")).toEqual({});
+    expect(read("?tip=excluse")).toEqual({});
     expect(writeFilters(columns, "?canal=directe&excluse=1&rol=autoritate", read("?canal=contracte"))).toBe("?rol=autoritate&tip=contracte");
   });
 
@@ -68,10 +71,10 @@ describe("the band's words", () => {
   });
 
   it("gives each chosen option its own chip, named, which takes out only that option", () => {
-    const state = read("?an=2021&furnizor=1,2&tip=excluse&sem=fara");
+    const state = read("?an=2021&furnizor=1,2&tip=directe&sem=fara");
     const chips = chipsOf(columns, state, { partener: { "1": "ROTACO" } });
     expect(chips.map((c) => [c.lead, c.value])).toEqual([
-      ["", "anul 2021"], ["", "excluse din total"], ["furnizor", "ROTACO"], ["furnizor", "2"], ["", "fără semnal"],
+      ["", "anul 2021"], ["", "achiziții directe"], ["furnizor", "ROTACO"], ["furnizor", "2"], ["", "fără semnal"],
     ]);
     expect(chips[2]!.without["partener"]).toEqual({ kind: "pick", values: ["2"] });
     expect(chips[3]!.without["partener"]).toEqual({ kind: "pick", values: ["1"] });

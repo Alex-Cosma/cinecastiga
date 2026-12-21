@@ -8,11 +8,13 @@ type Fragment = ReturnType<DbSql>;
 
 /*
  * The entity page's records table: an entity's direct acquisitions and contracts in one list, filtered by its
- * column funnels (owner decision of 4 November 2026). Three channels:
+ * column funnels (owner decision of 4 November 2026). Two channels:
  *   directe    direct acquisitions in the total (value above 0 and at most 2 million lei)
- *   excluse    the other direct acquisitions, read only when the type funnel chooses them
- *   contracte  contracts awarded through procedures
- * Every filter, every funnel's counts and the page's rows come from the same channels (lib/table-filters).
+ *   contracte  contracts awarded through procedures, in the total
+ * Every filter, every funnel's counts and the page's rows come from the same channels (lib/table-filters). What no
+ * total counts is not here (owner, 21 December 2026): the direct acquisitions without a value or above the bound and
+ * the contracts whose value is held are listed under the table, in „În afara totalurilor” (entity-outside.ts), each
+ * with its reason.
  *
  * A contract with several winners is one row per winner in the mart, its `closing_value` an estimated equal share. A
  * record shows the contract itself (owner, 15 December 2026): its value, its order and the value filter read the whole
@@ -49,26 +51,39 @@ const contractValue = (sql: DbSql): Fragment => sql`coalesce(t.contract_value_fu
  * names serve them all), so here it is the one on the offered value, which reads the same in every channel.
  */
 function common(sql: DbSql, s: EntitySide, value: Fragment, anyWinner: "channel" | "table" | null = null): Record<string, Binding> {
-  const lookup = (ids: string[]): Fragment => sql`select id::text v, name_display l from core.entities where id = any(${sql.array(ids.filter((v) => /^\d+$/.test(v)))}::bigint[])`;
-  const named = (term: string): Fragment => sql`(select id from core.entities where name_normalized like ${normalizedPattern(term)})`;
-  const names: Names = anyWinner
-    ? { lookup, search: () => sql`true`, matches: (term) => sql`v::bigint in ${named(term)}` }
-    : { lookup, search: (term) => sql`${s.partnerId} in ${named(term)}` };
+  const names = partnerNames(sql, s.partnerId, anyWinner !== null);
   return {
     data: { kind: "dates", date: sql`t.finalization_date` },
     partener: anyWinner === "channel"
       ? { kind: "list", value: sql`unnest(t.winner_ids)`, match: (ids) => sql`t.winner_ids && ${sql.array(ids)}::bigint[]`, names }
       : { kind: "list", value: s.partnerId, match: (ids) => sql`${s.partnerId} = any(${sql.array(ids)}::bigint[])`, names },
-    cpv: {
-      kind: "list", value: sql`t.cpv_code`,
-      names: {
-        lookup: (codes) => sql`select code v, name_ro l from core.cpv_codes where code = any(${sql.array(codes)}::text[])`,
-        search: (term) => /^\d/.test(term)
-          ? sql`t.cpv_code like ${`${term.replace(/[^\d-]/g, "")}%`}`
-          : sql`t.cpv_code in (select code from core.cpv_codes where lower(unaccent(name_ro)) like ${normalizedPattern(term)})`,
-      },
-    },
+    cpv: cpvBinding(sql),
     valoare: { kind: "range", value },
+  };
+}
+
+/**
+ * How a partner column's values (entity ids) are named and searched. `anyWinner`: some rows of the table carry several
+ * firms, so the search is on the offered value itself, which reads the same in every channel.
+ */
+export function partnerNames(sql: DbSql, partnerId: Fragment, anyWinner: boolean): Names {
+  const lookup = (ids: string[]): Fragment => sql`select id::text v, name_display l from core.entities where id = any(${sql.array(ids.filter((v) => /^\d+$/.test(v)))}::bigint[])`;
+  const named = (term: string): Fragment => sql`(select id from core.entities where name_normalized like ${normalizedPattern(term)})`;
+  return anyWinner
+    ? { lookup, search: () => sql`true`, matches: (term) => sql`v::bigint in ${named(term)}` }
+    : { lookup, search: (term) => sql`${partnerId} in ${named(term)}` };
+}
+
+/** A row's CPV code (`t.cpv_code`), named and searched in the catalogue. */
+export function cpvBinding(sql: DbSql): Binding {
+  return {
+    kind: "list", value: sql`t.cpv_code`,
+    names: {
+      lookup: (codes) => sql`select code v, name_ro l from core.cpv_codes where code = any(${sql.array(codes)}::text[])`,
+      search: (term) => /^\d/.test(term)
+        ? sql`t.cpv_code like ${`${term.replace(/[^\d-]/g, "")}%`}`
+        : sql`t.cpv_code in (select code from core.cpv_codes where lower(unaccent(name_ro)) like ${normalizedPattern(term)})`,
+    },
   };
 }
 
@@ -128,11 +143,9 @@ export function entityTxSource(sql: DbSql, id: string, role: Role, perContract =
     ? sql`(select y.* from (
           select x.*, row_number() over (partition by x.contract_id order by x.supplier_id) member_no,
             array_agg(x.supplier_id) over (partition by x.contract_id) winner_ids
-          from (select c.*, false value_held from marts.contract_transactions c where c.authority_id = ${id}
-            union all select h.*, true from marts.contract_transactions_held h where h.authority_id = ${id}) x
+          from marts.contract_transactions x where x.authority_id = ${id}
         ) y where y.member_no = 1) t`
-    : sql`(select x.*, false value_held from marts.contract_transactions x
-        union all select h.*, true from marts.contract_transactions_held h) t`;
+    : sql`marts.contract_transactions t`;
   // A firm's table can be read by how the firm won (the two rows of its ledger); a direct acquisition has one supplier.
   const alone: Record<string, Binding> = role === "supplier" ? { [WINNERS]: { kind: "constant", value: WON_ALONE } } : {};
   const winners: Record<string, Binding> = role === "supplier" ? { [WINNERS]: contractWinners(sql) } : {};
@@ -144,15 +157,8 @@ export function entityTxSource(sql: DbSql, id: string, role: Role, perContract =
       bindings: { ...shared, ...alone, tip: { kind: "constant", value: "directe" }, semnale: daSignals(sql), pachet: daPackage(sql) },
     },
     {
-      name: "excluse",
-      from: sql`marts.da_transactions t`,
-      where: sql`${s.own} = ${id} and (t.closing_value is null or t.closing_value <= 0 or t.closing_value > ${VALUE_CAP})`,
-      bindings: { ...shared, ...alone, tip: { kind: "constant", value: "excluse" }, semnale: daSignals(sql), pachet: daPackage(sql) },
-      optIn: "tip",
-    },
-    {
       name: "contracte",
-      // The counted contracts and, marked, the ones the value review holds out of the totals (owner, 26 November 2026).
+      // The counted contracts; the ones the value review holds are listed outside the totals (owner, 21 December 2026).
       from: sql`${contractRows} left join core.contracts cc on cc.id = t.contract_id`,
       where: sql`${s.own} = ${id} and ${contractValue(sql)} > 0`,
       bindings: { ...contracts, ...winners, tip: { kind: "constant", value: "contracte" }, semnale: contractSignals(sql), pachet: { kind: "constant", value: NO_PACKAGE } },
@@ -170,7 +176,7 @@ function projection(sql: DbSql, role: Role, channel: Channel): Fragment {
       t.finalization_date, array[]::text[] da_flags,
       t.procedure_type, t.ca_notice_id, t.is_single_bidder single_bidder,
       cc.ca_notice_contract_id nat_id, false value_suspect,
-      t.n_winners, t.contract_value_full, ${contractKind(sql, "cc")} financial_kind, t.value_held, false package`;
+      t.n_winners, t.contract_value_full, ${contractKind(sql, "cc")} financial_kind, false value_held, false package`;
   }
   return sql`'da' src, t.sicap_da_id::text rid, t.da_code code, ${s.partnerName} cp_name, ${s.partnerId} cp_id,
     t.county, t.cpv_code, t.cpv_name, t.estimated_value_ron, t.closing_value, ${daValue(sql)} record_value,
@@ -227,8 +233,7 @@ export async function getEntityTransactions(entityId: string, role: Role, q: TxP
   if (jointIds.length > 0) {
     const winnerRows = (await sql`
       select contract_id::text cid, supplier_id::text sid, supplier_name
-      from (select contract_id, supplier_id, supplier_name from marts.contract_transactions
-        union all select contract_id, supplier_id, supplier_name from marts.contract_transactions_held) m
+      from marts.contract_transactions
       where contract_id = any(${sql.array(jointIds)}::bigint[])
       order by contract_id, supplier_id
     `) as unknown as { cid: string; sid: string; supplier_name: string | null }[];

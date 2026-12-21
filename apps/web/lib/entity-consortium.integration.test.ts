@@ -143,9 +143,8 @@ describe.skipIf(!url)("entity page consortium labels and summary (isolated Postg
     // A firm that always won alone: one option, so nothing to choose; „cu alți câștigători” keeps no record.
     expect(await getEntityTxFacet(solo, "supplier", "castigatori", {})).toMatchObject({ options: [{ value: "singura", n: alone.nDa + alone.nCt }] });
     expect((await getEntityTransactions(solo, "supplier", { filters: won("altii"), pageSize: 10 })).total).toBe(0);
-    // The excluded direct acquisition is still read only when the type funnel chooses it.
+    // The direct acquisition no total counts is not a row of this table (it is listed outside the totals).
     expect((await getEntityTransactions(solo, "supplier", { filters: won("singura"), pageSize: 10 })).total).toBe(2);
-    expect((await getEntityTransactions(solo, "supplier", { filters: { ...won("singura"), tip: { kind: "options", values: ["excluse"] } }, pageSize: 10 })).total).toBe(1);
   });
 
   it("groups exactly the KPI selection by CPV division, with distinct consortium contracts", async () => {

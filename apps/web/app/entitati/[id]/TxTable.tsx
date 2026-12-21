@@ -27,7 +27,6 @@ import { contractKindLabel, recordValue, recordValueExact, republishedContractKe
 import { emptyState, statusLine } from "./tx-filters";
 import { coWinnerParts, coWinnersMore, jointRecordTip } from "@/lib/consortium";
 import EntityName from "@/components/EntityName";
-import ValueHeldMark from "@/components/ValueHeldMark";
 import Term from "@/components/Term";
 import { G, Ghost } from "@/components/ghost/Ghost";
 import { FloatStatus } from "@/components/ghost/client";
@@ -42,7 +41,8 @@ const SINGLE_BID_TIP = "Sursa raportează o singură ofertă pentru acest contra
  *
  * Filters (owner decision of 4 November 2026): a funnel in each filterable header whose options are the values of the
  * rows the other filters leave; above the table only the applied filters, each with its ✕. They replace the source
- * switch, the year list, the signal chips and the „Arată excluse” box (now a type, in the Tip funnel). The selection
+ * switch, the year list, the signal chips and the „Arată excluse” box (what no total counts has its own list under
+ * this table since 21 December 2026: OutsideTable). The selection
  * the rows come from is the one the funnels, the band, the status line and the address show; an empty table says why
  * and offers to take each filter out.
  *
@@ -285,7 +285,7 @@ export default function TxTable({
               // The table rounds to the leu (owner, 2 November 2026); the exact value, to the ban, on hover.
               const exact = stored && /\.\d*[1-9]/.test(stored) ? `${formatExactDecimal(stored)} lei` : undefined;
               const flagged = t.daFlags.length > 0 || t.singleBidder === true;
-              const realWords = t.valueHeld ? null : recordRealWords(value, t.finalizationDate);
+              const realWords = recordRealWords(value, t.finalizationDate);
               return (
               <tr key={txRowKey(t)}>
                 <td className="c-date" title={t.src === "contract" ? "Data semnării" : "Data finalizării"}>{t.src === "contract" && !t.finalizationDate ? "Dată sursă improbabilă" : formatCalendarDate(t.finalizationDate)}</td>
@@ -316,15 +316,13 @@ export default function TxTable({
                 <td className={`num c-val${t.valueSuspect ? " val-suspect" : ""}${t.valueSuspect && !(value != null && value > 0 && value <= 2000000) ? " val-out" : ""}`}>
                   {/* The value and its warning together: on a phone's card they sit at the right of its first line (Z5-24). */}
                   <span className="c-val-main">
-                  {/* A contract held out of the totals (owner, 26 November 2026): the icon, and the source's value struck through. */}
-                  {t.valueHeld && <ValueHeldMark />}
                   {/* One record keeps its SEAP value. With the inflation adjustment on, the figure opens its own
                       explanation, on hover, focus or a tap: „Ajustat la inflație: ≈ … lei 2025”, with the exact sum where
                       it has bani (owner, 10 December 2026: one way everywhere, lib/sum-mode.ts). A value with a warning
                       of its own says it in that warning's explanation instead: never two triggers on one figure. */}
                   {realWords && !t.valueSuspect
                     ? <RecordReal value={value} date={t.finalizationDate} seap={<span title={exact}>{formatRonFull(value)}</span>} shown={formatRonFull(value)} exact={exact ?? null} />
-                    : <span title={exact} className={t.valueHeld ? "value-held-figure" : undefined}>{formatRonFull(value)}</span>}
+                    : <span title={exact}>{formatRonFull(value)}</span>}
                   {t.valueSuspect && (
                     <>{" "}<Term
                       tip
