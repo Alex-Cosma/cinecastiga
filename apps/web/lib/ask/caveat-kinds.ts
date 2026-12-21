@@ -25,7 +25,9 @@ const GENERAL: readonly RegExp[] = [
   /^Sursă:/,
   /^Contractele prin proceduri peste 1 miliard lei /,
   /^Achizițiile directe peste .+ lei sunt excluse/,
+  // The wording before 20 December 2026 (offline acquisitions joined the totals): saved captures still carry it.
   /^Doar achizițiile directe acceptate/,
+  /^Achizițiile directe acceptate în catalog și cele offline/,
   /^Riscul \(0–100\) este un semnal statistic/,
   /^Județul = sediul /,
   /^Județul firmei = /,

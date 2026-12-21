@@ -162,7 +162,7 @@ describe("source query regression", () => {
     expect(query).not.toContain("v_all");
     const caveats = (result as { caveats: string[] }).caveats.join(" ");
     expect(caveats).toContain("filtru analitic de plauzibilitate");
-    expect(caveats).toContain("Ofertă acceptată");
+    expect(caveats).toContain("acceptate în catalog și cele offline");
   });
   it.each(["timeseries", "map", "table"] as const)("unfiltered count %s reads the bounded aggregate columns", async (block) => {
     const db = database();

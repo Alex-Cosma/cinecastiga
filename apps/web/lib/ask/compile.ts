@@ -94,7 +94,7 @@ export const CONTRACT_CAP_CAVEAT =
   "Contractele prin proceduri peste 1 miliard lei intră în totaluri doar dacă anunțul lor nu le contrazice valoarea. Cele ținute afară, la fel ca cele cu valoare probabil greșită în sursă, apar marcate pe pagina instituției.";
 /** Historical profiles drop it with the stream caveats: their own source line replaces them. */
 const DA_ACCEPTED_CAVEAT =
-  "Doar achizițiile directe acceptate («Ofertă acceptată»); cele refuzate sau expirate (~6%) sunt excluse. Acceptarea nu dovedește plata.";
+  "Achizițiile directe acceptate în catalog și cele offline; ofertele refuzate sau expirate (~6% din catalog) sunt excluse. Acceptarea nu dovedește plata.";
 const STATEMENT_TIMEOUT = "20s";
 /** A ranking of firms under a band of CÂȘTIGĂTORII: its denominator, in „Cum am calculat”; the podium's is the band's (F6c). */
 const RANKED_BAND_TOTALS = "totalul și „% din total” sunt ale întregii selecții";
@@ -3323,7 +3323,7 @@ export async function runRows(
     // fact_check-2: the contracts won in association, the open or restricted tenders with one known offer (the answer's lines).
     if (scope.consortium) parts.push(sql`d.n_winners > 1`);
     if (scope.singleBid) parts.push(sql`d.src = 'contracts' and d.is_single_bidder = true and d.procedure_type = any(${sql.array([...COMPETITION_PROCEDURES])}::text[])`);
-    notes.push("Valoare înregistrată în achiziții, nu dovada plății. Achizițiile directe din acest rezultat au starea «Oferta acceptata». Valorile nule sau nepozitive nu intră în agregatul de achiziții.");
+    notes.push("Valoare înregistrată în achiziții, nu dovada plății. Achizițiile directe din acest rezultat sunt acceptate în catalog sau publicate offline. Valorile nule sau nepozitive nu intră în agregatul de achiziții.");
     if (dataset !== "contracts") notes.push("Achizițiile directe peste 2 milioane lei sunt excluse prin același plafon de plauzibilitate ca în răspuns.");
     if (dataset !== "da") notes.push(CONTRACT_CAP_CAVEAT);
     if (dataset !== "da") notes.push(oneFirm
