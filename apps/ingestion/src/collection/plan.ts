@@ -8,7 +8,7 @@ import {redactPayload} from '../scrape/redact.js';
 import type {ArchivableDocument} from '../scrape/archive.js';
 import {isDeepStrictEqual} from 'node:util';
 export type Stream='da'|'tenders'|'awards'|'catalogue'|'ted';
-export interface Task {id?:number;batch_id:string;key:string;partition:string;stream:Stream;kind:'da'|'list'|'detail'|'contracts'|'catalogue'|'da-detail'|'cpv-catalogue'|'ted-list'|'ted-package'|'ted-xml'|'da-award';params:{from?:string;to?:string;page:number;publicationNumber?:string;publicationDate?:string;tedScan?:string;ojs?:string;authorityId?:number;noticeId?:number;inventoryOnly?:boolean;singlePageTotal?:number;daStrategy?:typeof DA_STRATEGY;cpvPrefix?:string;daScan?:string;daFallback?:boolean;metadataRawId?:number;backfill?:boolean;audit?:string;awardScan?:string;awardCpv?:string;awardOnline?:true;totalRestart?:number}&Partial<NoticeDetailParams>;status?:string;priority:number;error?:string}
+export interface Task {id?:number;batch_id:string;key:string;partition:string;stream:Stream;kind:'da'|'list'|'detail'|'contracts'|'catalogue'|'da-detail'|'cpv-catalogue'|'ted-list'|'ted-package'|'ted-xml'|'da-award';params:{from?:string;to?:string;page:number;publicationNumber?:string;publicationDate?:string;tedScan?:string;ojs?:string;authorityId?:number;noticeId?:number;inventoryOnly?:boolean;singlePageTotal?:number;daStrategy?:typeof DA_STRATEGY;cpvPrefix?:string;daScan?:string;daFallback?:boolean;metadataRawId?:number;backfill?:boolean;audit?:string;awardScan?:string;awardCpv?:string;awardOnline?:true;totalRestart?:number;relist?:string}&Partial<NoticeDetailParams>;status?:string;priority:number;error?:string}
 /** Priority at or above this is background work: claimed only by enabled background lanes once ordinary work is empty. */
 export const BACKGROUND_PRIORITY=50;
 /** F27 record-level verification: contract pages fetched again and archived under their own
@@ -23,10 +23,20 @@ export function validateContractsAudit({stream,kind,params}:Pick<Task,'stream'|'
 export interface PageResult {total:number;ids:number[];identities?:string[];items?:Record<string,unknown>[];sourceTotal?:number}
 export interface TaskPlan {status:'complete'|'split';result:PageResult|{detail:true};docs:ArchivableDocument[];children:Task[]}
 export class NoticePageOverlapError extends Error { constructor(readonly total:number){super('SEAP a repetat înregistrări între pagini.');} }
+/** How a task failed by PageTotalChangedError reads in the queue. */
+export const PAGE_TOTAL_CHANGED='Totalul s-a modificat în timpul paginării';
 /** A day's list total moved between its pages: SEAP was still adding records to that day. The runner lists the day
  * again from its first page (TOTAL_RESTART_LIMIT times) before the day becomes that task's gap. */
-export class PageTotalChangedError extends Error { constructor(){super('Totalul s-a modificat în timpul paginării; necesită reverificare.');} }
+export class PageTotalChangedError extends Error { constructor(){super(`${PAGE_TOTAL_CHANGED}; necesită reverificare.`);} }
 export const TOTAL_RESTART_LIMIT=3;
+/** A notice day listed again from its first page (notice-relist.ts) is labelled by the night that ordered it, or by the
+ * day and hour of an operator's command; each label is its own partition, so no page of an earlier listing is reused. */
+export const RELIST_LABEL=/^\d{4}-\d{2}-\d{2}(T\d{2})?$/;
+export function validateRelistScope({stream,kind,params:p}:Pick<Task,'stream'|'kind'|'params'>){
+ if(p.relist===undefined)return;
+ if(kind!=='list'||!['tenders','awards'].includes(stream)||p.inventoryOnly||!p.from||p.from!==p.to||!/^\d{4}-\d{2}-\d{2}$/.test(p.from)||typeof p.relist!=='string'||!RELIST_LABEL.test(p.relist))
+  throw Error('Recitirea de la capăt se aplică doar listei de anunțuri a unei singure zile.');
+}
 export function noticePageSize(t:Pick<Task,'kind'|'params'>){
  const n=t.params.singlePageTotal;
  if(n===undefined)return 100;
@@ -87,9 +97,10 @@ export function task(batch:string,stream:Stream,kind:Task['kind'],params:Task['p
  validateDaAwardScope({stream,kind,params});
  validateTedScope({stream,kind,params});
  validateContractsAudit({stream,kind,params});
+ validateRelistScope({stream,kind,params});
  if(params.totalRestart!==undefined&&(!['list','catalogue','da','da-award'].includes(kind)||!Number.isSafeInteger(params.totalRestart)||params.totalRestart<1||params.totalRestart>TOTAL_RESTART_LIMIT))throw Error('Reluarea unei liste după schimbarea totalului are un număr nevalid.');
  const identity=stream==='tenders'&&kind==='detail'?participationKey(params.noticeId!,params.noticeType):params.authorityId??params.noticeId??params.publicationNumber??params.ojs??'';
- const partition=[stream,kind,identity,params.from??'',params.to??''].join(':')+(kind==='detail'&&params.part&&params.part!=='root'?`:${params.part}:${params.lotId??''}`:'')+(params.inventoryOnly?':inventory':'')+(params.singlePageTotal===undefined?'':`:single:${params.singlePageTotal}`)+(params.daStrategy?`:cpv-day:${params.daScan}:${params.cpvPrefix??'all'}:${params.daFallback?'fallback':'national'}`:'')+(params.tedScan?`:scan:${params.tedScan}`:'')+(params.audit?`:audit:${params.audit}`:'')+(kind==='da-award'?`:award:${params.awardScan}:${params.awardOnline?'online:':''}${params.awardCpv??'all'}${params.backfill?':backfill':''}`:'')+(params.totalRestart?`:restart:${params.totalRestart}`:'');
+ const partition=[stream,kind,identity,params.from??'',params.to??''].join(':')+(kind==='detail'&&params.part&&params.part!=='root'?`:${params.part}:${params.lotId??''}`:'')+(params.inventoryOnly?':inventory':'')+(params.singlePageTotal===undefined?'':`:single:${params.singlePageTotal}`)+(params.daStrategy?`:cpv-day:${params.daScan}:${params.cpvPrefix??'all'}:${params.daFallback?'fallback':'national'}`:'')+(params.tedScan?`:scan:${params.tedScan}`:'')+(params.audit?`:audit:${params.audit}`:'')+(kind==='da-award'?`:award:${params.awardScan}:${params.awardOnline?'online:':''}${params.awardCpv??'all'}${params.backfill?':backfill':''}`:'')+(params.relist?`:relist:${params.relist}`:'')+(params.totalRestart?`:restart:${params.totalRestart}`:'');
  return {batch_id:batch,key:`${partition}:${params.page}`,partition,stream,kind,params,priority};
 }
 const document=(stream:Stream,id:number,version:string,payload:unknown):ArchivableDocument=>({source:'elicitatie',externalId:`${stream==='tenders'?'tender':stream==='awards'?'award':'da'}:${id}`,endpointVersion:version,payload});
@@ -98,6 +109,7 @@ export function planResponse(t:Task,value:unknown,previous:PageResult[],batchEnd
  if(t.params.inventoryOnly&&(t.kind!=='list'||!['tenders','awards'].includes(t.stream)))throw Error('Inventory mode supports notice lists only');
  noticePageSize(t);
  validateContractsAudit(t);
+ validateRelistScope(t);
  if(t.stream==='ted')return planTedTask(t,value,previous);
  if(t.kind==='da-award')return planDaAward(t,value,previous);
  if(t.kind==='cpv-catalogue')return planCpvCatalogue(t,value,previous);

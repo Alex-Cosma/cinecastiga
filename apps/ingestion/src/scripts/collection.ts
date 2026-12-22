@@ -1,5 +1,6 @@
 import {activateNationalDa} from '../collection/da-activation.js';
 import {advanceRecovery} from '../collection/advance.js';
+import {advanceAndRelist,relistNoticeDay} from '../collection/notice-relist.js';
 import {enqueueAwardDetailBackfill,refillAwardBackfill,retryFailedAwardBackfill,retryFailedAwardContractPages,retryFailedOrdinaryAwardDetails,setBackgroundLanes} from '../collection/award-backfill.js';
 import {enqueueDaDetailBackfill,pruneDaDetailTasks,refillDaDetailBackfill,retryFailedDaDetails} from '../collection/da-detail-backfill.js';
 import {enqueueDaAwardBackfill} from '../collection/da-award-backfill.js';
@@ -29,6 +30,12 @@ try{
   // Contract pages of award notices that failed on proxy errors (not the pages of a contracts audit).
   if(args.length!==1)throw Error('Usage: collection retry-failed-award-contracts');
   console.log(JSON.stringify({...await retryFailedAwardContractPages(q),networkRequests:0}));
+ }
+ else if(args[0]==='relist-notice-day'){
+  // One closed day of award or participation notices listed again from its first page. No source traffic here.
+  const streamArg=args.find(a=>a.startsWith('--stream=')),dayArg=args.find(a=>a.startsWith('--day='));
+  if(!streamArg||!dayArg||args.length!==3)throw Error('Usage: collection relist-notice-day --stream=awards|tenders --day=YYYY-MM-DD');
+  console.log(JSON.stringify({...await relistNoticeDay(q,{stream:streamArg.split('=')[1]!,day:dayArg.split('=')[1]!,actor:process.env['SEAP_OPERATOR']||'operator'}),networkRequests:0}));
  }
  else if(args[0]==='backfill-award-details'){
   const limitArg=args.find(a=>a.startsWith('--limit='));if(!limitArg)throw Error('--limit=N is required');
@@ -86,7 +93,7 @@ try{
    const lane=async(index:number)=>{
     while(!stopping&&attempts<bound){
      const [session]=await lock`select pg_backend_pid() pid`;if(session?.pid!==l.pid){stopping=true;throw Error('Recovery lock session lost');}
-     if(index===0&&bound===Infinity&&Date.now()>=nextAdvance){await advanceRecovery(q);nextAdvance=Date.now()+60000;}
+     if(index===0&&bound===Infinity&&Date.now()>=nextAdvance){await advanceAndRelist(q);nextAdvance=Date.now()+60000;}
      if(index===0&&bound===Infinity&&!refilling&&!stopping&&Date.now()>=nextRefill)refill();
      if(index===0&&bound===Infinity&&!daRefilling&&!stopping&&Date.now()>=nextDaRefill)daRefill();
      // Start work only in lanes enabled by the current operator setting.
@@ -101,5 +108,5 @@ try{
    const failed=results.find(r=>r.status==='rejected');if(failed?.status==='rejected')throw failed.reason;
    console.log(JSON.stringify({event:'recovery-worker-exit',tasks:attempts,bounded:bound!==Infinity}));
   }finally{await lock`select pg_advisory_unlock(${RECOVERY_LOCK[0]},${RECOVERY_LOCK[1]})`.catch(()=>{});lock.release();}
- }else throw Error('Usage: collection seed [closed-end-day] | follow-latest | national-da | ted-enable | backfill-award-details --limit=N [--pilot] | backfill-award-details --retry-failed | retry-failed-award-details | retry-failed-award-contracts | backfill-da-details --limit=N [--pilot] [--from=YYYY-MM-DD] [--restart] | backfill-da-details --retry-failed | backfill-da-awards --from=YYYY-MM-DD --to=YYYY-MM-DD | background-lanes <0..30> | contracts-audit --tag=<tag> < ids | contracts-audit --cancel --tag=<tag> | contracts-audit --capability | run [--max-tasks=N]');
+ }else throw Error('Usage: collection seed [closed-end-day] | follow-latest | national-da | ted-enable | backfill-award-details --limit=N [--pilot] | backfill-award-details --retry-failed | retry-failed-award-details | retry-failed-award-contracts | relist-notice-day --stream=awards|tenders --day=YYYY-MM-DD | backfill-da-details --limit=N [--pilot] [--from=YYYY-MM-DD] [--restart] | backfill-da-details --retry-failed | backfill-da-awards --from=YYYY-MM-DD --to=YYYY-MM-DD | background-lanes <0..30> | contracts-audit --tag=<tag> < ids | contracts-audit --cancel --tag=<tag> | contracts-audit --capability | run [--max-tasks=N]');
 }finally{await closeSharedDb();}
