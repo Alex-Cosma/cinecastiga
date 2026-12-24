@@ -86,7 +86,7 @@ export default function ValueReview() {
       {data && <span className="subtle">{data.waiting} de decis · {data.excluded} scoase · {data.kept} rămân</span>}
       <button type="button" className="text-button people-reload" disabled={busy} onClick={() => void load()}>Actualizează</button>
     </div>
-    <p className="section-description">Aici hotărăști ce achiziții directe ies din totaluri pentru că au valoarea greșită: doar cu dovezi foarte bune. Cele scoase rămân pe pagina instituției și a firmei, cu motivul. Până la ridicarea limitei de 2 mil. lei, totalurile nu se schimbă.</p>
+    <p className="section-description">Aici hotărăști ce achiziții directe ies din totaluri pentru că au valoarea greșită: doar cu dovezi foarte bune. Cele scoase rămân pe pagina instituției și a firmei, cu motivul. O decizie intră în totaluri la următoarea procesare.</p>
     {error && <p className="people-alert" role="alert">{error}</p>}
     {!data && !error && <p className="value-quiet" role="status">Se încarcă lista…</p>}
     {data && <>

@@ -1,5 +1,5 @@
 import type { DbSql } from "@seap/db";
-import { andAll, asksWinners, DA_PLAFOND_RON, groupPredicates, rowPredicates, seatOf, type PredicateCtx } from "./predicates";
+import { andAll, asksWinners, groupPredicates, rowPredicates, seatOf, type PredicateCtx } from "./predicates";
 import { planRollup, rollupRows } from "./rollups";
 import { factsSource } from "./trend-partition";
 
@@ -42,7 +42,7 @@ export const RELATION_MIN_RECORDS = 3;
 function everyChannel(sql: DbSql): Fragment {
   return sql`(
     select authority_id, supplier_id, closing_value, finalization_date from marts.da_transactions
-    where closing_value > 0 and closing_value <= ${DA_PLAFOND_RON}
+    where closing_value > 0
     union all
     select authority_id, supplier_id, closing_value, finalization_date from marts.contract_transactions
     where closing_value > 0

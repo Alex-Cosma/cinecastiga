@@ -62,7 +62,6 @@ async function load(q: DbSql) {
     (105,'DA105',1,'Primaria Unu',14,'Epsilon SRL','Cluj','45000000-7',200,'2025-01-15 10:00'),
     (106,'DA106',1,'Primaria Unu',15,'Zeta SRL','Cluj','30190000-7',50,'2019-07-01 10:00'),
     (107,'DA107',2,'Spital Doi',10,'Alfa SRL','Iasi','33600000-6',1000,'2025-02-01 10:00'),
-    (108,'DA108',1,'Primaria Unu',10,'Alfa SRL','Cluj','33600000-6',2500000,'2025-08-01 10:00'),
     (109,'DA109',1,'Primaria Unu',11,'Beta SRL','Cluj','33600000-6',0,'2025-08-02 10:00')`;
   await q`insert into marts.contract_transactions (contract_id,contract_no,authority_id,authority_name,supplier_id,supplier_name,county,cpv_code,closing_value,finalization_date,ca_notice_id,n_winners,contract_value_full) values
     (202,'C202',1,'Primaria Unu',11,'Beta SRL','Cluj','45233140-2',6000,'2024-09-01',902,2,12000),
@@ -72,7 +71,7 @@ async function load(q: DbSql) {
     await q`insert into marts.entity_profile (entity_id, role, name_display, county, n_das, n_contracts, total_ron_split)
       select g.id, ${role}, e.name_display, null, g.n_das, g.n_contracts, g.v from (
         select ${id} id, count(*) filter (where src = 'da')::int n_das, count(*) filter (where src = 'contracts')::int n_contracts, sum(cv) v from (
-          select authority_id, supplier_id, 'da' src, closing_value cv from marts.da_transactions where closing_value > 0 and closing_value <= 2000000
+          select authority_id, supplier_id, 'da' src, closing_value cv from marts.da_transactions where closing_value > 0
           union all select authority_id, supplier_id, 'contracts', closing_value from marts.contract_transactions where closing_value > 0
         ) x where ${id} is not null group by 1
       ) g join core.entities e on e.id = g.id`;
@@ -279,7 +278,7 @@ describe.runIf(Boolean(connection))("F4: the relations, network-2 and sankey-2 (
         select d.supplier_id::text id, sum(d.closing_value)::float8 v, count(*)::int n
         from (select authority_id, supplier_id, closing_value, 'da' src from marts.da_transactions union all
               select authority_id, supplier_id, closing_value, 'contracts' from marts.contract_transactions) d
-        where d.closing_value > 0 and (d.src = 'contracts' or d.closing_value <= 2000000) and d.authority_id = 1 and d.supplier_id is not null
+        where d.closing_value > 0 and d.authority_id = 1 and d.supplier_id is not null
         group by 1 order by 2 desc, 1 limit 14` as unknown as { id: string; v: number; n: number }[];
       expect(d.lists.all.rows.slice(0, 14).map((r) => ({ id: r.entityId, v: r.value, n: r.count }))).toEqual(before);
       // The archive's last complete year: the fixture's coverage says none, so the year before its last (2025).

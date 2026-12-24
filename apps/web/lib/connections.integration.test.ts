@@ -23,7 +23,7 @@ describe.skipIf(!url)("procurement relationships (isolated PostgreSQL)", () => {
       select 887742000+n,${a}::bigint,887741000+n,1,'2024-06-01' from generate_series(1,24) n`;
     await sql`insert into marts.da_transactions(sicap_da_id,authority_id,supplier_id,closing_value,finalization_date) values
       (887743001,${a},${s},100.0001,'2025-01-02'),(887743002,${a},${s},2.003,null),
-      (887743003,${a},${s},2000001,'2025-01-03'),(887743004,${a},${s},0,'2025-01-03'),(887743005,${a},${s},-3,'2025-01-03'),
+      (887743004,${a},${s},0,'2025-01-03'),(887743005,${a},${s},-3,'2025-01-03'),
       (887743006,${a},null,7.25,'2025-01-03'),(887743007,${b},${s},50,'2023-03-04'),
       (887743008,${a},${a},6.75,'2025-01-03')`;
     await sql`insert into marts.contract_transactions(contract_id,supplier_id,authority_id,closing_value,contract_value_full,n_winners,finalization_date,also_in_ted,ted_pubnum) values

@@ -2,12 +2,12 @@ import { canonicalAskIdentities } from "./canonical-identities";
 import { retiredChoicesText } from "./retired-terms";
 import { countWords } from "./answer-text";
 import { FORCE_CUSTOM_PLANS } from "../plan-cache";
-import { countedDa, daActivityDate, entityRedirectMap, type DbSql } from "@seap/db";
+import { countedDa, daActivityDate, daValueHeldPublished, entityRedirectMap, type DbSql } from "@seap/db";
 import { LOCAL_ADMIN_KIND, namedKind, NEWER_VERSION_LINK, unimplementedSpecKeys, type AskSpec, type Dim, type MonthWindow, type TrendChange } from "./spec";
 import type { Grounding } from "./ground";
 import { EVIDENCE_CSV_LIMIT, PROFILE_BLOCKS, riskBucketScore, sumDecimalStrings, validateEvidenceScope, type EvidenceScope, type EvidenceStatus, type EvidenceProfile } from "./evidence";
 import {
-  andAll, asksWinners, DA_PLAFOND_RON, displayPredicates, employeesBounds, employeesCond, ENTITY_CARD_MIN_DAS, fold, fullValueUnion, groupPredicates, isEveryChange, newFirmCond, ownCountySql, perCapitaPredicate, plafondFor, populationReadsValue, predicateContext,
+  andAll, asksWinners, LEGACY_DA_BOUND, displayPredicates, employeesBounds, employeesCond, ENTITY_CARD_MIN_DAS, fold, fullValueUnion, groupPredicates, isEveryChange, newFirmCond, ownCountySql, perCapitaPredicate, plafondFor, populationReadsValue, predicateContext,
   profileCounty as profileCountyOf, profileMinDas, profilePredicates, RISK_MIN_DAS, rowPredicates, seatOf, trendGroupOf, trendGroupSql, trendYearsPredicate, winnersPredicates, type PredicateCtx, type TrendGroup,
 } from "./predicates";
 import { authorityKindIds, KIND_LABEL } from "./authority-kind";
@@ -83,13 +83,12 @@ import { blankCard, PODIUM_PLACES, podiumPlaceIds, RISK_LISTED, type LegacyTies,
  * silently.
  */
 
-/** The DA plausibility bound is written with the other conditions (predicates.ts); its readers import it from here. */
-export { DA_PLAFOND_RON };
 /** Contracts above CONTRACT_VALUE_CAP_RON (@seap/db) reach the marts only when the last review admitted them
  * (19 November 2026): every contract answer says so; the entity page lists the ones held out. */
-/** Same wording as /metodologie: an analytical filter, never a claim that the record is wrong (audit F25). */
+/** Direct acquisitions count at any size (owner, 21 December 2026); one leaves the totals only by a decision on its
+ * value and is then listed on the institution's page. The constant keeps the name it had under the bound. */
 export const DA_PLAFOND_CAVEAT =
-  `Achizițiile directe peste ${(DA_PLAFOND_RON / 1_000_000).toLocaleString("ro-RO")} milioane lei sunt excluse (filtru analitic de plauzibilitate, nu pragul legal și nici dovada unei erori).`;
+  "Achizițiile directe intră în totaluri la orice valoare. Cele cu valoare greșită în sursă, scoase prin decizie, apar pe pagina instituției, în „În afara totalurilor”.";
 export const CONTRACT_CAP_CAVEAT =
   "Contractele prin proceduri peste 1 miliard lei intră în totaluri doar dacă anunțul lor nu le contrazice valoarea. Cele ținute afară, la fel ca cele cu valoare probabil greșită în sursă, apar marcate pe pagina instituției.";
 /** Historical profiles drop it with the stream caveats: their own source line replaces them. */
@@ -1226,10 +1225,8 @@ async function runSpecData(
     }
   }
 
-  // Plafond is a DA-specific plausibility bound (legal DA ceiling ≈ 2M works /
-  // far less for goods). Contracts are legitimately huge; their bound (1 mld)
-  // was applied at mart build time and is disclosed by CONTRACT_CAP_CAVEAT
-  // above. On "all" it binds only the DA branch (plafondFor).
+  // The direct acquisitions' caveats, wherever they are read (plafondFor names the stream). The contracts' bound
+  // (1 mld) was applied at mart build time and is disclosed by CONTRACT_CAP_CAVEAT above.
   if (plafondFor(dataset) !== "none") {
     caveats.push(DA_PLAFOND_CAVEAT, DA_ACCEPTED_CAVEAT);
   }
@@ -1424,8 +1421,8 @@ async function runSpecData(
     && spec.population?.operator === "and" && spec.population.groups.length === 1
     && populationGroup?.operator === "and" && populationGroup.conditions.length === 1
     && populationCondition?.field === "value" && populationCondition.op === "lte"
-    && populationCondition.value === String(DA_PLAFOND_RON);
-  // Bare national query, or the exact DA bound represented in the mart:
+    && populationCondition.value === LEGACY_DA_BOUND;
+  // Bare national query, or a link saved with the lifted DA bound as its population (read as none, predicates.ts):
   // serve the precomputed agg_* marts — same union, same plafond semantics,
   // rebuilt with the other marts. Live scans over 20M rows cost 12-17s here.
   // Every condition of the records; the firms' size is an attribute of the firm (entityAttr, plan §2.5), apart.
@@ -1527,7 +1524,7 @@ async function runSpecData(
       if (/^(Sursă:|Valorile peste)/.test(caveats[i]!) || caveats[i] === CONTRACT_CAP_CAVEAT || caveats[i] === DA_ACCEPTED_CAVEAT) caveats.splice(i, 1);
     }
     caveats.push(
-      "Sursă: profiluri istorice de achiziții directe, cu valori pozitive de cel mult 2 milioane lei. Totalurile sunt valori înregistrate, nu plăți. Lista surselor folosește aceeași selecție.",
+      "Sursă: profiluri istorice de achiziții directe, cu valori pozitive. Totalurile sunt valori înregistrate, nu plăți. Lista surselor folosește aceeași selecție.",
     );
     caveats.push(
       "Riscul (0–100) este un semnal statistic, nu o dovadă de neregulă și nu o probabilitate de corupție. Tiparele au explicații legitime posibile — verifică întotdeauna detaliile.",
@@ -3190,7 +3187,7 @@ export async function runRows(
     left join core.cpv_codes cpv on cpv.code = da.cpv_code
     -- The profile's population (rf-2026.27): what the totals count, the offline acquisitions too, each on its activity
     -- day; the state is the channel's mark, as in the transactions mart (daTx above).
-    where ${countedDa(sql, "da")} and da.closing_value > 0 and da.closing_value <= ${DA_PLAFOND_RON}
+    where ${countedDa(sql, "da")} and da.closing_value > 0 and not ${daValueHeldPublished(sql, "da")}
       and ${partyCore} in (select entity_id from ${cohort} selected_profiles)
       ${smallFirmCohort ? sql`and da.supplier_entity_id in (select entity_id from ${cohort} indexed_profiles)` : sql``}
   )` : dataset === "da" ? daTx : dataset === "contracts" ? contractTx : sql`(select * from ${daTx} direct_rows union all select * from ${contractTx} contract_rows)`;
@@ -3199,7 +3196,7 @@ export async function runRows(
   // the two years of a trend, the value winner, the drawer's scope and its exclusions.
   const parts: ReturnType<DbSql>[] = profile ? [sql`true`] : rowPredicates(ctx, { years: spec.block !== "trend" });
   if (profile) {
-    notes.push("Profil istoric: achiziții directe, cu valoare pozitivă de cel mult 2 milioane lei. Totalul reprezintă valori înregistrate, nu plăți.");
+    notes.push("Profil istoric: achiziții directe, cu valoare pozitivă. Totalul reprezintă valori înregistrate, nu plăți.");
     notes.push("Subiectul și perioada întrebării nu restrâng profilurile istorice; județul și tipul instituției selectează populația comparată. Riscul este un semnal statistic, nu o dovadă de neregulă.");
     // entity_card-3: a group in which nobody has a score („Nu are semnale în profil”) shows no row; its sources are still
     // the first profiles by value.
@@ -3219,12 +3216,12 @@ export async function runRows(
     if (spec.filters.firmSeat || spec.filters.seatCounty) notes.push(seatNote(ctx.seatColumn));
     if (spec.filters.purchaseKind && !ctx.purchaseKind) notes.push(kindLeftOutNote(spec.filters.purchaseKind, grounding.cpv?.term ?? spec.filters.cpvTerm));
     // F3's lower size on the direct acquisitions, again on da_tx_value_desc_idx's key with the DA ceiling (the same
-    // records: a DA's size is its value, at most 2 mil. lei in every aggregate): few reach 1 mil. lei (213 in the
+    // records: a DA's size is its value): few reach 1 mil. lei (213 under 2 mil. lei in the
     // archive), so their range of the index finds them, where the drawer read a whole index of the period for them
     // (national, 2025: 1.4 s for the totals, 1.0 s for the page; S5 PRE-sources). On the union `src` is each branch's
     // constant, so the contracts keep their plans.
     if (dataset !== "contracts" && spec.filters.purchaseValueMin != null && valueIndex)
-      parts.push(sql`(d.src <> 'da' or - d.closing_value between ${-DA_PLAFOND_RON}::numeric and ${-spec.filters.purchaseValueMin}::numeric)`);
+      parts.push(sql`(d.src <> 'da' or - d.closing_value <= ${-spec.filters.purchaseValueMin}::numeric)`);
     const isRelationship = spec.block === "network" || spec.block === "sankey";
     if (isRelationship) {
       if (!focalId) return { error: "Lipsește entitatea centrală." };
@@ -3324,7 +3321,6 @@ export async function runRows(
     if (scope.consortium) parts.push(sql`d.n_winners > 1`);
     if (scope.singleBid) parts.push(sql`d.src = 'contracts' and d.is_single_bidder = true and d.procedure_type = any(${sql.array([...COMPETITION_PROCEDURES])}::text[])`);
     notes.push("Valoare înregistrată în achiziții, nu dovada plății. Achizițiile directe din acest rezultat sunt acceptate în catalog sau publicate offline. Valorile nule sau nepozitive nu intră în agregatul de achiziții.");
-    if (dataset !== "contracts") notes.push("Achizițiile directe peste 2 milioane lei sunt excluse prin același plafon de plauzibilitate ca în răspuns.");
     if (dataset !== "da") notes.push(CONTRACT_CAP_CAVEAT);
     if (dataset !== "da") notes.push(oneFirm
       ? "Un contract cu mai mulți câștigători apare cu valoarea întreagă și cu ceilalți câștigători numiți; SEAP nu publică partea fiecăruia."
@@ -3803,7 +3799,7 @@ export async function runRows(
     const allDa = cohortRolled && profileWalk && wanted <= PROFILE_VALUE_KEYS ? await daRecordCount(s) : null;
     const walkLength = allDa === null ? null : wanted * allDa / Math.max(1, Number(cohortFigures?.records ?? 0));
     const valueKeys = walkLength !== null && walkLength * 1.5 <= profileLimits.walk
-      ? await profileValueKeys(s, cohort as unknown as ReturnType<DbSql>, role as "authority" | "supplier", { limit: wanted, walk: profileLimits.walk, ceiling: DA_PLAFOND_RON }) : null;
+      ? await profileValueKeys(s, cohort as unknown as ReturnType<DbSql>, role as "authority" | "supplier", { limit: wanted, walk: profileLimits.walk }) : null;
     const keyedPage = valueKeys && valueKeys.length >= Math.min(wanted, total) ? valueKeys : null;
     // The page lists one row per contract among the rows the list and its local filters keep (onePerContract). From
     // here on the page's own conditions and its branches' carry it, so each branch stops at rows the page shows.
@@ -4192,7 +4188,7 @@ function buildDisplaySql(spec: AskSpec, w: PredicateCtx): string {
     case "fact_check":
       // fact_check-2: the verdict counts these records, then what the sums leave out of the pair (lib/ask/fact-check.ts).
       return `select count(*), sum(closing_value)\nfrom ${dtable}\nwhere ${where};` +
-        "\n-- în afara sumelor, aceeași pereche: achizițiile directe peste 2 mil. lei sau fără valoare pozitivă (da_transactions);" +
+        "\n-- în afara sumelor, aceeași pereche: achizițiile directe fără valoare pozitivă (da_transactions);" +
         "\n-- din core.contracts ⨝ core.awards ⨝ core.contract_winners: acordurile-cadru (plafoane), identitățile nesigure," +
         "\n-- contractele peste 1 mld. lei ținute afară (contractValueHeld), fără valoare în lei și cele cu tipul contrazis de titlu (contractKind, canonicalContract, @seap/db)";
     case "trend": {

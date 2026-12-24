@@ -10,8 +10,8 @@ type Query = DbSql | Parameters<Parameters<DbSql['begin']>[1]>[0];
  * trends, the paged and filtered national rankings, the minimum-records
  * threshold, breakdowns). Each holds the population of every Ask aggregate,
  * so an answer read from it equals the live one: accepted DAs with
- * 0 < closing_value <= DA_PLAFOND_RON (the analysis ceiling of
- * apps/web/lib/ask/compile.ts, which binds every DA aggregate) and contract
+ * closing_value > 0 (the mart holds no acquisition taken out of the totals for
+ * its value; the bound of 2 mil. lei was lifted, migration 0135) and contract
  * allocations with closing_value > 0 (the 1 bn lei contract ceiling is applied
  * when contract_transactions is built). Sums are exact numeric sums, so
  * summing groups again gives the live total to the last decimal.
@@ -162,11 +162,6 @@ export const ASK_MIX_TABLES = ['agg_months', 'agg_national_mix'] as const satisf
  */
 export const ASK_JOINT_TABLES = ['agg_pair_year', 'agg_entity_month', 'agg_entity_year', 'agg_entity_kind_year', 'agg_entity_kind_month', 'agg_pair_kind_year'] as const satisfies readonly AskRollupTable[];
 
-/** The DA ceiling written (as a literal, like the agg_* builds) into the three
- * statements below; equal to DA_PLAFOND_RON in apps/web/lib/ask/compile.ts,
- * which the parity test checks. */
-export const ASK_ROLLUP_DA_CEILING = 2_000_000;
-
 /**
  * The lower bounds of the size ranges after the first (lei, [min, max)):
  * range 0 is under 10.000 lei, range 3 from 1 mil. lei. Equal to the bounds of
@@ -210,7 +205,7 @@ export async function buildAskRollups(q: Query): Promise<AskRollupsReport> {
            ${jointSums(q, q`x`)}
     from (
       select authority_id, supplier_id, county, finalization_date, closing_value, 'da'::text src, ${jointDirectInputs(q)}
-      from marts.da_transactions where closing_value > 0 and closing_value <= 2000000
+      from marts.da_transactions where closing_value > 0
       union all
       select ct.authority_id, ct.supplier_id, ct.county, ct.finalization_date, ct.closing_value, 'contracts', ${jointContractInputs(q)}
       from ${jointContractRows(q)} where ct.closing_value > 0
@@ -273,7 +268,7 @@ export async function buildAskRollups(q: Query): Promise<AskRollupsReport> {
            min(x.finalization_date) d0, max(x.finalization_date) d1
     from (
       select county, cpv_code, finalization_date, closing_value, 'da'::text src
-      from marts.da_transactions where closing_value > 0 and closing_value <= 2000000
+      from marts.da_transactions where closing_value > 0
       union all
       select county, cpv_code, finalization_date, closing_value, 'contracts'
       from marts.contract_transactions where closing_value > 0
@@ -348,7 +343,7 @@ export async function buildAskKindRollup(q: Query): Promise<number> {
                ${jointSums(q, q`u`)}
         from (
           select authority_id, supplier_id, county, cpv_code, finalization_date, closing_value, 'da'::text src, closing_value full_value, ${jointDirectInputs(q)}
-          from marts.da_transactions where closing_value > 0 and closing_value <= 2000000
+          from marts.da_transactions where closing_value > 0
           union all
           select ct.authority_id, ct.supplier_id, ct.county, ct.cpv_code, ct.finalization_date, ct.closing_value, 'contracts', coalesce(ct.contract_value_full, ct.closing_value), ${jointContractInputs(q)}
           from ${jointContractRows(q)} where ct.closing_value > 0
@@ -391,7 +386,7 @@ export async function buildAskKindMonthRollups(q: Query): Promise<Record<(typeof
            ${jointSums(q, q`u`)}
     from (
       select authority_id, supplier_id, county, cpv_code, finalization_date, closing_value, 'da'::text src, ${jointDirectInputs(q)}
-      from marts.da_transactions where closing_value > 0 and closing_value <= 2000000
+      from marts.da_transactions where closing_value > 0
       union all
       select ct.authority_id, ct.supplier_id, ct.county, ct.cpv_code, ct.finalization_date, ct.closing_value, 'contracts', ${jointContractInputs(q)}
       from ${jointContractRows(q)} where ct.closing_value > 0
@@ -474,7 +469,7 @@ export async function buildAskMapRollup(q: Query): Promise<number> {
            sum(x.closing_value) v, count(*) n, max(x.record_value) mx
     from (
       select authority_id, supplier_id, county, cpv_code, finalization_date, closing_value, 'da'::text src, closing_value record_value
-      from marts.da_transactions where closing_value > 0 and closing_value <= 2000000
+      from marts.da_transactions where closing_value > 0
       union all
       select authority_id, supplier_id, county, cpv_code, finalization_date, closing_value, 'contracts', coalesce(contract_value_full, closing_value)
       from marts.contract_transactions where closing_value > 0
@@ -504,7 +499,7 @@ export async function buildAskMixRollups(q: Query): Promise<Record<(typeof ASK_M
            sum(x.closing_value) v, count(*) n, max(x.record_value) mx
     from (
       select county, cpv_code, finalization_date, closing_value, 'da'::text src, closing_value record_value
-      from marts.da_transactions where closing_value > 0 and closing_value <= 2000000
+      from marts.da_transactions where closing_value > 0
       union all
       select county, cpv_code, finalization_date, closing_value, 'contracts', coalesce(contract_value_full, closing_value)
       from marts.contract_transactions where closing_value > 0
@@ -526,7 +521,7 @@ export async function buildAskMixRollups(q: Query): Promise<Record<(typeof ASK_M
            sum(x.closing_value) v, count(*) n
     from (
       select supplier_id, county, cpv_code, finalization_date, closing_value, 'da'::text src, null::text procedure_type, closing_value full_value, null::boolean offers
-      from marts.da_transactions where closing_value > 0 and closing_value <= 2000000
+      from marts.da_transactions where closing_value > 0
       union all
       select supplier_id, county, cpv_code, finalization_date, closing_value, 'contracts', procedure_type, coalesce(contract_value_full, closing_value), is_single_bidder
       from marts.contract_transactions where closing_value > 0

@@ -77,7 +77,7 @@ const readRows: ReadRows = async (sql, list, ready) => {
           sum(x.closing_value)::float8 v, count(*)::float8 n
         from (
           select authority_id, cpv_code, finalization_date, closing_value, 'da'::text src
-          from marts.da_transactions where authority_id = any(${ids}::bigint[]) and closing_value > 0 and closing_value <= 2000000
+          from marts.da_transactions where authority_id = any(${ids}::bigint[]) and closing_value > 0
           union all
           select authority_id, cpv_code, finalization_date, closing_value, 'contracts'
           from marts.contract_transactions where authority_id = any(${ids}::bigint[]) and closing_value > 0
@@ -414,7 +414,7 @@ export async function getMapUat(s: MapSelection, siruta: number): Promise<MapUat
   const suppliers = ids.length ? (await sql`
     select x.supplier_id::text id, e.name_display name, sum(${supplierValue})::float8 value, count(*)::int records, bool_or(x.j) estimated from (
       select supplier_id, closing_value v, finalization_date d, cpv_code c, false j from marts.da_transactions
-        where authority_id = any(${sql.array(ids)}::bigint[]) and closing_value > 0 and closing_value <= 2000000 and supplier_id is not null and ${s.dataset !== "contracts"}
+        where authority_id = any(${sql.array(ids)}::bigint[]) and closing_value > 0 and supplier_id is not null and ${s.dataset !== "contracts"}
       union all
       -- The firms of a UAT divide its total, so a contract with several winners stays split equally between them, and
       -- a firm whose sum includes such a share says it is an estimate (j).

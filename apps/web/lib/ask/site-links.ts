@@ -19,7 +19,7 @@ export const COMMUNES_BREAKDOWN_SPEC: AskSpec = { block: "breakdown", dataset: "
 export const AUTHORITY_CLOUD_SPEC: AskSpec = { block: "scatter", dim: "authority", measure: "value", filters: {} };
 export const FIRM_DEPENDENCE_CLOUD_SPEC: AskSpec = { block: "scatter", dim: "supplier", measure: "value", filters: {}, scatter: { rankBy: "risk", flag: "da_dependence" } };
 /** Home national figures. The DA count states the plausibility bound the engine serves from agg_national. */
-export const NATIONAL_DA_COUNT_SPEC: AskSpec = { block: "stat", dataset: "da", measure: "count", filters: {}, population: { operator: "and", groups: [{ operator: "and", conditions: [{ field: "value", op: "lte", value: "2000000" }] }] } };
+export const NATIONAL_DA_COUNT_SPEC: AskSpec = { block: "stat", dataset: "da", measure: "count", filters: {} };
 export const NATIONAL_CONTRACT_COUNT_SPEC: AskSpec = { block: "stat", dataset: "contracts", measure: "count", filters: {} };
 export const NATIONAL_VALUE_SPEC: AskSpec = { block: "stat", dataset: "all", measure: "value", filters: {} };
 /** The home map's "Vezi harta" link. */

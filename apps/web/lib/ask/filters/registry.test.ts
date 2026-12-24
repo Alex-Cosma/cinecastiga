@@ -51,9 +51,9 @@ describe("the rules of a key (plan §2.4)", () => {
   // (TREND_RULES, F2) and the filter declares that same function, which runnableError runs.
   it("are those runnableError runs; no filter declares a rule it would not run", () => {
     const ruled = FILTER_DEFS.filter((def) => def.validate);
-    expect(ruled.map((def) => def.id)).toEqual(["purchaseKind", "procedure", "firmSeat", "seatCounty", "purchaseValue", "newSince", "mainClient", "dominantSupplier", "scatterFlag", "peers", "trendOrder", "trendMinBase", "trendFirstOnly", "timeseriesGrain", "timeseriesSplit", "timeseriesMonths", "networkPartners", "sharedPartners"]);
+    expect(ruled.map((def) => def.id)).toEqual(["purchaseKind", "procedure", "firmSeat", "seatCounty", "newSince", "mainClient", "dominantSupplier", "scatterFlag", "peers", "trendOrder", "trendMinBase", "trendFirstOnly", "timeseriesGrain", "timeseriesSplit", "timeseriesMonths", "networkPartners", "sharedPartners"]);
     expect(ruled.map((def) => def.validate)).toEqual([
-      SELECTION_RULES.purchaseKind, SELECTION_RULES.procedure, SEAT_RULES.firmSeat, SEAT_RULES.seatCounty, SELECTION_RULES.purchaseValue, WINNERS_RULES.newSince, WINNERS_RULES.mainClient, WINNERS_RULES.dominantSupplier, SCATTER_RULES.flag, peersRule, TREND_RULES.order, TREND_RULES.minBase, TREND_RULES.firstOnly,
+      SELECTION_RULES.purchaseKind, SELECTION_RULES.procedure, SEAT_RULES.firmSeat, SEAT_RULES.seatCounty, WINNERS_RULES.newSince, WINNERS_RULES.mainClient, WINNERS_RULES.dominantSupplier, SCATTER_RULES.flag, peersRule, TREND_RULES.order, TREND_RULES.minBase, TREND_RULES.firstOnly,
       TIMESERIES_RULES.grain, TIMESERIES_RULES.split, TIMESERIES_RULES.months, NETWORK_RULES.partners, COMPARE_RULES.sharedPartners,
     ]);
     // F4 (plan §3): one seat at a time, abroad without a size, a county of the seat where firms are the subject.
@@ -80,7 +80,6 @@ describe("the rules of a key (plan §2.4)", () => {
       [{ ...stat, filters: { cpvTerm: "45", purchaseKind: "produse" } }, SELECTION_RULES.purchaseKind],
       [{ ...stat, filters: { cpvTerm: "33600000", purchaseKind: "lucrari" } }, SELECTION_RULES.purchaseKind],
       [{ ...stat, dataset: "da", filters: { procedure: "deschisa" } }, SELECTION_RULES.procedure],
-      [{ ...stat, dataset: "da", filters: { purchaseValueMin: 2_500_000 } }, SELECTION_RULES.purchaseValue],
     ] as const) {
       const parsed = parseSpec(raw);
       if ("error" in parsed) throw new Error(parsed.error);

@@ -50,12 +50,12 @@ export async function buildEntityPackages(q: Query): Promise<number> {
     from (
       select t.authority_id eid, 'authority'::text role, left(t.finalization_date, 4)::int y, t.closing_value v, t.package pk
       from marts.da_transactions t
-      where t.closing_value > 0 and t.closing_value <= 2000000 and t.finalization_date is not null and t.authority_id is not null
+      where t.closing_value > 0 and t.finalization_date is not null and t.authority_id is not null
         and ${goodsPurchase(q, q`t.acquisition_type`, q`t.cpv_code`)}
       union all
       select t.supplier_id, 'supplier', left(t.finalization_date, 4)::int, t.closing_value, t.package
       from marts.da_transactions t
-      where t.closing_value > 0 and t.closing_value <= 2000000 and t.finalization_date is not null and t.supplier_id is not null
+      where t.closing_value > 0 and t.finalization_date is not null and t.supplier_id is not null
         and ${goodsPurchase(q, q`t.acquisition_type`, q`t.cpv_code`)}
     ) x
     group by eid, role, y`;

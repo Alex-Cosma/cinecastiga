@@ -89,7 +89,7 @@ describe("entity source pagination", () => {
     expect(await getEntityTransactions("123", "supplier", { filters: { tip: { kind: "options", values: ["excluse"] } } })).toEqual({ rows: [], total: 0 });
     expect(statements).toHaveLength(0);
     await getEntityTransactions("123", "supplier", { filters: {} });
-    for (const { query } of statements) expect(query).toContain("t.closing_value > 0 and t.closing_value <= ?");
+    for (const { query } of statements) expect(query).toMatch(/t\.closing_value > 0(?! and t\.closing_value <=)/);
   });
   it("filters signals on each channel by what its Semnale column shows", async () => {
     const statements = database();
@@ -140,7 +140,7 @@ describe("entity source pagination", () => {
     await getEntityTransactions("123", "supplier", { pageSize: 10, filters: { castigatori: { kind: "options", values: ["singura"] } } });
     for (const { query, values } of statements) {
       // The direct acquisitions in the total, unconditioned; the excluded ones stay for the type funnel to choose.
-      expect(query).toContain("from marts.da_transactions t where t.supplier_id = ? and t.closing_value > 0 and t.closing_value <= ? union all");
+      expect(query).toContain("from marts.da_transactions t where t.supplier_id = ? and t.closing_value > 0 union all");
       expect(query).not.toContain("t.closing_value is null or");
       expect(query).toContain("case when t.n_winners > 1 then ?::text else ?::text end = any(?::text[])");
       expect(values).toContainEqual(["singura"]);

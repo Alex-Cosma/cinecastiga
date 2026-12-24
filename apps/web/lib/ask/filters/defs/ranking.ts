@@ -1,5 +1,5 @@
 import { VALUE_RANGES, type ValueRange } from "../../purchase";
-import { LOCAL_ADMIN_KIND, SELECTION_RULES } from "../../spec";
+import { LOCAL_ADMIN_KIND } from "../../spec";
 import { TRANSACTION_FORMS } from "../context";
 import type { FilterDef } from "../types";
 import { alwaysScope, edited, levels, setFilters } from "./shared";
@@ -72,7 +72,6 @@ export const purchaseValue: FilterDef<ValueRange> = {
   write: (spec, value) => setFilters(spec, { purchaseValueMin: value?.purchaseValueMin, purchaseValueMax: value?.purchaseValueMax }),
   // The kit's ranges, and two bounds typed in ("Între … și … lei").
   choices: () => [...VALUE_RANGES.map(({ label: _label, ...range }) => range), { purchaseValueMin: 50_000, purchaseValueMax: 250_000 }],
-  validate: SELECTION_RULES.purchaseValue,
 };
 
 export const RANKING_DEFS: readonly FilterDef[] = [dim, measure, topN, purchaseValue];

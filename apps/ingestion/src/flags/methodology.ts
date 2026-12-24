@@ -76,6 +76,16 @@ import { FLAGS_METHODOLOGY_VERSION } from "@seap/db";
 //   million lei were within the plausibility limit and so in the totals. No threshold, formula or family changes.
 //   Not done, measured the same day: notices whose value differs from a catalogue record's by VAT or by under one
 //   leu. Of 3,018 such pairs, the titles of 1,044 agree; most of the rest are different purchases of one pair.
+// rf-2026.29: no bound on a direct acquisition's value (owner, 21 December 2026). Until now every rule, profile and
+//   total read the acquisitions of at most 2,000,000 lei (da_max_plausible), catalogue and offline alike. Now one of
+//   any size is read; it leaves the totals, the profiles and the rules only when an administrator has taken it out
+//   for its value, record by record, on very good evidence (app.da_value_decisions; the run's marts.da_value_review,
+//   read through daValueHeld; marts.da_transactions does not hold it, marts.da_outside_totals lists it with the
+//   reason). Live data of 24 December 2026: of the 360 counted acquisitions above 2,000,000 lei, 204 are taken out
+//   (25.7 bn lei), 147 are kept by decision (715 million lei) and 9 wait for one (77 million lei) and count meanwhile.
+//   The threshold da_max_plausible stays in core.risk_thresholds, read by nothing. „Declarate directe, peste plafon”
+//   can now name a catalogue acquisition above 2,000,000 lei (it could not before); the other ceiling rules read
+//   values under the legal ceilings, far below. No threshold, formula or family changes.
 // The version itself lives in @seap/db, where the nightly scheduler reads it.
 export const METHODOLOGY_VERSION = FLAGS_METHODOLOGY_VERSION;
 

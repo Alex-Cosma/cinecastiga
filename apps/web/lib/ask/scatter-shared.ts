@@ -38,7 +38,7 @@ export const SCATTER_LIST_MIN_DAS = 20;
  * „Cum am calculat”). A stored scatter-2 answer speaks of „semnale”.
  */
 export const scatterNote = (legacy = false): string =>
-  `${legacy ? "Semnalele" : "Tiparele"} sunt piste, nu dovezi. Valori înregistrate, nu plăți: suma achizițiilor directe, fiecare de cel mult 2 mil. lei. Contractele din proceduri nu intră în profil.`;
+  `${legacy ? "Semnalele" : "Tiparele"} sunt piste, nu dovezi. Valori înregistrate, nu plăți: suma achizițiilor directe. Contractele din proceduri nu intră în profil.`;
 /** The list holds at most this many profiles; the rest is on /semnale. */
 export const SCATTER_LIST_MAX = 50;
 /** Rows shown at first, and added by „Arată încă 10”. */

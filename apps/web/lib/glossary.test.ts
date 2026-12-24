@@ -31,12 +31,13 @@ describe("beginner glossary", () => {
     expect(GLOSSARY["valoare-inregistrata"].text).toContain("pornind de la suma din sursă");
   });
 
-  it("names the legal direct-acquisition thresholds and keeps the 2 million lei filter apart from them", () => {
+  it("names the legal direct-acquisition thresholds and says the totals have no value limit of their own", () => {
     const text = GLOSSARY["achizitie-directa"].text;
     expect(text).toContain("Pentru majoritatea instituțiilor (Legea 98/2016), din 10.09.2022 plafonul este 270.120 lei pentru produse și servicii și 900.400 lei pentru lucrări");
     expect(text).toContain("pragul legal, numit pe site și plafon");
     expect(text).toContain("fără TVA");
-    expect(text).toContain("2 milioane lei: această limită este un filtru de plauzibilitate al site-ului, nu pragul legal");
+    expect(text).toContain("la orice valoare. Una iese doar prin decizie, când suma e greșită în sursă");
+    expect(text).not.toContain("2 milioane");
   });
 
   it("describes the split-purchase example with the real da_split conditions", () => {

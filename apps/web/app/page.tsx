@@ -123,7 +123,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
         {/* What the figures include floats over the page from quiet words under the archive's years, on the line of the figures' labels (owner, 20 November 2026: the
             fold that opened a wall of text in the home page became the site's floating card, „Fișă”). */}
         <HowNote title="Ce includ cifrele" className="d-national-how">
-          <span className="how-n">Achiziții directe (până la 2 mil. lei) și contracte din proceduri. Valori înregistrate, nu plăți.</span>
+          <span className="how-n">Achiziții directe și contracte din proceduri. Valori înregistrate, nu plăți.</span>
           <span className="how-n">Peste 1 mld. lei, un contract intră doar dacă anunțul nu-i contrazice valoarea{aboveCap ? <>{`; ${aboveCap === 1 ? "unul a rămas afară" : `${formatInt(aboveCap)} au rămas afară`} (`}{/* the inventory's sum: its stored twin at the base year's prices when processing wrote one for the current base year (lib/coverage-real.ts); else as SEAP states it, saying so while sums are adjusted */}{aboveCapReal !== null
             ? <Sum nominal={formatRon(Number(contractInventory?.above_value_cap_value ?? 0))} real={formatRon(Number(aboveCapReal))} />
             : <>{formatRon(Number(contractInventory?.above_value_cap_value ?? 0))}<span data-sum="ajustat">, neajustat</span></>})</> : ""}.{heldUnderCap ? ` Ca eroare probabilă de valoare ${heldUnderCap === 1 ? "mai stă afară un contract" : `mai stau afară ${countWords(heldUnderCap, "contract", "contracte")}`} sub acest prag.` : ""} Un contract cu mai mulți câștigători se numără o dată, cu valoarea lui întreagă.</span>

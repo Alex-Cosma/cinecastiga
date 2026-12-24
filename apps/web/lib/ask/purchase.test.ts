@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { DA_PLAFOND_RON } from "./predicates";
 import {
   codeKinds, divisionKind, kindApplies, kindLeftOutNote, kindMeetsDomain, NAMED_PROCEDURE_TYPES, PROCEDURE_ORDER, PROCEDURE_TYPES, PROCEDURE_WORDS,
   prefixKinds, PURCHASE_KIND_ORDER, valueBound, valueRangeIndex, VALUE_RANGES, valueWords,
 } from "./purchase";
-import { DA_CEILING_RON, PROCEDURES, PURCHASE_KINDS } from "./spec";
+import { PROCEDURES, PURCHASE_KINDS } from "./spec";
 
 // F3, the common selection (plan §3, §4.1; stat final §3.1, §3.3, §3.6; kit §4).
 
@@ -78,9 +77,5 @@ describe("the size of the whole purchase", () => {
     expect(valueWords({})).toBeNull();
     // A bound typed in stays whole; round millions and billions are short.
     expect([valueBound(1_250_000), valueBound(2_500_000), valueBound(1_000_000_000), valueBound(999)]).toEqual(["1.250.000", "2,5 mil.", "1 mld.", "999"]);
-  });
-
-  it("uses the engine's analysis ceiling for direct acquisitions", () => {
-    expect(DA_CEILING_RON).toBe(DA_PLAFOND_RON);
   });
 });

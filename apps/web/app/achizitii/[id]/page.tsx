@@ -16,6 +16,7 @@ import Term from "@/components/Term";
 import Lei from "@/components/Lei";
 import { leiExact, leiRounded } from "@/lib/lei";
 import InfoMark from "@/components/InfoMark";
+import { outsideReasonWords } from "@/lib/outside-totals-words";
 import RecordTitle from "@/components/record/RecordTitle";
 import ItemsMore from "@/components/record/ItemsMore";
 import SeapDetails from "@/components/record/SeapDetails";
@@ -66,6 +67,12 @@ function firmAgeNote(registeredOn: unknown, awardDay: string | null): string | n
 }
 
 /** A direct acquisition (owner, 7 November 2026: the record template, its signals, what it bought, the pair). */
+/** The reason line with its mark: the mark stays on the line of the last word, never alone on the next one. */
+function outsideLine(words: string, why: string) {
+  const cut = words.lastIndexOf(" ");
+  return <>{words.slice(0, cut + 1)}<span style={{ whiteSpace: "nowrap" }}>{words.slice(cut + 1)} <InfoMark title="Motivul" text={why} /></span></>;
+}
+
 export default async function Acquisition({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const d = await acquisitionDetail(id);
@@ -96,7 +103,9 @@ export default async function Acquisition({ params }: { params: Promise<{ id: st
   const missing = [!d.title && !namedByProducts && !d.cpvName && "titlu", !d.cpvName && !d.cpvCode && "categorie CPV", !d.publishedAt && "data publicării", !offline && !d.finalizedAt && "data finalizării", !offline && d.estimate == null && "valoare estimată"].filter((f): f is string => !!f);
 
   // Why it stays out of the totals opens from a mark (owner, 17 November 2026: less small print); the fact stays.
-  const outWhy = closing != null && closing > 2_000_000 ? "Peste 2 milioane lei, limita de plauzibilitate a site-ului." : closing != null && closing <= 0 ? "Valoare zero." : null;
+  // One taken out by a decision on its value says the kind of evidence, and the written reason behind the mark.
+  const held = x.heldReason ? outsideReasonWords(x.heldReason) : null;
+  const outWhy = held ? [held.tip, x.heldNote].filter(Boolean).join(" ") : closing != null && closing <= 0 ? "Valoare zero." : null;
   // A notice that repeats a catalogue acquisition: the catalogue's record is the one counted. Likewise one that
   // repeats a contract from a procedure (owner, 20 December 2026): the contract is the one counted.
   const repeats = d.repeatOf != null || d.repeatsContract;
@@ -107,7 +116,7 @@ export default async function Acquisition({ params }: { params: Promise<{ id: st
     // The facts, not „repetă” (owner, 21 December 2026): a few of these pairs may be two different purchases.
     : <>Nu intră în totaluri: aceeași instituție, firmă și valoare ca {d.repeatContractId ? <Link href={`/contracte/${d.repeatContractId}`} prefetch={false}>un contract din procedură</Link> : "un contract din procedură"}, la câteva zile distanță.</>;
   const notes = [
-    repeat ?? (!purchase || x.counted || sameParty ? null : outWhy ? <>Nu intră în totaluri <InfoMark title="Motivul" text={outWhy} /></> : "Nu intră în totaluri."),
+    repeat ?? (!purchase || x.counted || sameParty ? null : outWhy ? outsideLine(held ? `Nu intră în totaluri: ${held.label.charAt(0).toLowerCase()}${held.label.slice(1)}` : "Nu intră în totaluri", outWhy) : "Nu intră în totaluri."),
     x.valueSuspect === true && purchase && "Valoare de verificat: diferă mult de estimare.",
     // The method page is Complet only (owner, 18 November 2026): its link goes, the note stays.
     sameParty && (purchase ? <>Furnizorul înregistrat este chiar instituția: neconcordanță în sursă. Rămâne în totalul instituției, nu la furnizori. <Link href="/metodologie#totaluri" data-only="complet">Cum se formează totalurile</Link></> : "Ofertantul înregistrat este chiar instituția: neconcordanță în sursă."),
@@ -132,11 +141,11 @@ export default async function Acquisition({ params }: { params: Promise<{ id: st
       heading={<RecordTitle>{title}</RecordTitle>}
       status={!purchase ? <>{state.label} · nu e o achiziție, nu intră în totaluri <Term tip id="oferta-refuzata" /></> : null}
       parties={<>{authority} {purchase ? "a cumpărat direct de la" : "· ofertă de la"} {supplier}</>}
-      // One record keeps its SEAP value; a purchase within the plausibility limit says the same amount at the base year's
+      // One record keeps its SEAP value; a counted purchase says the same amount at the base year's
       // prices in its own explanation while the inflation adjustment is on (lib/sum-mode.ts), by its finalisation year as
       // in the totals. Never a line under it: the head must not grow (owner, 10 December 2026).
       value={{ amount: d.value == null ? <span className="record-amount-words is-quiet">Valoare neprecizată</span>
-        : purchase && closing != null && closing <= 2_000_000
+        : purchase && x.counted
           ? <RecordReal value={d.value} date={day} seap={amount(d.value)} shown={leiRounded(d.value) ?? ""} exact={leiExact(d.value)} />
           : amount(d.value),
         // "nu e plată" once on the page, beside the figure (UX audit Z7-08, Z7-09).

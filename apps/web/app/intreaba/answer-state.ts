@@ -2,7 +2,7 @@ import { withLens } from "../../lib/ask/map-lens";
 import { describeConditions } from "../../lib/ask/filters/describe";
 import { encodeSpec } from "../../lib/ask/permalink";
 import { breakdownDeeperSpec } from "../../lib/ask/source-spec";
-import { SELECTION_RULES, type AskSpec, type MonthWindow, type NetworkOptions, type SankeyOptions } from "../../lib/ask/spec";
+import { type AskSpec, type MonthWindow, type NetworkOptions, type SankeyOptions } from "../../lib/ask/spec";
 import { networkListSpec, type NetworkList, type NetworkOrder } from "../../lib/ask/network-shared";
 import { DEFAULT_SANKEY_SHOWN } from "../../lib/ask/sankey-shared";
 import { withPeerGroup } from "../../lib/ask/peer-groups-shared";
@@ -98,9 +98,7 @@ export const PROCEDURE_STREAM = "Întrebarea cere o procedură anume: doar contr
 export function streamOptions(spec: Pick<AskSpec, "filters">): readonly SegmentOption[] {
   const reason = spec.filters.singleBidder ? SINGLE_OFFER_STREAM : spec.filters.procedure ? PROCEDURE_STREAM : null;
   if (reason) return STREAM_OPTIONS.map((option) => option.value === "contracts" ? option : { ...option, disabled: reason });
-  // A size above the analysis ceiling holds no direct acquisition (SELECTION_RULES.purchaseValue).
-  const above = SELECTION_RULES.purchaseValue({ block: "stat", measure: "value", dataset: "da", filters: spec.filters });
-  return above ? STREAM_OPTIONS.map((option) => option.value === "da" ? { ...option, disabled: above } : option) : STREAM_OPTIONS;
+  return STREAM_OPTIONS;
 }
 
 /** The applied question after a strip change: only that key (plan §2.3). */
@@ -162,7 +160,7 @@ export function sameMonthsSwitch(data: { grain?: string; months?: { from: number
 }
 
 /** Why a breakdown's channels have shares (final breakdown §3.6): of the whole selection, with every channel. */
-export const CHANNEL_SHARE_TIP = { title: "Ponderile", text: "Directe: fără licitație, cel mult 2 mil. lei pe achiziție. Proceduri: licitații și alte proceduri (peste 1 mld. lei, doar contractele pe care anunțul nu le contrazice). Filtre de analiză, nu praguri legale. Procentul: partea din toate achizițiile selecției." };
+export const CHANNEL_SHARE_TIP = { title: "Ponderile", text: "Directe: fără licitație. Proceduri: licitații și alte proceduri (peste 1 mld. lei, doar contractele pe care anunțul nu le contrazice: filtru de analiză, nu prag legal). Procentul: partea din toate achizițiile selecției." };
 
 /**
  * The breakdown's channels with their shares of the selection on every channel

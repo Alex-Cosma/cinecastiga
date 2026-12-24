@@ -25,7 +25,6 @@ type Fragment = ReturnType<DbSql>;
 const g = globalThis as unknown as { __seapSql?: DbSql };
 const db = (): DbSql => (g.__seapSql ??= createDb().sql);
 
-const VALUE_CAP = 2_000_000;
 
 interface EntitySide {
   /** The entity's own column, its partner's id and name. */
@@ -153,7 +152,7 @@ export function entityTxSource(sql: DbSql, id: string, role: Role, perContract =
     {
       name: "directe",
       from: sql`marts.da_transactions t`,
-      where: sql`${s.own} = ${id} and t.closing_value > 0 and t.closing_value <= ${VALUE_CAP}`,
+      where: sql`${s.own} = ${id} and t.closing_value > 0`,
       bindings: { ...shared, ...alone, tip: { kind: "constant", value: "directe" }, semnale: daSignals(sql), pachet: daPackage(sql) },
     },
     {

@@ -1,4 +1,5 @@
 import {
+  daValueHeld,
   PROFILE_FLAG_CODES, SCORE_BAND_MIN, SCORE_MIN_DAS, START_STRENGTH, firmDutyCap, scoreCountCap, scoreOfCriteria, scorePoints, scoreValueCap,
   splitGroupWeight, strengthAbove, strengthCapacity, strengthConcentration, strengthDependence, strengthRound, strengthSplit,
   strengthYearEnd, type DbSql, type FamilyContext, type ProfileFlagCode, type ProfileFlagRole,
@@ -68,7 +69,7 @@ export function authorityKindSql(sql: DbSql): Fragment {
  * year is flagged at max(95th percentile, `shareFloor`). The flag rule
  * (build.ts) and the strength (below) read this one statement.
  */
-export function authorityDecemberSql(sql: DbSql, opts: { maxPlausible: number; minTotal: number; shareFloor: number }): Fragment {
+export function authorityDecemberSql(sql: DbSql, opts: { minTotal: number; shareFloor: number }): Fragment {
   return sql`
     with span as (
       select min(finalization_date)::date date_from, max(finalization_date)::date date_to
@@ -79,7 +80,7 @@ export function authorityDecemberSql(sql: DbSql, opts: { maxPlausible: number; m
         sum(case when extract(month from finalization_date) = 12 then closing_value else 0 end) dec
       from core.direct_acquisitions
       where state = 'Oferta acceptata' and authority_entity_id is not null and closing_value > 0
-        and closing_value <= ${opts.maxPlausible} and finalization_date is not null
+        and not ${daValueHeld(sql, 'direct_acquisitions')} and finalization_date is not null
       group by 1, 2
     ),
     kinds as (${authorityKindSql(sql)}),
@@ -241,17 +242,16 @@ const key = (role: unknown, eid: unknown) => `${String(role)}:${String(eid)}`;
 /**
  * Measure, score and write every profile of marts.entity_flags (inside the
  * flag marts transaction, after its rows are inserted). The population is the
- * rules': accepted catalogue offers, 0 < value ≤ `maxPlausible`, a supplier equal
+ * rules': accepted catalogue offers, a value above zero and not held out by a decision (daValueHeld), a supplier equal
  * to the institution is not a supplier. The profile's own count and sum (n, v)
  * also hold the offline acquisitions since rf-2026.27 (flags/marts.ts): they
  * are the base the measures are weighed against, not rows the measures read.
  */
-type ScoreOptions = { maxPlausible: number; yearEndMinTotal: number; yearEndShare: number };
+type ScoreOptions = { yearEndMinTotal: number; yearEndShare: number };
 
 /** The measures of every profile of marts.entity_flags (reads only; a temp table of buyer regimes). */
 export async function measureProfiles(q: DbSql, opts: ScoreOptions): Promise<ProfileMeasures[]> {
-  const b = opts.maxPlausible;
-  const accepted = q`d.state = 'Oferta acceptata' and d.closing_value > 0 and d.closing_value <= ${b}
+  const accepted = q`d.state = 'Oferta acceptata' and d.closing_value > 0 and not ${daValueHeld(q, 'd')}
     and d.authority_entity_id is not null and d.supplier_entity_id is not null and d.supplier_entity_id <> d.authority_entity_id`;
   await q`drop table if exists pg_temp.score_regime`;
   await q`create temp table score_regime on commit drop as ${buyerRegimeSql(q)}`;
@@ -335,7 +335,7 @@ export async function measureProfiles(q: DbSql, opts: ScoreOptions): Promise<Pro
 
   // December: each full year's distance from the kind-year median in units of (95th percentile − median).
   const december = (await q`
-    with dec as (${authorityDecemberSql(q, { maxPlausible: b, minTotal: opts.yearEndMinTotal, shareFloor: opts.yearEndShare })}),
+    with dec as (${authorityDecemberSql(q, { minTotal: opts.yearEndMinTotal, shareFloor: opts.yearEndShare })}),
     z as (
       select a, y, share, flagged, coalesce((share - med) / nullif(p95 - med, 0), 0) z,
         row_number() over (partition by a order by coalesce((share - med) / nullif(p95 - med, 0), 0) desc, y) rk

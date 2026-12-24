@@ -1,5 +1,6 @@
 import type { DbSql } from './client.js';
 import { CONTRACT_VALUE_CAP_RON } from './contract-identity.js';
+import { DA_VALUE_REVIEW_ESTIMATE_FACTOR, DA_VALUE_REVIEW_FLOOR_RON } from './da-value-review.js';
 
 /** Incidents that leave the public site or collection stopped until an operator
  * acts. Detection only records them; delivery is separate and at most once per key. */
@@ -12,7 +13,7 @@ export const ALERT_MAX_ATTEMPTS = 5;
 /** Owner, 19 December 2026: a mail of its own only when something is broken (a processing run stopped or silent, the
  * collection stopped, the collector or the document worker silent). These kinds stop nothing: publication and
  * collection went on without them, so they wait for one daily summary. A kind not listed here is mailed at once. */
-export const DIGEST_ALERT_KINDS: readonly string[] = ['contract-value', 'identity-revoked', 'quarantine', 'stream-auto-paused'];
+export const DIGEST_ALERT_KINDS: readonly string[] = ['contract-value', 'da-value', 'identity-revoked', 'quarantine', 'stream-auto-paused'];
 /** The summary leaves once a day, from this hour of Romania on: after the morning's processing. */
 export const DIGEST_HOUR = 8;
 
@@ -87,6 +88,29 @@ export async function detectOperationalAlerts(q: DbSql, origin: string): Promise
       body: `${r.title || `Contractul ${r.nat}`}\n${r.authority}\n${value}\n\n${r.admitted
         ? 'A intrat în totaluri din oficiu: anunțul lui nu îi contrazice valoarea. Dacă valoarea e greșită, scoate-l.'
         : `Nu a intrat în totaluri: ${held}. Dacă valoarea e reală, include-l.`}\n\nContractul: ${origin}/contracte/${r.nat}\nLista și deciziile: ${admin}/procesare\n\nO decizie se aplică la următoarea procesare.`,
+    });
+  }
+  // A direct acquisition worth a look, seen for the first time by the last published run (owner, 21 December 2026;
+  // da-value-review.ts): above 2 mil. lei, or far above its catalogue estimate. It is counted by default; an
+  // administrator decides in „Valori”. Only those nobody has read yet: none with a proposal or a decision. The rows
+  // of the first review are dated at the epoch and are never announced.
+  const daValues = await q`select vr.sicap_da_id::text id, vr.value_ron::text value, vr.estimate_ron::text estimate, da.award_notice_id is not null offline,
+      left(regexp_replace(coalesce(nullif(btrim(da.contract_object),''),
+        (select r.payload->>'directAcquisitionName' from raw.raw_documents r where r.id=da.raw_id and da.award_notice_id is null),''),'\\s+',' ','g'),160) title,
+      coalesce(e.name_display,'') authority
+    from marts.da_value_review vr join core.direct_acquisitions da on da.sicap_da_id=vr.sicap_da_id
+    left join core.entities e on e.id=da.authority_entity_id
+    where vr.first_seen_at>now()-make_interval(hours=>${LOOKBACK_HOURS}) and vr.decision is null
+      and not exists (select 1 from app.da_value_decisions d where d.sicap_da_id=vr.sicap_da_id)`;
+  for (const r of daValues) {
+    const amount = Number(r.value);
+    const value = amount >= 1e6 ? `${(amount / 1e6).toLocaleString('ro-RO', { maximumFractionDigits: 2 })} mil. lei` : `${Math.round(amount).toLocaleString('ro-RO')} lei`;
+    const why = amount > DA_VALUE_REVIEW_FLOOR_RON ? 'e peste 2 mil. lei'
+      : `e de cel puțin ${DA_VALUE_REVIEW_ESTIMATE_FACTOR} de ori estimarea instituției (${Math.round(Number(r.estimate)).toLocaleString('ro-RO')} lei)`;
+    alerts.push({
+      key: `da-value:${r.id}`, kind: 'da-value',
+      subject: `Achiziție directă${r.offline ? ' offline' : ''} nouă de ${value}, de verificat`,
+      body: `${r.title || `Achiziția ${r.id}`}\n${r.authority}\n${value}\n\nA intrat în totaluri din oficiu. Apare în „Valori” pentru că ${why}. Dacă suma e greșită în sursă, scoate-o.\n\nAchiziția: ${origin}/achizitii/${r.id}\nLista și deciziile: ${admin}/valori\n\nO decizie se aplică la următoarea procesare.`,
     });
   }
   alerts.push(...await idleCollectionAlerts(q, admin));

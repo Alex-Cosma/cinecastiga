@@ -34,6 +34,9 @@ export const ENGINE_MARTS_TABLES = [
   // Contracts above 1 mld. lei: the last run's review (contractValueHeld, @seap/db; 19 November 2026).
   "contract_value_review",
   "contract_notice_frameworks",
+  // Direct acquisitions taken out of the totals for their value: this run's review (daValueHeld, the builds) and the
+  // published list the site's readers of core.direct_acquisitions take them from (daValueHeldPublished, @seap/db).
+  "da_value_review", "da_outside_totals",
 ] as const;
 /** A marts table a database may predate (migration 0077): created empty with its own columns. */
 const MISSING_MARTS_DDL: Record<string, string> = {

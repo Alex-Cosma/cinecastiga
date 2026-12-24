@@ -42,6 +42,16 @@ function isolatedSql(connection: DbSql, prefix: string): DbSql {
   return scoped;
 }
 
+/**
+ * Takes direct acquisitions out of the totals the only way there is (owner, 21 December 2026): an administrator's
+ * decision on the value, which the run's review reads (app.da_value_decisions is the test database's own table, in
+ * the fixture's transaction). A direct acquisition of any size counts otherwise.
+ */
+async function holdDaValues(q: DbSql, ids: number[]) {
+  for (const id of ids) await q`insert into app.da_value_decisions(sicap_da_id,proposal,decision,reason,note,decided_by)
+    values (${id},'exclude','exclude','aberrant','Fixture.','test')`;
+}
+
 const tables = {
   core: ["risk_thresholds", "contracts", "awards", "contract_winners", "entities", "cpv_codes", "direct_acquisitions", "da_award_online", "da_items", "notices", "ted_lot_results", "ted_notices", "flags"],
   marts: ["cui_corroborations", "contract_value_review", "da_value_review", "da_outside_totals", "contract_notice_frameworks", "contract_transactions_held", "contracts_outside_totals", "contract_identity_exclusions", "contract_identity_archives", "contract_identity_members", "contract_identity_decisions", "contract_identity_candidates", "contract_identity_observations", "national_stats", "spend_by_type", "spend_by_cpv", "spend_by_county", "entity_profile", "entity_top_partners", "top_entities", "authority_concentration", "contract_transactions", "contract_competition", "da_transactions", "entity_packages", "data_coverage"],
@@ -205,8 +215,8 @@ describe("runMarts canonical totals (isolated rollback fixture)", () => {
           values (${threshold.key},${threshold.validFrom + "T00:00:00Z"},${threshold.validTo ? threshold.validTo + "T00:00:00Z" : null},${threshold.valueNum},'fixture')`;
       }
       // A firm's direct acquisitions count in its public portfolio (owner, 2 November 2026): supplier 2 also sells
-      // directly to this authority and to another one; a value over 2 mil. lei stays out, as on the entity page.
-      await q`insert into marts.da_transactions (authority_id, supplier_id, closing_value) values (1, 2, 300), (4, 2, 600), (4, 2, 2500000)`;
+      // directly to this authority and to another one (one taken out for its value is not in the mart at all).
+      await q`insert into marts.da_transactions (authority_id, supplier_id, closing_value) values (1, 2, 300), (4, 2, 600)`;
       await runRadiografieMarts(q);
       expect((await q`select supplier_id::int s, v_here::text v from marts.supplier_dependency where authority_id=1 order by 1`).map(r => [r.s, r.v]))
         .toEqual([[2, "100.00"], [3, "50.00"]]);
@@ -325,7 +335,7 @@ describe("runMarts canonical totals (isolated rollback fixture)", () => {
       }
       await q`insert into core.entities(id,name_display) values(1,'Autoritate'),(2,'Furnizor'),(3,'Alt furnizor')`;
       // 1: an old year. 2: 31 December 2024 22:30 UTC is 1 January 2025 in Romania, so it is a sum of 2025.
-      // 3: the year in progress, unadjusted. 4: no date, unadjusted. 5: over 2 mil. lei, in no total.
+      // 3: the year in progress, unadjusted. 4: no date, unadjusted. 5: taken out by a decision on its value, in no total.
       // 6: the authority recorded as its own supplier (the inventory's sum; in the authority's total only).
       // 7: an offline acquisition (an award notice): no finalization, a sum of the year its notice was published.
       // The first full run with such rows in the totals (20 December 2026) stopped at the profiles' check below:
@@ -338,6 +348,7 @@ describe("runMarts canonical totals (isolated rollback fixture)", () => {
         (5,100060405,1,2,'Oferta acceptata',3000000,'2019-04-01T08:00:00Z','2019-04-05T08:00:00Z',null),
         (6,100060406,1,1,'Oferta acceptata',400,'2019-05-01T08:00:00Z','2019-05-05T08:00:00Z',null),
         (7,-100060407,1,3,'Publicat',700,'2021-09-01T08:00:00Z',null,100060407)`;
+      await holdDaValues(q, [100060405]);
       await q`insert into core.awards(id,ca_notice_id,notice_no,authority_entity_id,state_date) values(1,100,'CAN-REAL',1,'2019-01-10')`;
       await q`insert into core.contracts(id,ca_notice_contract_id,ca_notice_id,contract_no,contract_date,contract_value,currency,title) values
         (1,104222221,100,'1','2019-06-01T10:00:00Z',10000,'RON','Furnizare motorină'),
@@ -775,6 +786,9 @@ describe("runMarts canonical totals (isolated rollback fixture)", () => {
             (8,null,10,'Oferta acceptata',40,'2025-01-01','Furnizare','03000000-1'),
             (9,null,null,'Oferta acceptata',50,'2025-01-01','Furnizare','03000000-1'),
             (10,2,10,'Oferta acceptata',10,'2025-01-01','Furnizare','03000000-1')`;
+        // 6 is taken out of the totals by a decision on its value; the others have no public id here.
+        await q`update core.direct_acquisitions set sicap_da_id = 990006 where id = 6`;
+        await holdDaValues(q, [990006]);
 
         await runMarts(q);
         const contracts = await q`select contract_id::text id, supplier_id::text supplier, closing_value::text value
@@ -1146,8 +1160,8 @@ describe("registration year, seat and main CPV division of the firms", () => {
       await loadRegistry(registry);
       await q`insert into core.cpv_codes (code,name_ro) values ('45000000-7','Lucrări'),('44000000-0','Materiale'),('33600000-6','Medicamente'),('33100000-1','Echipamente'),('09100000-0','Combustibili')`;
       // Per firm, the main-division case: 10 45 (60%); 11 33 (two classes); 12 an exact
-      // 50/50 tie; 13 no half; 14 half in 45, half without CPV; 15 the 2.5M DA is
-      // outside the profile, so 09; 20 only a DA above the ceiling (no profile).
+      // 50/50 tie; 13 no half; 14 half in 45, half without CPV; 15 the 2.5M DA is taken out
+      // by a decision on its value, outside the profile, so 09; 20 only such a DA (no profile).
       await q`insert into core.direct_acquisitions (id,sicap_da_id,authority_entity_id,supplier_entity_id,state,closing_value,finalization_date,cpv_code) values
         (1,9001,1,10,'Oferta acceptata',60,'2025-03-01','45000000-7'),(2,9002,1,10,'Oferta acceptata',40,'2025-03-01','44000000-0'),
         (3,9003,1,11,'Oferta acceptata',30,'2025-03-01','33600000-6'),(4,9004,2,11,'Oferta acceptata',20,'2025-03-01','33100000-1'),
@@ -1161,6 +1175,7 @@ describe("registration year, seat and main CPV division of the firms", () => {
         (18,9018,1,null,'Oferta acceptata',7,'2025-03-01','45000000-7'),(19,9019,1,20,'Oferta acceptata',3000000,'2025-03-01','45000000-7'),
         (20,9020,1,10,'Oferta refuzata',1000,'2025-03-01','09100000-0'),
         (21,9021,2,21,'Oferta acceptata',4,'2025-03-01','45000000-7'),(22,9022,2,22,'Oferta acceptata',6,'2025-03-01','45000000-7')`;
+      await holdDaValues(q, [9012, 9019]);
       // A consortium contract in Cluj: Firma Veche (Cluj) and Firma Mutata (now Ilfov).
       await q`insert into core.awards (id,ca_notice_id,notice_no,authority_entity_id,cpv_code,acquisition_type,ron_contract_value,state_date)
         values (1,1000,'CAN-SEAT',1,'45000000-7','Lucrari',100,'2025-01-10')`;
@@ -1213,13 +1228,14 @@ describe("registration year, seat and main CPV division of the firms", () => {
         Object.fromEntries(Object.entries(r).filter(([k]) => k !== "county").map(([k, v]) => [k, Number(v)]))]));
       // Cluj: same = 10 (100 + its 50 of the contract), 13 (100) and 18 (90); other = 11
       // (30, in București), 12 (100 + 50, now Ilfov), 14 (100, Sibiu), 19 (10);
-      // foreign = 16, 17; unknown = 15 (5) and the DA without supplier (7). Above the
-      // ceiling (v_all only): 15's 2.5M, and 20's 3M, unknown because 20 has no profile.
+      // foreign = 16, 17; unknown = 15 (5) and the DA without supplier (7). 15's 2.5M and
+      // 20's 3M, taken out by a decision on their value, are not in the mart: the `all`
+      // columns equal the `plaf` ones (the names date from the bound of 2 mil. lei).
       expect(map["Cluj"]).toMatchObject({
-        v_plaf: 792, n_plaf: 18, v_all: 5500792, n_all: 20,
+        v_plaf: 792, n_plaf: 18, v_all: 792, n_all: 18,
         v_plaf_same: 340, n_plaf_same: 7, v_plaf_other: 290, n_plaf_other: 7, v_plaf_bucuresti: 30, n_plaf_bucuresti: 1,
         v_plaf_foreign: 150, n_plaf_foreign: 2, v_plaf_unknown: 12, n_plaf_unknown: 2,
-        v_all_same: 340, n_all_same: 7, v_all_unknown: 5500012, n_all_unknown: 4,
+        v_all_same: 340, n_all_same: 7, v_all_unknown: 12, n_all_unknown: 2,
       });
       // In București a București firm is 'same', never 'bucuresti'; 21 (Cluj) and 22 (Ilfov) are other.
       expect(map["Bucuresti"]).toMatchObject({ v_plaf: 30, v_plaf_same: 20, v_plaf_other: 10, v_plaf_bucuresti: 0 });

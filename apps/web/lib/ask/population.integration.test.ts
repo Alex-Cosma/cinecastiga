@@ -67,12 +67,11 @@ describe.runIf(Boolean(connection))("investigative population SQL (dedicated rol
         expect(await runSpec(q,compare,grounding)).toMatchObject({ data:{ entities:[{ entityId:"1",value:90.91,count:4,cri:null },{ entityId:"2",value:70.7,count:2,cri:null }] } });
         expect(await runRows(q,compare,grounding,0)).toMatchObject({ profile:false,total:6,sourceValue:"161.61" });
         expect(await runRows(q,compare,grounding,0,{ scope:{ role:"authority",entityIds:["2"] } })).toMatchObject({ profile:false,total:2,sourceValue:"70.70" });
-        // A contract above the DA plausibility ceiling must count in full. It
-        // changes the winning authority despite having fewer than 20 records.
+        // A large contract counts in full. It changes the winning authority despite
+        // having fewer than 20 records. (A direct acquisition taken out of the totals
+        // for its value is not in the mart, so it has no row here.)
         await q`insert into marts.contract_transactions (contract_id,contract_no,authority_id,authority_name,supplier_id,supplier_name,county,cpv_code,closing_value,finalization_date,ca_notice_id,n_winners,contract_value_full)
           values (22,'CT22',2,'Authority B',12,'Supplier C','Cluj','45000000-7',3000000,'2025-02-02',1000,1,3000000)`;
-        await q`insert into marts.da_transactions (sicap_da_id,authority_id,supplier_id,closing_value,finalization_date)
-          values (17,1,10,4000000,'2025-01-03')`;
         const leader:AskSpec = { ...base, block:"entity_card", dim:"authority", rankBy:"value" };
         expect(await runSpec(q,leader,{})).toMatchObject({ data:{ block:"entity_card", card:{ entityId:"2", value:3000070.7, count:3, cri:null } } });
         const evidence = await runRows(q,leader,{},0,{ limit:100 });

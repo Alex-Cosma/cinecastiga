@@ -38,7 +38,7 @@ export interface DomainAggregate {
 }
 export interface DomainCatalogueEntry { code: string; name: string }
 
-export const DOMAIN_SCOPE_NOTE = "Achiziții directe (acceptate în catalog sau offline) cu valoare pozitivă de cel mult 2 milioane lei, plus contracte atribuite cu valoare pozitivă (peste 1 miliard lei, doar cele pe care anunțul lor nu le contrazice). Sunt incluse numai înregistrările cu cod CPV. Valorile nu confirmă plăți. Un contract cu mai mulți câștigători se numără o singură dată, cu valoarea lui întreagă.";
+export const DOMAIN_SCOPE_NOTE = "Achiziții directe (acceptate în catalog sau offline) cu valoare pozitivă, plus contracte atribuite cu valoare pozitivă (peste 1 miliard lei, doar cele pe care anunțul lor nu le contrazice). Sunt incluse numai înregistrările cu cod CPV. Valorile nu confirmă plăți. Un contract cu mai mulți câștigători se numără o singură dată, cu valoarea lui întreagă.";
 export const DOMAIN_HIERARCHY_NOTE = "Diviziunile CPV se deschid în grupuri numerice disjuncte: 2 → 4 → 5–8 cifre, cu nivelurile intermediare fără ramificații omise. Grupurile după prefix nu reproduc arborele oficial CPV. Frunzele sunt codurile efectiv prezente în selecție. Codurile generale terminate în zero au frunze proprii; fiecare rând este numărat o singură dată.";
 
 /** Preserve an explicitly selected exact leaf; translate old CPV taxonomy URLs. */

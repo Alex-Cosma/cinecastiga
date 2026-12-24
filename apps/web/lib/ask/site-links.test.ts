@@ -66,8 +66,9 @@ describe("links into Întreabă from the rest of the site (plan §2.6)", () => {
     expect(encodeSpec(siteLinks.domainContextSpec("timeseries", "45", 2025)))
       .toBe(old({ block: "timeseries", dataset: "all", measure: "value", filters: { cpvTerm: "45", yearFrom: 2025, yearTo: 2025 } }));
     expect(encodeSpec(siteLinks.personClipSpec("k"))).toBe(old({ block: "table", measure: "value", dim: "supplier", filters: { adminPersonKey: "k" } }));
-    expect(encodeSpec(siteLinks.NATIONAL_DA_COUNT_SPEC))
-      .toBe(old({ block: "stat", dataset: "da", measure: "count", filters: {}, population: { operator: "and", groups: [{ operator: "and", conditions: [{ field: "value", op: "lte", value: "2000000" }] }] } }));
+    // The home page's count stated the bound of 2 mil. lei as its population until the bound was lifted (owner,
+    // 21 December 2026); the links saved then are still read as this count (predicates.ts legacyDaBound).
+    expect(encodeSpec(siteLinks.NATIONAL_DA_COUNT_SPEC)).toBe(old({ block: "stat", dataset: "da", measure: "count", filters: {} }));
     expect(encodeSpec(siteLinks.ROADS_RANKING_SPEC)).toBe(old({ block: "table", dataset: "all", dim: "supplier", measure: "value", topN: 10, filters: { cpvTerm: "drumuri" } }));
     expect(encodeSpec(siteLinks.NATIONAL_MAP_SPEC)).toBe(old({ block: "map", dataset: "all", measure: "value", filters: {} }));
   });

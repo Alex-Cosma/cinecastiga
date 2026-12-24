@@ -50,7 +50,6 @@ async function load(q: DbSql) {
       (107,3,13,'Iasi','30190000-7',2500.5,'2025-02-01 10:00'),
       (108,4,13,'Iasi','48000000-8',4000,'2025-08-01 10:00'),
       (109,4,10,'Iasi','33600000-6',1999999.99,'2025-09-01 10:00'),
-      (110,4,10,'Iasi','33600000-6',2000000.01,'2025-09-02 10:00'),
       (111,5,14,null,'45000000-7',800,'2024-11-01 10:00'),
       (112,3,15,'Iasi',null,120,'2025-01-15 10:00'),
       (113,1,14,'Cluj','90000000-7',0,'2025-01-01 10:00'),
@@ -75,15 +74,15 @@ async function load(q: DbSql) {
   for (const role of ["authority", "supplier"] as const) {
     const id = role === "authority" ? "authority_id" : "supplier_id";
     await q.unsafe(`update marts.entity_profile ep set
-        total_ron_split = coalesce((select sum(d.closing_value) from marts.da_transactions d where d.${id} = ep.entity_id and d.closing_value > 0 and d.closing_value <= 2000000), 0)
+        total_ron_split = coalesce((select sum(d.closing_value) from marts.da_transactions d where d.${id} = ep.entity_id and d.closing_value > 0), 0)
           + coalesce((select sum(c.closing_value) from marts.contract_transactions c where c.${id} = ep.entity_id and c.closing_value > 0), 0),
-        n_das = (select count(*) from marts.da_transactions d where d.${id} = ep.entity_id and d.closing_value > 0 and d.closing_value <= 2000000),
+        n_das = (select count(*) from marts.da_transactions d where d.${id} = ep.entity_id and d.closing_value > 0),
         n_contracts = (select count(*) from marts.contract_transactions c where c.${id} = ep.entity_id and c.closing_value > 0)
       where ep.role = '${role}'`);
   }
   // The national totals of the nightly build (an unfiltered answer, and the channels over every year, read them).
   await q`insert into marts.agg_national (src, v_plaf, n_plaf, v_all, n_all)
-    select 'da', sum(closing_value) filter (where closing_value <= 2000000), count(*) filter (where closing_value <= 2000000), sum(closing_value), count(*)
+    select 'da', sum(closing_value), count(*), sum(closing_value), count(*)
     from marts.da_transactions where closing_value > 0
     union all
     select 'contracts', sum(closing_value), count(*), sum(closing_value), count(*) from marts.contract_transactions where closing_value > 0`;

@@ -768,19 +768,17 @@ export const TIMESERIES_RULES: Readonly<Record<"grain" | "months" | "split", (sp
   },
 };
 
-/** The DA analysis ceiling of the engine (lib/ask/predicates.ts DA_PLAFOND_RON; spec.test.ts checks they agree). */
-export const DA_CEILING_RON = 2_000_000;
 /**
  * The rules of the common selection (plan §3, F3): a procedure is a contract's
- * (it brings the contracts' stream; the direct acquisitions have none), and a
- * direct acquisition is counted up to the analysis ceiling, so a size above it
- * cannot hold one. The kind and the domain combine (kit §5.3): a CPV code
+ * (it brings the contracts' stream; the direct acquisitions have none). A direct
+ * acquisition of any size counts, so no size is refused for them (the bound of
+ * 2 mil. lei was lifted, owner, 21 December 2026). The kind and the domain combine (kit §5.3): a CPV code
  * says its kinds here, so a kind it has no codes of is refused (the builder
  * shows it disabled, and a new code drops it with a note); words are matched
  * on the server, where an empty intersection leaves the kind out with a note
  * (predicateContext, resolvedSpec). FilterDef.validate of lib/ask/filters/defs/selection.ts and ranking.ts.
  */
-export const SELECTION_RULES: Readonly<Record<"purchaseKind" | "procedure" | "purchaseValue", (spec: AskSpec) => string | null>> = {
+export const SELECTION_RULES: Readonly<Record<"purchaseKind" | "procedure", (spec: AskSpec) => string | null>> = {
   purchaseKind: (spec) => {
     const kind = spec.filters.purchaseKind, reached = codeKinds(spec.filters.cpvTerm);
     if (!kind || !reached || reached.has(kind)) return null;
@@ -788,8 +786,6 @@ export const SELECTION_RULES: Readonly<Record<"purchaseKind" | "procedure" | "pu
   },
   procedure: (spec) => spec.filters.procedure && spec.dataset !== "contracts"
     ? "Procedura se alege doar la contractele din proceduri. Alege „Contractele din proceduri” sau scoate procedura." : null,
-  purchaseValue: (spec) => spec.dataset === "da" && spec.filters.purchaseValueMin !== undefined && spec.filters.purchaseValueMin > DA_CEILING_RON
-    ? "Achizițiile directe se numără până la 2 mil. lei. Alege o limită mai mică sau și contractele." : null,
 };
 
 /** The questions whose subject are firms, where a firm's own county (seatCounty) is offered (plan §3, kit §7). */

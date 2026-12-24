@@ -35,8 +35,7 @@ describe.skipIf(!url)("entity page consortium labels and summary (isolated Postg
       values (${single},${solo},'200',${authority},'MUNICIPIUL TEST','RER SUD','90511000-2','300000000','300000000',1,'2023-02-06')`;
     await sql`insert into marts.da_transactions(sicap_da_id,authority_id,supplier_id,authority_name,supplier_name,cpv_code,closing_value,finalization_date) values
       (992262001,${authority},${solo},'MUNICIPIUL TEST','RER SUD','90511000-2',1000.5,'2024-03-01'),
-      (992262002,${authority},${winnerA},'MUNICIPIUL TEST','CONCELEX',null,500,'2024-03-02'),
-      (992262003,${authority},${solo},'MUNICIPIUL TEST','RER SUD','90511000-2',2500000,'2024-03-03')`;
+      (992262002,${authority},${winnerA},'MUNICIPIUL TEST','CONCELEX',null,500,'2024-03-02')`;
   });
   afterAll(async () => {
     if (!sql) return;

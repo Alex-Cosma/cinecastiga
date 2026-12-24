@@ -1,6 +1,5 @@
 import type { DbSql } from './client.js';
 import { daActivityDate } from './da-counted.js';
-import { DA_VALUE_REVIEW_FLOOR_RON } from './da-value-review.js';
 type OutsideSql = DbSql | Parameters<Parameters<DbSql['begin']>[1]>[0];
 
 /*
@@ -8,8 +7,9 @@ type OutsideSql = DbSql | Parameters<Parameters<DbSql['begin']>[1]>[0];
  * the firm's page in „În afara totalurilor”, with the reason in its own column, like the frameworks and the contracts
  * held for their value. Three kinds:
  *  - no value above zero ('no_value');
- *  - above the bound of 2,000,000 lei while it stands ('over_bound'), shown with the kind of evidence once an
- *    administrator has taken it out ('corrected', 'republished', 'aberrant'; this run's marts.da_value_review);
+ *  - taken out by an administrator's decision on its value, shown with the kind of evidence ('corrected',
+ *    'republished', 'aberrant'; this run's marts.da_value_review). 'over_bound' named the acquisitions above
+ *    2,000,000 lei while that bound stood (until migration 0135); no row carries it any more;
  *  - a published notice that repeats a catalogue acquisition (linked: 'catalog_twin'; listed by SEAP under its
  *    catalogue filter: 'catalog_list') or a contract from a procedure ('contract_twin').
  * Refused or expired catalogue offers are not purchases and are not listed.
@@ -23,7 +23,6 @@ export type DaOutsideReason = (typeof DA_OUTSIDE_REASONS)[number];
  * from its source document (a few hundred rows); a notice carries its own.
  */
 export async function buildDaOutsideTotals(q: OutsideSql): Promise<{ rows: number; byValue: number; twins: number }> {
-  const floor = DA_VALUE_REVIEW_FLOOR_RON;
   await q`truncate marts.da_outside_totals`;
   // The few thousand rows are found first, in one pass over the acquisitions; only they are then joined to the names.
   const rows = await q`
@@ -38,7 +37,7 @@ export async function buildDaOutsideTotals(q: OutsideSql): Promise<{ rows: numbe
           when da.award_notice_id is not null and da.contract_twin_id is not null then 'contract_twin'
           when da.award_notice_id is not null and exists (select 1 from core.da_award_online o where o.notice_id = da.award_notice_id) then 'catalog_list'
           when da.closing_value is null or da.closing_value <= 0 then 'no_value'
-          when da.closing_value > ${floor} then coalesce(vr.reason, 'over_bound')
+          when vr.sicap_da_id is not null then vr.reason
         end reason) x
       where x.reason is not null
         and ((da.award_notice_id is null and da.state = 'Oferta acceptata') or (da.award_notice_id is not null and da.state = 'Publicat'))

@@ -10,7 +10,7 @@ import { baseQuestions } from "./filters/probe";
 import { FILTER_DEFS } from "./filters/registry";
 import type { EngineLevel, FilterDef, FilterSpec } from "./filters/types";
 import {
-  andAll, asksWinners, DA_PLAFOND_RON, displayPredicates, fullValueUnion, groupPredicates, plafondFor, predicateContext, profileMinDas, profilePredicates,
+  andAll, asksWinners, LEGACY_DA_BOUND, legacyDaBound, displayPredicates, fullValueUnion, groupPredicates, plafondFor, predicateContext, profileMinDas, profilePredicates,
   rowPredicates, trendGroupOf, trendGroupSql, trendYearsPredicate, type PredicateCtx,
 } from "./predicates";
 import { partialMonths, sameMonthsWindow, type CoveragePeriods } from "./months-window";
@@ -148,6 +148,10 @@ describe("each condition is written by the function of its engine level (plan §
     expect(problems).toEqual([]);
     // A selection the registry says the engine applies is written somewhere, on every question that applies it.
     expect([...expected].filter((key) => !applied.has(key)).sort()).toEqual([
+      // The stream picks where the rows are read from (the direct acquisitions' mart, the contracts' or their union),
+      // not a condition on them: since the bound of 2 mil. lei was lifted (owner, 21 December 2026) no stream writes one.
+      "dataset on breakdown", "dataset on compare", "dataset on entity_card:value", "dataset on fact_check", "dataset on map",
+      "dataset on network", "dataset on sankey", "dataset on timeseries", "dataset on trend",
       // A distribution's named entity places that profile among its peers; it is not a condition on them.
       "authority on distribution", "supplier on distribution",
       // F4: the network's „Cu semnale” selects partners by the signals on their whole relation, grouped by
@@ -193,7 +197,6 @@ describe("the conditions of a question", () => {
       "d.closing_value > 0",
       // A precise selection's value bound reads the whole purchase (owner, 15 December 2026), as its size does.
       "coalesce(d.contract_value_full, d.closing_value) >= $1::numeric",
-      "(d.src = 'contracts' or d.closing_value <= $1)",
       "(d.cpv_code like $1)",
       "not (d.cpv_code like $1)",
       "d.county = $1",
@@ -215,7 +218,7 @@ describe("the conditions of a question", () => {
       'ef.entity_id = any($1::bigint[]) [["9404"]]', 'ef.entity_id = any($1::bigint[]) [["9606","9607"]]',
     ]);
     // The kind is the list of its institutions (D1): the buyer's id on a record, as on a profile.
-    expect(texts(rowPredicates(ctx))[6]).toBe('d.authority_id = any($1::bigint[]) [["9606","9607"]]');
+    expect(texts(rowPredicates(ctx))[5]).toBe('d.authority_id = any($1::bigint[]) [["9606","9607"]]');
     expect(displayPredicates(ctx, "T")).toContain("authority_id in (…)  -- doar spitale: 2 instituții (după nume, cu institutele clinice)");
     // The count follows the numeral rule (G10, countWords).
     const kindCount = (ids: string[]) => displayPredicates({ ...ctx, kindIds: ids }, "T").find((c) => c.startsWith("authority_id in (…)"));
@@ -243,7 +246,7 @@ describe("the conditions of a question", () => {
       return { rows: texts(rowPredicates(ctx)).slice(1), shown: displayPredicates(ctx, "T").slice(1) };
     };
     // Against the record's own buyer county: a Romanian firm with a known seat, a buyer with a known county.
-    expect(firms({ firmSeat: "same" }).rows).toEqual(["(d.src = 'contracts' or d.closing_value <= $1) [2000000]",
+    expect(firms({ firmSeat: "same" }).rows).toEqual([
       "exists (select 1 from marts.entity_profile ep where ep.entity_id = d.supplier_id and ep.role = 'supplier' and ep.seat_source is distinct from 'foreign' and ep.seat_county = d.county) []"]);
     expect(firms({ firmSeat: "other" }).rows.at(-1)).toContain("ep.seat_county <> d.county");
     expect(firms({ firmSeat: "abroad" }).rows.at(-1)).toBe("d.supplier_id in (select ep.entity_id from marts.entity_profile ep where ep.role = 'supplier' and ep.seat_source = 'foreign') []");
@@ -286,11 +289,18 @@ describe("the conditions of a question", () => {
     expect(groupPredicates(ctxFor(withoutThreshold), fake`SOURCE`, fake`true`)).toEqual([]);
   });
 
-  it("bound direct acquisitions on every stream that has them, with one writer per stream", () => {
+  it("count a direct acquisition of any size, and read a link saved with the lifted bound as no condition", () => {
     expect([plafondFor("all"), plafondFor("da"), plafondFor("contracts")]).toEqual(["da-branch", "strict", "none"]);
-    const bound = (dataset: NonNullable<AskSpec["dataset"]>) => texts(rowPredicates(ctxFor({ block: "stat", measure: "value", dataset, filters: {} })));
-    expect(bound("da")).toEqual(["d.closing_value > 0 []", `d.closing_value <= $1 [${DA_PLAFOND_RON}]`]);
-    expect(bound("contracts")).toEqual(["d.closing_value > 0 []"]);
+    const rows = (dataset: NonNullable<AskSpec["dataset"]>) => texts(rowPredicates(ctxFor({ block: "stat", measure: "value", dataset, filters: {} })));
+    for (const dataset of ["da", "all", "contracts"] as const) expect(rows(dataset)).toEqual(["d.closing_value > 0 []"]);
+    const population = (value: string) => ({ operator: "and" as const, groups: [{ operator: "and" as const, conditions: [{ field: "value" as const, op: "lte" as const, value }] }] });
+    const saved: AskSpec = { block: "stat", measure: "count", dataset: "da", filters: {}, population: population(LEGACY_DA_BOUND) };
+    expect(legacyDaBound(saved)).toBe(true);
+    expect(texts(rowPredicates(ctxFor(saved)))).toEqual(["d.closing_value > 0 []"]);
+    // Any other value, and the same value on another stream, stay the conditions they are.
+    expect(legacyDaBound({ ...saved, population: population("1000000") })).toBe(false);
+    expect(legacyDaBound({ ...saved, dataset: "all" })).toBe(false);
+    expect(texts(rowPredicates(ctxFor({ ...saved, population: population("1000000") }))).length).toBe(2);
   });
 
   it("read a selection made only of included institutions and firms from their indexes", () => {
@@ -338,16 +348,16 @@ describe("the conditions of a question", () => {
   it("put both entities of a comparison in place of the condition on their role", () => {
     const compare: AskSpec = { block: "compare", measure: "value", filters: { supplierName: "A", supplierId: 1, compareWith: "B", compareWithId: 2, authorityId: 3, authorityName: "C" } };
     // Focal is the institution when one is named; the comparison is on its role.
-    expect(texts(rowPredicates(ctxFor(compare))).slice(2)).toEqual(['d.supplier_id = $1 ["1"]', 'd.authority_id in ($1, $2) ["3","2"]']);
-    expect(displayPredicates(ctxFor(compare), "T").slice(2)).toEqual(["authority_id in (3, 2)", "supplier_id = 1"]);
+    expect(texts(rowPredicates(ctxFor(compare))).slice(1)).toEqual(['d.supplier_id = $1 ["1"]', 'd.authority_id in ($1, $2) ["3","2"]']);
+    expect(displayPredicates(ctxFor(compare), "T").slice(1)).toEqual(["authority_id in (3, 2)", "supplier_id = 1"]);
     const firms: AskSpec = { block: "compare", measure: "value", filters: { supplierName: "A", supplierId: 1, compareWith: "B", compareWithId: 2 } };
-    expect(texts(rowPredicates(ctxFor(firms))).slice(2)).toEqual(['d.supplier_id in ($1, $2) ["1","2"]']);
+    expect(texts(rowPredicates(ctxFor(firms))).slice(1)).toEqual(['d.supplier_id in ($1, $2) ["1","2"]']);
   });
 });
 
 describe("the common selection (F3, plan §3, §4.1)", () => {
   const stat = (filters: AskSpec["filters"], dataset: AskSpec["dataset"] = "all"): AskSpec => ({ block: "stat", measure: "value", dataset, filters });
-  const conds = (spec: AskSpec) => texts(rowPredicates(ctxFor(spec))).slice(2);
+  const conds = (spec: AskSpec) => texts(rowPredicates(ctxFor(spec))).slice(1);
 
   it("writes the kind on the code, with the domain's, the procedure on the contracts and the size on the whole purchase", () => {
     expect(conds(stat({ purchaseKind: "lucrari" }))).toEqual(["d.cpv_code like '45%' []"]);
@@ -364,7 +374,7 @@ describe("the common selection (F3, plan §3, §4.1)", () => {
       .toBe(`not (coalesce(d.procedure_type, '') = any($1::text[])) [["Licitatie deschisa","Licitatie deschisa accelerata","Procedura simplificata","Negociere fara publicare prealabila"]]`);
     // A contract's whole value; a direct acquisition's own on the DA stream.
     expect(conds(stat({ purchaseValueMin: 1_000_000 }))).toEqual(["coalesce(d.contract_value_full, d.closing_value) >= $1::numeric [1000000]"]);
-    expect(texts(rowPredicates(ctxFor(stat({ purchaseValueMin: 10_000, purchaseValueMax: 100_000 }, "da")))).slice(2))
+    expect(texts(rowPredicates(ctxFor(stat({ purchaseValueMin: 10_000, purchaseValueMax: 100_000 }, "da")))).slice(1))
       .toEqual(["d.closing_value >= $1::numeric [10000]", "d.closing_value < $1::numeric [100000]"]);
   });
 

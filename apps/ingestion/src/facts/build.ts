@@ -137,13 +137,13 @@ export async function factProposals(q: DbSql, year: number): Promise<FactProposa
 
   const [da] = await q`
     select count(*)::int n, coalesce(sum(closing_value), 0)::text total, (make_date(${year}::int, 12, 31) - make_date(${year}::int, 1, 1) + 1)::int as days
-    from marts.da_transactions where left(finalization_date, 4) = ${y} and closing_value > 0 and closing_value <= 2000000`;
+    from marts.da_transactions where left(finalization_date, 4) = ${y} and closing_value > 0`;
   if (num(da?.n) > 0) out.push({ key: `da_per_day:${y}`, recipe: "da_per_day", kind: "count",
     data: { year, n: num(da!.n), perDay: Math.round(num(da!.n) / num(da!.days)), total: num(da!.total), average: Math.round(num(da!.total) / num(da!.n)) } });
 
   const many = await q`
     select authority_id::text id, max(authority_name) name, count(*)::int n, sum(closing_value)::text total
-    from marts.da_transactions where left(finalization_date, 4) = ${y} and closing_value > 0 and closing_value <= 2000000 and authority_id is not null
+    from marts.da_transactions where left(finalization_date, 4) = ${y} and closing_value > 0 and authority_id is not null
     group by authority_id having count(*) >= ${MANY_DIRECT} order by count(*) desc limit 15`;
   many.forEach((r, i) => {
     if (looksLikePerson(r.name)) return;
@@ -363,7 +363,7 @@ async function moreProposals(q: DbSql, year: number, yearTotal: number, daCount:
   // The year's fullest days.
   const [daDay] = await q`
     select left(finalization_date, 10) "day", count(*)::int n from marts.da_transactions
-    where left(finalization_date, 4) = ${y} and closing_value > 0 and closing_value <= 2000000 group by 1 order by count(*) desc limit 1`;
+    where left(finalization_date, 4) = ${y} and closing_value > 0 group by 1 order by count(*) desc limit 1`;
   if (daDay && daCount > 0) out.push({ key: `busiest_day_da:${y}`, recipe: "busiest_day_da", kind: "count", data: { year, day: String(daDay.day), n: num(daDay.n), perDay: Math.round(daCount / 365) } });
   const [contractDay] = await q`
     select left(finalization_date, 10) "day", count(distinct contract_id)::int contracts, sum(closing_value)::text v from marts.contract_transactions

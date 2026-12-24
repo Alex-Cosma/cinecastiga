@@ -25,7 +25,7 @@ describe.skipIf(!url)("peer comparisons (isolated PostgreSQL)",()=>{
       from generate_series(27,28)n cross join lateral generate_series(1,case when n=27 then 1 else 9 end)r`;
     await sql`insert into marts.da_transactions(sicap_da_id,authority_id,supplier_id,closing_value,finalization_date,cpv_code) values
       (887754001,${a},${shared},2,null,'45000000-7'),(887754002,${a},${shared},3,'2024-06-01',null),
-      (887754003,${a},${shared},999,'2023-06-01','45000000-7'),(887754004,${a},${shared},2000001,'2024-06-01','45000000-7'),
+      (887754003,${a},${shared},999,'2023-06-01','45000000-7'),
       (887754005,${a},${shared},0,'2024-06-01','45000000-7'),(887754006,${a},${shared},-1,'2024-06-01','45000000-7'),
       (887754007,887750029,${shared},100,'2024-06-01','79000000-4'),(887754008,887750030,${shared},100,'2023-06-01','45000000-7'),
       (887754009,null,${shared},5,'2024-06-01','45000000-7')`;

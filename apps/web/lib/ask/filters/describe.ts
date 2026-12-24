@@ -232,7 +232,7 @@ const DESCRIBE: Partial<Record<FilterId, Describe>> = {
       ...(words ? { words } : {}),
       chip: STREAM_CHIP[ds] ?? STREAM_CHIP.all!,
       pills: procedure ? [] : [profile ? PROFILE_SOURCE_PILL : STREAM_PILL[ds] ?? STREAM_PILL.all!],
-      scope: [{ label: "Ce fel de achiziții", value: profile ? "Profil istoric: achiziții directe, cu valoare pozitivă de cel mult 2.000.000 lei" : STREAM_SCOPE[ds] ?? STREAM_SCOPE.all! }],
+      scope: [{ label: "Ce fel de achiziții", value: profile ? "Profil istoric: achiziții directe, cu valoare pozitivă" : STREAM_SCOPE[ds] ?? STREAM_SCOPE.all! }],
       ...(spec.dataset === "contracts" ? { summary: "Contracte din proceduri" } : spec.dataset === "da" ? { summary: "Achiziții directe" } : {}),
     };
   },
@@ -444,7 +444,8 @@ const DESCRIBE: Partial<Record<FilterId, Describe>> = {
   },
   population: (spec, { origin: hint, entities: named, grounding }) => {
     const p = spec.population;
-    if (!p) return null;
+    // The bound of an old link is read as no condition (predicates.ts legacyDaBound), so it has no words either.
+    if (!p || isDaBoundPopulation(spec)) return null;
     // An old link's entities without labels by their names: the caller's, or the server's grounding (looked up with it); else counted.
     const entities = { ...grounding?.entities, ...named };
     const precise = populationDetail(p, entities, true);

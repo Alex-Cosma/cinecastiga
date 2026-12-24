@@ -463,7 +463,7 @@ export async function getEntityPartners(
     with agg as (
       select ${cpId} pid, max(${cpName}) pname, count(*) n, sum(closing_value) t
       from marts.da_transactions
-      where ${partyCol} = ${id} and closing_value > 0 and closing_value <= 2000000
+      where ${partyCol} = ${id} and closing_value > 0
       group by ${cpId}
     ),
     tot as (select sum(t) grand from agg)
@@ -539,11 +539,11 @@ export async function getEntityTxCounts(entityId: string, role: Role): Promise<E
   const partyCol = role === "authority" ? sql`authority_id` : sql`supplier_id`;
   const [r] = await sql`
     with da as (
-      select count(*) filter (where closing_value > 0 and closing_value <= 2000000) n,
-        coalesce(sum(closing_value) filter (where closing_value > 0 and closing_value <= 2000000),0) v,
-        min(finalization_date) filter (where closing_value > 0 and closing_value <= 2000000) d0,
-        max(finalization_date) filter (where closing_value > 0 and closing_value <= 2000000) d1,
-        count(*) filter (where closing_value is null or closing_value <= 0 or closing_value > 2000000) excluded
+      select count(*) filter (where closing_value > 0) n,
+        coalesce(sum(closing_value) filter (where closing_value > 0),0) v,
+        min(finalization_date) filter (where closing_value > 0) d0,
+        max(finalization_date) filter (where closing_value > 0) d1,
+        count(*) filter (where closing_value is null or closing_value <= 0) excluded
       from marts.da_transactions where ${partyCol} = ${id}
     ), ct as (
       select count(*) n, count(distinct contract_id) contracts, coalesce(sum(closing_value),0) v,
@@ -593,7 +593,7 @@ export async function getEntityYears(entityId: string, role: Role): Promise<{ ye
     select 'da' src, left(finalization_date, 4) y, count(*)::int n, sum(closing_value)::text v,
       null::int nk, null::int nj, null::text jp, null::text jf
     from marts.da_transactions
-    where ${partyCol} = ${id} and closing_value > 0 and closing_value <= 2000000
+    where ${partyCol} = ${id} and closing_value > 0
     group by 2
     union all
     select 'contracts' src, left(finalization_date, 4) y, count(*)::int n, sum(closing_value)::text v,
@@ -723,7 +723,7 @@ export async function getEntityPartnersPaged(
     with u as (
       select ${cpId} pid, ${cpName} pname, ${priced(sql`closing_value`)} cv, null::numeric jv
       from marts.da_transactions
-      where ${partyCol} = ${id} and closing_value > 0 and closing_value <= 2000000
+      where ${partyCol} = ${id} and closing_value > 0
       union all
       select ${cpId}, ${cpName}, ${priced(contractValue)}, case when n_winners > 1 then ${priced(jointValue)} end
       from marts.contract_transactions
@@ -757,7 +757,7 @@ export async function getEntityPartnersPaged(
     const c = (await sql`
       select count(*)::int c from (select pid from (
         select ${cpId} pid from marts.da_transactions
-        where ${partyCol} = ${id} and closing_value > 0 and closing_value <= 2000000
+        where ${partyCol} = ${id} and closing_value > 0
         union all
         select ${cpId} from marts.contract_transactions
         where ${partyCol} = ${id} and closing_value > 0
@@ -818,7 +818,7 @@ export async function getEntitySubjects(entityId: string, role: Role, limit = 3,
       select d, count(*)::int n, sum(v) v from (
         select left(cpv_code, 2) d, ${value} v
         from marts.da_transactions
-        where ${partyCol} = ${id} and closing_value > 0 and closing_value <= 2000000
+        where ${partyCol} = ${id} and closing_value > 0
         union all
         select left(cpv_code, 2), ${contractValue}
         from marts.contract_transactions
@@ -857,7 +857,7 @@ export async function getEntityMonthly(entityId: string, role: Role): Promise<Mo
     select left(finalization_date, 7) ym, sum(closing_value) t
     from marts.da_transactions
     where ${partyCol} = ${id} and finalization_date is not null
-      and closing_value > 0 and closing_value <= 2000000
+      and closing_value > 0
     group by 1 order by 1
   `) as unknown as { ym: string; t: string | null }[];
   return rows.map((r) => ({ ym: r.ym, totalRon: Number(r.t ?? 0) }));
@@ -1316,7 +1316,7 @@ export async function getContractDetail(natId: string): Promise<ContractDetail |
       from (
         select supplier_id, 'da' src, closing_value cv from marts.da_transactions
         where authority_id = ${authId} and supplier_id = any(${sql.array(winnerIds)}::bigint[])
-          and closing_value > 0 and closing_value <= 2000000
+          and closing_value > 0
         union all
         select supplier_id, 'ct', closing_value from marts.contract_transactions
         where authority_id = ${authId} and supplier_id = any(${sql.array(winnerIds)}::bigint[])

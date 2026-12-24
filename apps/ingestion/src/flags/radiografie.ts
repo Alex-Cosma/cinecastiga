@@ -154,7 +154,7 @@ export async function buildSupplierDependency(sql: DbSql): Promise<number> {
     da as (
       select authority_id a, supplier_id s, left(finalization_date, 4)::int y, sum(closing_value) v, count(*) n
       from marts.da_transactions
-      where closing_value > 0 and closing_value <= 2000000 and authority_id is not null and supplier_id is not null
+      where closing_value > 0 and authority_id is not null and supplier_id is not null
       group by 1, 2, 3
     ),
     da_pair as (

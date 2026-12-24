@@ -22,7 +22,7 @@ export async function firmOwnTotals(q: DbSql, entityId: string | number): Promis
   const [row] = await q`
     with da as (
       select coalesce(sum(closing_value), 0) v from marts.da_transactions
-      where supplier_id = ${entityId} and closing_value > 0 and closing_value <= 2000000
+      where supplier_id = ${entityId} and closing_value > 0
     ), ct as (
       select coalesce(sum(closing_value) filter (where n_winners = 1), 0) alone,
         coalesce(sum(contract_value_full) filter (where n_winners > 1), 0) joint, count(*) filter (where n_winners > 1)::int nj

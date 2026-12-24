@@ -1,4 +1,4 @@
-import { countedDa, daActivityDate, canonicalContract, contractValueAdmittedAboveCap, contractValueHeld, contractDatePlausible, contractHasSupplier, contractWinnerIsAuthority, contractKind, contractKindFromTitle, contractReportable, contractRonValue, CONTRACT_VALUE_CAP_RON, frameworkHasCalloffs, type DbSql } from "@seap/db";
+import { countedDa, daActivityDate, daValueHeld, canonicalContract, contractValueAdmittedAboveCap, contractValueHeld, contractDatePlausible, contractHasSupplier, contractWinnerIsAuthority, contractKind, contractKindFromTitle, contractReportable, contractRonValue, CONTRACT_VALUE_CAP_RON, frameworkHasCalloffs, type DbSql } from "@seap/db";
 import { PRICE_BASE_YEAR } from "@seap/domain";
 import { realRoundSql, realValueSql, yearTextSql } from "./price-real.js";
 import { TED_NORMALIZATION_VERSION } from "./ted.js";
@@ -83,7 +83,7 @@ export async function runCoverage(sql: DbSql): Promise<void> {
     await q`set local time zone 'Europe/Bucharest'`;
     const until = await completeUntil(q as unknown as DbSql);
     // Counted like the totals: accepted catalogue offers and the offline acquisitions of the award notices (0128).
-    const selfSupplied = q`${countedDa(q)} and closing_value > 0 and closing_value <= 2000000
+    const selfSupplied = q`${countedDa(q)} and closing_value > 0 and not ${daValueHeld(q)}
       and supplier_entity_id = authority_entity_id`;
     // The `<sum>_real` twins (owner, 10 December 2026; price-real.ts): every sum of the inventory the site shows, at
     // the base year's prices, over the same records, each by its own year. A direct acquisition by its finalization;
@@ -114,7 +114,7 @@ export async function runCoverage(sql: DbSql): Promise<void> {
         from core.direct_acquisitions da
       ), included as (
         select count(*)::text included from marts.da_transactions
-        where closing_value > 0 and closing_value <= 2000000
+        where closing_value > 0
       ) select 'da', to_jsonb(da) || jsonb_build_object('included', included.included, 'complete_until', ${until.da}::text) || ${baseYear}, now() from da cross join included
       on conflict (dataset) do update set observation = excluded.observation, calculated_at = excluded.calculated_at
     `;

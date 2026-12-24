@@ -56,6 +56,12 @@
  * that repeats a contract from a procedure (same institution, firm and
  * value, at most 30 days apart) is not counted; the contract is. The
  * formula, the families and the thresholds do not change.
+ *
+ * rf-2026.29 (owner decision of 21 December 2026): a direct acquisition of
+ * any size is read by the totals, the profiles and the rules; the bound of
+ * 2,000,000 lei is lifted. One leaves them only by an administrator's
+ * decision on its value (da-value-review.ts). The formula, the families and
+ * the thresholds do not change.
  */
 /**
  * The methodology of the signals and the risk score, stamped on every flag
@@ -63,7 +69,7 @@
  * publication records it; when it differs, the next scheduled run is full
  * (processing.ts), since a daily run keeps the previous risk.
  */
-export const FLAGS_METHODOLOGY_VERSION = 'rf-2026.28';
+export const FLAGS_METHODOLOGY_VERSION = 'rf-2026.29';
 
 /**
  * Buyers reviewed by hand (owner decision S6 of 5 November 2026), by CUI:

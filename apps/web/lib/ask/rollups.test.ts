@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ASK_JOINT_TABLES, ASK_ROLLUP_DA_CEILING } from "@seap/db";
-import { DA_PLAFOND_RON } from "./compile";
+import { ASK_JOINT_TABLES } from "@seap/db";
 import { predicateContext } from "./predicates";
 import { forgetJointRollup, jointRollupReady, planRollup, ROLLUP_CTX_KEYS, sameRoleExclusions, type RollupCtx } from "./rollups";
 import type { DbSql } from "@seap/db";
@@ -23,10 +22,6 @@ const source = (ctx: Partial<RollupCtx> & Record<string, unknown>, need: Paramet
 const without = (role: "authority" | "supplier", id: string) => ({ operator: "and" as const, groups: [{ operator: "and" as const, conditions: [{ field: role, op: "not_in" as const, values: [id] }] }] });
 
 describe("which rollup answers a selection (24 Oct 2026 slow cases)", () => {
-  it("builds the rollups with the engine's DA ceiling", () => {
-    expect(ASK_ROLLUP_DA_CEILING).toBe(DA_PLAFOND_RON);
-  });
-
   it("ranks one role from agg_entity_year when every condition is on that role", () => {
     // trends (national, Cluj), the paged ranking, one firm left out, firms with 1–9 employees
     expect(source({ yearFrom: 2024, yearTo: 2025 }, { by: "supplier" })).toEqual({ table: "entity", role: "supplier" });

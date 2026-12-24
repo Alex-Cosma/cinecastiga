@@ -312,8 +312,8 @@ export default function TxTable({
                   {/* Outside the catalogue (owner, 17 December 2026): known from its award notice; its key is negative. */}
                   {t.src === "da" && t.sicapDaId.startsWith("-") && <Term tip hold="box" id="achizitie-offline" className="package-tag sm">offline</Term>}
                 </td>
-                {/* Struck through only when the value stays out of the totals (zero, or over 2 million lei); a suspect value that still counts is not. */}
-                <td className={`num c-val${t.valueSuspect ? " val-suspect" : ""}${t.valueSuspect && !(value != null && value > 0 && value <= 2000000) ? " val-out" : ""}`}>
+                {/* A value far from its estimate is marked; it counts (what stays out of the totals is listed in „În afara totalurilor”). */}
+                <td className={`num c-val${t.valueSuspect ? " val-suspect" : ""}`}>
                   {/* The value and its warning together: on a phone's card they sit at the right of its first line (Z5-24). */}
                   <span className="c-val-main">
                   {/* One record keeps its SEAP value. With the inflation adjustment on, the figure opens its own
@@ -329,9 +329,7 @@ export default function TxTable({
                       hold="box"
                       className="val-warn"
                       title="Valoare de verificat"
-                      text={`${t.estimatedValueRon ? `Estimat: ${formatRonFull(t.estimatedValueRon)}. ` : ""}${value != null && value > 2000000
-                        ? "Depășește plafonul analitic de 2 milioane lei și este exclusă din total. Verifică valoarea și unitatea de măsură în sursă."
-                        : "Valoarea diferă de estimare de cel puțin 100 de ori. Dacă este pozitivă și de cel mult 2 milioane lei, rămâne inclusă în total. Verifică valoarea și unitatea de măsură în sursă."}${sumOn && realWords ? ` Ajustat la inflație: ${realWords}.` : ""}`}
+                      text={`${t.estimatedValueRon ? `Estimat: ${formatRonFull(t.estimatedValueRon)}. ` : ""}Valoarea diferă de estimare de cel puțin 100 de ori. Rămâne inclusă în total. Verifică valoarea și unitatea de măsură în sursă.${sumOn && realWords ? ` Ajustat la inflație: ${realWords}.` : ""}`}
                     ><span aria-hidden="true">⚠</span><span className="d-sr-only">valoare de verificat</span></Term></>
                   )}
                   </span>

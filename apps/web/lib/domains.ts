@@ -38,7 +38,7 @@ export async function readDomainAggregates(sql: DbSql, year: number): Promise<{ 
         select cpv_code code, count(*) n, sum(closing_value) v
         from marts.da_transactions
         where finalization_date >= ${String(year)} and finalization_date < ${String(year + 1)}
-          and closing_value > 0 and closing_value <= 2000000 and cpv_code is not null
+          and closing_value > 0 and cpv_code is not null
         group by cpv_code
         union all
         -- A contract with several winners is one row per winner, each with its equal share: the shares add up to the

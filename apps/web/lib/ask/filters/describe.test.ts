@@ -18,7 +18,7 @@ import { questionTitle, savedQuestionSummary } from "./title";
 import { DA_BOUND_VALUE, selectionOrigin, splitExcluded } from "./origin";
 import { FILTER_DEFS, SPEC_PATH_OWNERS } from "./registry";
 import { entityCaptureSpec, NATIONAL_DA_COUNT_SPEC } from "../site-links";
-import { DA_PLAFOND_RON } from "../predicates";
+import { LEGACY_DA_BOUND } from "../predicates";
 import type { PeerFacts } from "../peer-groups-shared";
 
 /*
@@ -67,7 +67,9 @@ const KIT_SCOPE_VALUES: Readonly<Record<string, string>> = {
 const kitScope = (row: { label: string; value: string }) => ({
   label: KIT_SCOPE_LABELS[row.label] ?? row.label,
   // „acceptate” left the profile's wording on 20 December 2026: it counts the offline acquisitions too (rf-2026.27).
-  value: (KIT_SCOPE_VALUES[row.value] ?? row.value).replace(/^Profiluri istorice:/, "Profil istoric:").replace(/^(Profil istoric: achiziții directe) acceptate/, "$1"),
+  // „de cel mult 2.000.000 lei” left it when that bound was lifted (owner, 21 December 2026; migration 0135).
+  value: (KIT_SCOPE_VALUES[row.value] ?? row.value).replace(/^Profiluri istorice:/, "Profil istoric:").replace(/^(Profil istoric: achiziții directe) acceptate/, "$1")
+    .replace(/^(Profil istoric: achiziții directe, cu valoare pozitivă) de cel mult 2\.000\.000 lei$/, "$1"),
 });
 /**
  * S3 F2-merge-fixes (MF-bare-ids): a precise selection in the chip's words, naming every entity it
@@ -364,12 +366,14 @@ describe("the words of every condition", () => {
     for (const id of ["trendChange", "trendMonths", "trendOrder", "trendMinBase", "trendFirstOnly"] as const) expect(today.byId[id]).toBeUndefined();
   });
 
-  it("keep the home page's direct-acquisition bound the engine's ceiling", () => {
-    expect(DA_BOUND_VALUE).toBe(String(DA_PLAFOND_RON));
-    expect(NATIONAL_DA_COUNT_SPEC.population?.groups[0]?.conditions[0]).toMatchObject({ value: DA_BOUND_VALUE });
-    // It narrows nothing: no title words, no total line ("site:home-da-count").
-    const home = describeConditions(NATIONAL_DA_COUNT_SPEC);
-    expect([home.tail, home.totalWords, home.totalLine]).toEqual(["", [], null]);
+  it("read a link saved with the lifted direct-acquisition bound as the home page's count", () => {
+    expect(DA_BOUND_VALUE).toBe(LEGACY_DA_BOUND);
+    // The bound is lifted (owner, 21 December 2026): the home page's count states no population.
+    expect(NATIONAL_DA_COUNT_SPEC.population).toBeUndefined();
+    // A link saved before still carries it; it narrows nothing: no title words, no total line ("site:home-da-count").
+    const saved = { ...NATIONAL_DA_COUNT_SPEC, population: { operator: "and" as const, groups: [{ operator: "and" as const, conditions: [{ field: "value" as const, op: "lte" as const, value: DA_BOUND_VALUE }] }] } };
+    for (const home of [describeConditions(NATIONAL_DA_COUNT_SPEC), describeConditions(saved)])
+      expect([home.tail, home.totalWords, home.totalLine]).toEqual(["", [], null]);
   });
 
   it("say a precise selection's one or two conditions, else how many, with every group in the detail (kit P9)", () => {

@@ -36,6 +36,9 @@ type Fragment = ReturnType<DbSql>;
  * cancelled one, one without an institution and one whose firm is the institution itself (no supplier, audit F12);
  * da_transactions written from them as the nightly build writes it; a few contracts; the profiles from core.
  */
+/** The one direct acquisition an administrator took out of the totals for its value. */
+const HELD_DA = 2202;
+
 async function load(q: DbSql) {
   await q`insert into marts.national_stats (kind,year) values ('da',2023),('da',2024),('da',2025),('award',2024),('award',2025)`;
   await q`insert into core.entities (id, name_display, name_normalized) values
@@ -63,7 +66,10 @@ async function load(q: DbSql) {
            case when da.authority_entity_id is null then null when da.authority_entity_id = 2 then 'Iasi' else 'Cluj' end, da.cpv_code, da.closing_value,
            to_char(da.finalization_date at time zone 'Europe/Bucharest', 'YYYY-MM-DD HH24:MI')
     from core.direct_acquisitions da left join core.entities a on a.id = da.authority_entity_id left join core.entities s on s.id = da.supplier_entity_id
-    where da.state = 'Oferta acceptata'`;
+    where da.state = 'Oferta acceptata' and da.sicap_da_id <> ${HELD_DA}`;
+  // 2202 is taken out of the totals by a decision on its value: not in the mart, listed among what stays out.
+  await q`insert into marts.da_outside_totals (sicap_da_id, authority_id, supplier_id, cpv_code, value_ron, record_date, offline, reason)
+    select sicap_da_id, authority_entity_id, supplier_entity_id, cpv_code, closing_value, '2025-05-06', false, 'aberrant' from core.direct_acquisitions where sicap_da_id = ${HELD_DA}`;
   await q`insert into marts.contract_transactions (contract_id, contract_no, authority_id, authority_name, supplier_id, supplier_name, county, cpv_code, closing_value, finalization_date, ca_notice_id, n_winners, contract_value_full, is_single_bidder) values
     (301,'C301',1,'Primaria Unu',10,'Alfa SRL','Cluj','45000000-7',30000,'2024-04-01',901,1,30000,true),
     (302,'C302',2,'Spitalul Doi',11,'Beta SRL','Iasi','45000000-7',450.25,'2025-02-01',902,2,900.5,null),
@@ -74,19 +80,19 @@ async function load(q: DbSql) {
     await q`insert into marts.entity_profile (entity_id, role, name_display, county, n_das, n_contracts, total_ron_split)
       select g.id, ${role}, e.name_display, null, g.n_das, g.n_contracts, g.v from (
         select ${id} id, count(*) filter (where src = 'da')::int n_das, count(*) filter (where src = 'contracts')::int n_contracts, sum(cv) v from (
-          select authority_id, supplier_id, 'da' src, closing_value cv from marts.da_transactions where closing_value > 0 and closing_value <= 2000000
+          select authority_id, supplier_id, 'da' src, closing_value cv from marts.da_transactions where closing_value > 0
           union all select authority_id, supplier_id, 'contracts', closing_value from marts.contract_transactions where closing_value > 0
         ) x where ${id} is not null group by 1
       ) g join core.entities e on e.id = g.id`;
   }
-  // The profiles as runFlagMarts counts them: core's accepted DAs with 0 < value <= 2M, the supplier unless the institution.
+  // The profiles as runFlagMarts counts them: core's accepted DAs with a value above zero, none held out, the supplier unless the institution.
   await q`insert into marts.entity_flags (entity_id, role, name_display, county, n_das, total_ron, cri, n_flags, flags)
     select g.eid, g.role, e.name_display, null, g.n, g.v, 0.5, 1, '[]'::jsonb from (
       select authority_entity_id eid, 'authority' role, count(*) n, sum(closing_value) v from core.direct_acquisitions
-      where authority_entity_id is not null and state = 'Oferta acceptata' and closing_value > 0 and closing_value <= 2000000 group by 1
+      where authority_entity_id is not null and state = 'Oferta acceptata' and closing_value > 0 and sicap_da_id <> ${HELD_DA} group by 1
       union all
       select supplier_entity_id, 'supplier', count(*), sum(closing_value) from core.direct_acquisitions
-      where supplier_entity_id is not null and supplier_entity_id <> authority_entity_id and state = 'Oferta acceptata' and closing_value > 0 and closing_value <= 2000000 group by 1
+      where supplier_entity_id is not null and supplier_entity_id <> authority_entity_id and state = 'Oferta acceptata' and closing_value > 0 and sicap_da_id <> ${HELD_DA} group by 1
     ) g join core.entities e on e.id = g.eid`;
   forgetMartColumns();
 }

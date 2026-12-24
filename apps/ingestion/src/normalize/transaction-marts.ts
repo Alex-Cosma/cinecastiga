@@ -1,4 +1,4 @@
-import {countedDa,daActivityDate,buildAskRollups,buildEntityPackages,buildMapCpvRollup,createTransactionMartBuildIndexes,dropTransactionMartBuildIndexes,ensureTransactionMartIndexes,goodsPurchase,packagePurchases,type DbSql} from '@seap/db';
+import {countedDa,daActivityDate,daValueHeld,buildAskRollups,buildEntityPackages,buildMapCpvRollup,createTransactionMartBuildIndexes,dropTransactionMartBuildIndexes,ensureTransactionMartIndexes,goodsPurchase,packagePurchases,type DbSql} from '@seap/db';
 import {buildAggMapCounty} from './agg-map-county.js';
 import {buildAggTopEntities} from './agg-top-entities.js';
 type TransactionSql=Parameters<Parameters<DbSql['begin']>[1]>[0];
@@ -33,16 +33,13 @@ export async function buildTransactionMarts(q:TransactionSql){
         -- An offline acquisition (award notice) has no finalization date: it counts on its publication day.
         to_char(${daActivityDate(q)}, 'YYYY-MM-DD HH24:MI'),
         fl.codes,
-        -- implausible recorded value, both directions: over the 2M cap /
+        -- a recorded value far from the catalogue's estimate, both directions:
         -- ≥100× the estimate (thousand-separator typos: 400.000 instead of
         -- 400), or ≤1% of the estimate (symbolic 1-leu entries: a unit price
-        -- or placeholder typed as the total)
-        (da.closing_value is not null and (
-          da.closing_value > 2000000
-          or (da.estimated_value_ron is not null and da.estimated_value_ron > 0
-              and (da.closing_value >= 100 * da.estimated_value_ron
-                   or da.closing_value <= da.estimated_value_ron / 100))
-        )),
+        -- or placeholder typed as the total). A mark on the row; the value counts.
+        (da.closing_value is not null and da.estimated_value_ron is not null and da.estimated_value_ron > 0
+          and (da.closing_value >= 100 * da.estimated_value_ron
+               or da.closing_value <= da.estimated_value_ron / 100)),
         -- „Pachet fără detalii” (owner, 3 December 2026): goods whose every line is one package (opaque-packages.ts).
         pk.da_id is not null and ${goodsPurchase(q,q`da.acquisition_type`,q`da.cpv_code`)},
         da.award_notice_id
@@ -56,7 +53,9 @@ export async function buildTransactionMarts(q:TransactionSql){
       ) fl on fl.subject_id = da.id
       left join (${packagePurchases(q)}) pk on pk.da_id = da.id
       -- Accepted catalogue offers, and the offline acquisitions of the award notices (owner, 17 December 2026).
-      where ${countedDa(q)}
+      -- One taken out of the totals by a decision on its value is not written here (owner, 21 December 2026;
+      -- migration 0135): marts.da_outside_totals lists it with the reason, so every reader counts closing_value > 0.
+      where ${countedDa(q)} and not ${daValueHeld(q)}
     `;
     // Pair-level flags stamped onto their constituent rows: the entity page's
     // "Fracționare sub prag" table filter must surface the acquisitions that
@@ -85,8 +84,9 @@ export async function buildTransactionMarts(q:TransactionSql){
     // ── agg_* (bare-query shortcuts for the ask engine) ─────────────────────
     // Precomputed answers for completely unfiltered national questions (map,
     // top entities, total, per-year) over BOTH channels. Must mirror the ask
-    // engine's live semantics exactly: closing_value > 0, and the 2M DA
-    // plausibility plafond as the _plaf variants (contracts always count).
+    // engine's live semantics exactly: closing_value > 0. The _plaf variants
+    // held the direct acquisitions up to 2,000,000 lei while that bound stood;
+    // since migration 0135 they equal the _all ones (the columns keep their names).
     // Runs here (not in normalize/marts) because da_transactions is final
     // only after this stage.
     await q`
@@ -107,7 +107,7 @@ export async function buildTransactionMarts(q:TransactionSql){
              coalesce(sum(cv) filter (where plaf), 0) v_plaf, count(*) filter (where plaf) n_plaf,
              coalesce(sum(cv), 0) v_all, count(*) n_all
       from (
-        select 'da'::text src, closing_value cv, (closing_value <= 2000000) plaf
+        select 'da'::text src, closing_value cv, true plaf
         from marts.da_transactions where closing_value > 0
         union all
         select 'contracts', closing_value, true from marts.contract_transactions where closing_value > 0
@@ -120,7 +120,7 @@ export async function buildTransactionMarts(q:TransactionSql){
              coalesce(sum(cv) filter (where plaf), 0) v_plaf, count(*) filter (where plaf) n_plaf,
              coalesce(sum(cv), 0) v_all, count(*) n_all
       from (
-        select substr(finalization_date, 1, 4) y, closing_value cv, (closing_value <= 2000000) plaf
+        select substr(finalization_date, 1, 4) y, closing_value cv, true plaf
         from marts.da_transactions where closing_value > 0
         union all
         select substr(finalization_date, 1, 4), closing_value, true

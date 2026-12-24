@@ -83,6 +83,8 @@ const CPV: [string, string][] = [
 ];
 
 type Da = [n: number, authority: keyof typeof F, supplier: keyof typeof F | null, cpv: string | null, value: string, date: string, suspect?: boolean];
+/** The one direct acquisition an administrator took out for its value: listed here, never written to the mart. */
+export const FIXTURE_HELD_DA = 13;
 /** Direct acquisitions in marts.da_transactions; county is the buyer's. */
 const DA: Da[] = [
   [1, "municipiu", "construct", "45233140-2", "12500.10", "2025-03-14 10:12"],
@@ -97,7 +99,8 @@ const DA: Da[] = [
   [10, "spital", "medical", "33690000-3", "22400.15", "2026-02-03 09:05"],
   [11, "spital", "medical", "33600000-6", "9900.90", "2024-09-12 10:50"],
   [12, "spital", "foreign", "33600000-6", "31500.00", "2025-10-01 16:30"],
-  // above the 2 mil. lei plausibility bound: never in a DA total
+  // Taken out of the totals by a decision on its value (FIXTURE_HELD_DA): not written to the mart, so in no DA total.
+  // (Until the bound of 2 mil. lei was lifted, owner, 21 December 2026, the bound itself kept it out.)
   [13, "spital", "servicii", "79000000-4", "2500000.00", "2025-08-08 12:00"],
   [14, "scoala", "mic", "30192000-1", "430.10", "2025-09-15 09:00"],
   [15, "scoala", "medical", "15000000-8", "3300.00", "2025-11-20 10:10"],
@@ -201,6 +204,7 @@ export async function seedGoldenFixture(q: DbSql): Promise<void> {
   const cpvName = new Map(CPV);
   const da = [...DA, ...albaAcquisitions()];
   for (const [n, a, s, cpv, value, date, suspect] of da) {
+    if (n === FIXTURE_HELD_DA) continue;
     const authority = F[a], supplier = s ? F[s] : null;
     await q`insert into marts.da_transactions (sicap_da_id, da_code, authority_id, authority_name, supplier_id, supplier_name, county, cpv_code, cpv_name,
         acquisition_type, estimated_value_ron, closing_value, publication_date, finalization_date, value_suspect)
@@ -242,15 +246,15 @@ export async function seedGoldenFixture(q: DbSql): Promise<void> {
     await q`insert into marts.spend_by_county (county, role, n, total_ron) values (${county}, 'authority', 1, 1)`;
 
   // Entity profiles: totals from the rows above, as the marts build derives them (and monitoring/validate.ts checks):
-  // the direct acquisitions up to the ceiling, the distinct contracts, each with a positive value.
+  // the direct acquisitions in the mart, the distinct contracts, each with a positive value.
   for (const [key, e] of Object.entries(F)) {
     const filing = FILINGS[key as keyof typeof F];
     for (const role of ["authority", "supplier"] as const) {
       const column = role === "authority" ? q`authority_id` : q`supplier_id`;
       const [t] = await q`
-        select (select count(*)::int from marts.da_transactions where ${column} = ${e.id} and closing_value > 0 and closing_value <= 2000000) n_das,
+        select (select count(*)::int from marts.da_transactions where ${column} = ${e.id} and closing_value > 0) n_das,
                (select count(distinct contract_id)::int from marts.contract_transactions where ${column} = ${e.id} and closing_value > 0) n_contracts,
-               (select coalesce(sum(closing_value), 0) from marts.da_transactions where ${column} = ${e.id} and closing_value > 0 and closing_value <= 2000000)
+               (select coalesce(sum(closing_value), 0) from marts.da_transactions where ${column} = ${e.id} and closing_value > 0)
                  + (select coalesce(sum(closing_value), 0) from marts.contract_transactions where ${column} = ${e.id}) split,
                (select coalesce(sum(closing_value), 0) from marts.da_transactions where ${column} = ${e.id} and closing_value > 0)
                  + (select coalesce(sum(contract_value_full), 0) from marts.contract_transactions where ${column} = ${e.id}) full_value,
@@ -281,24 +285,24 @@ export async function seedGoldenFixture(q: DbSql): Promise<void> {
   // The agg_* fast paths, with the marts build's own definitions (transaction-marts.ts).
   await q`insert into marts.agg_map_county
     select county, coalesce(sum(cv) filter (where plaf), 0), count(*) filter (where plaf), coalesce(sum(cv), 0), count(*)
-    from (select county, closing_value cv, (closing_value <= 2000000) plaf from marts.da_transactions where closing_value > 0
+    from (select county, closing_value cv, true plaf from marts.da_transactions where closing_value > 0
           union all select county, closing_value, true from marts.contract_transactions where closing_value > 0) x
     where county is not null group by county`;
   await q`insert into marts.agg_national
     select src, coalesce(sum(cv) filter (where plaf), 0), count(*) filter (where plaf), coalesce(sum(cv), 0), count(*)
-    from (select 'da'::text src, closing_value cv, (closing_value <= 2000000) plaf from marts.da_transactions where closing_value > 0
+    from (select 'da'::text src, closing_value cv, true plaf from marts.da_transactions where closing_value > 0
           union all select 'contracts', closing_value, true from marts.contract_transactions where closing_value > 0) x
     group by src`;
   await q`insert into marts.agg_years
     select y, coalesce(sum(cv) filter (where plaf), 0), count(*) filter (where plaf), coalesce(sum(cv), 0), count(*)
-    from (select substr(finalization_date, 1, 4) y, closing_value cv, (closing_value <= 2000000) plaf from marts.da_transactions where closing_value > 0
+    from (select substr(finalization_date, 1, 4) y, closing_value cv, true plaf from marts.da_transactions where closing_value > 0
           union all select substr(finalization_date, 1, 4), closing_value, true from marts.contract_transactions where closing_value > 0) x
     where y is not null group by y`;
   await q`insert into marts.agg_top_entities
     with base as (
-      select authority_id eid, 'authority'::text role, authority_name nm, closing_value cv, (closing_value <= 2000000) plaf from marts.da_transactions where closing_value > 0
+      select authority_id eid, 'authority'::text role, authority_name nm, closing_value cv, true plaf from marts.da_transactions where closing_value > 0
       union all select authority_id, 'authority', authority_name, closing_value, true from marts.contract_transactions where closing_value > 0
-      union all select supplier_id, 'supplier', supplier_name, closing_value, (closing_value <= 2000000) from marts.da_transactions where closing_value > 0
+      union all select supplier_id, 'supplier', supplier_name, closing_value, true from marts.da_transactions where closing_value > 0
       union all select supplier_id, 'supplier', supplier_name, closing_value, true from marts.contract_transactions where closing_value > 0
     ), g as (
       select role, eid, max(nm) nm, coalesce(sum(cv) filter (where plaf), 0) v_plaf, count(*) filter (where plaf) n_plaf,

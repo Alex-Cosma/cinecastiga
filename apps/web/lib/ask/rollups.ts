@@ -685,12 +685,12 @@ export async function profileRollupTotals(sql: DbSql, cohort: Fragment, role: Ro
  * Fewer keys than `limit`: the cohort ends there, or the walk did (a sparse cohort), which the caller tells apart
  * by the cohort's total.
  */
-export async function profileValueKeys(sql: DbSql, cohort: Fragment, role: Role, o: { limit: number; walk: number; ceiling: number }): Promise<string[]> {
+export async function profileValueKeys(sql: DbSql, cohort: Fragment, role: Role, o: { limit: number; walk: number }): Promise<string[]> {
   const party = role === "authority" ? sql`m.authority_id` : sql`m.supplier_id`;
   const rows = (await sql`
     select w.k::text k from (
       select m.sicap_da_id k, ${party} p, - m.closing_value nv from marts.da_transactions m
-      where - m.closing_value >= ${-o.ceiling}::numeric and - m.closing_value < 0
+      where - m.closing_value < 0
       order by - m.closing_value, m.sicap_da_id
       limit ${o.walk}
     ) w

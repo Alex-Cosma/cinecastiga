@@ -359,10 +359,10 @@ describe("the selection's filters in words: the kind, the size, the firm's seat 
       expect(r.interpretation.notes.join(" ")).toMatch(/^Un prag pe totalul unei firme sau instituții nu e încă un filtru; „peste 1/);
     }
   });
-  it("a size the question cannot run says why: over the direct acquisitions' ceiling, a national ranking per firm", async () => {
+  it("a size the question cannot run says why (a national ranking per firm); a direct acquisition has no ceiling", async () => {
     const da = await ask("cine castiga achizitiile directe de peste 3 milioane de lei in cluj");
-    expect(da.r.spec?.filters.purchaseValueMin).toBeUndefined();
-    expect(da.r.interpretation.notes).toContain("„de peste 3 mil. lei” nu se aplică aici: Achizițiile directe se numără până la 2 mil. lei. Alege o limită mai mică sau și contractele.");
+    expect(da.r.spec?.filters.purchaseValueMin).toBe(3_000_000);
+    expect(da.r.interpretation.notes.join(" ")).not.toContain("nu se aplică aici");
     const national = await ask("ce firme castiga contracte de peste 1,5 milioane de lei in 2025");
     expect(national.r.spec?.filters.purchaseValueMin).toBeUndefined();
     expect(national.r.interpretation.notes.join(" ")).toMatch(/^„de peste 1,5 mil\. lei” nu se aplică aici: Pe toată țara/);

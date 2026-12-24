@@ -135,8 +135,12 @@ export interface RecordFlag { code: string; severity: number | null; evidence: R
 export interface AcquisitionContext {
   /** Present in marts.da_transactions (only "Oferta acceptata" is). */
   inMart: boolean;
-  /** Counted in the totals: in the mart and 0 < value ≤ 2 mil. lei (the site's plausibility limit). */
+  /** Counted in the totals: in the mart (an acquisition held out for its value is not) with a value above zero. */
   counted: boolean;
+  /** Taken out of the totals by a decision on its value: the kind of evidence (lib/outside-totals-words.ts) and the
+   *  written reason. 'over_bound' only until the first publication after the bound of 2 mil. lei was lifted. */
+  heldReason: string | null;
+  heldNote: string | null;
   /** "accepted" counts; "refused" / "unaccepted" are offers that never became purchases. */
   stateKind: "accepted" | "refused" | "unaccepted" | "other";
   /** Publication → finalization, whole minutes (null when a timestamp is missing or the order is inverted). */

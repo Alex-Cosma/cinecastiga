@@ -25,13 +25,13 @@ export async function buildAggTopEntities(q: TransactionSql): Promise<number> {
     create table marts.agg_top_entities as
     with base as (
       select authority_id eid, 'authority'::text role, authority_name nm,
-             closing_value cv, (closing_value <= 2000000) plaf, ${jointDirectInputs(q)}
+             closing_value cv, true plaf, ${jointDirectInputs(q)}
       from marts.da_transactions where closing_value > 0
       union all
       select ct.authority_id, 'authority', ct.authority_name, ct.closing_value, true, ${jointContractInputs(q)}
       from ${jointContractRows(q)} where ct.closing_value > 0
       union all
-      select supplier_id, 'supplier', supplier_name, closing_value, (closing_value <= 2000000), ${jointDirectInputs(q)}
+      select supplier_id, 'supplier', supplier_name, closing_value, true, ${jointDirectInputs(q)}
       from marts.da_transactions where closing_value > 0
       union all
       select ct.supplier_id, 'supplier', ct.supplier_name, ct.closing_value, true, ${jointContractInputs(q)}

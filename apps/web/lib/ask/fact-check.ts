@@ -4,7 +4,7 @@ import { otherWinners, otherWinnersSql } from "./joint";
 import {
   canonicalContract, CONTRACT_VALUE_CAP_RON, contractDatePlausible, contractKind, contractOriginalCurrency, contractRonValue, contractTemporarilyExcluded, type DbSql,
 } from "@seap/db";
-import { andAll, DA_PLAFOND_RON, groupPredicates, rowPredicates, type PredicateCtx } from "./predicates";
+import { andAll, groupPredicates, rowPredicates, type PredicateCtx } from "./predicates";
 import type { CoveragePeriods } from "./months-window";
 import type { AskSpec, Dataset } from "./spec";
 import {
@@ -49,6 +49,24 @@ export interface FactCheckInput {
   authority: FactParty;
   supplier: FactParty;
   coverage: CoveragePeriods | null;
+}
+
+/**
+ * The direct acquisitions taken out of the totals for their value, with pairTx's columns: the transactions mart does
+ * not hold them (migration 0135), the published list of what stays out does (marts.da_outside_totals). A purchase the
+ * pair recorded is still a „Da”, never summed. 'over_bound' is there only until the first publication after the
+ * bound of 2 mil. lei was lifted.
+ */
+function heldDaTx(s: DbSql): Fragment {
+  return s`(
+    select 'da'::text src, o.sicap_da_id ref_id, da.da_code, o.authority_id, o.supplier_id, a.county, o.cpv_code, o.cpv_name, o.value_ron closing_value,
+           o.record_date finalization_date, da.estimated_value_ron, null::integer n_winners, null::numeric contract_value_full, null::text procedure_type,
+           null::integer tenders_received, null::boolean is_single_bidder, o.reason${adjusting() ? s`, o.value_ron closing_value_src, o.value_ron whole_value` : s``}
+    from marts.da_outside_totals o
+    left join core.direct_acquisitions da on da.sicap_da_id = o.sicap_da_id
+    left join core.entities a on a.id = o.authority_id
+    where o.reason in ('corrected', 'republished', 'aberrant', 'over_bound')
+  )`;
 }
 
 /** The pair's rows with the columns of the list and of the profile: both marts, as the union of the engine (txFragment). */
@@ -176,17 +194,28 @@ export async function factCheckData(s: DbSql, input: FactCheckInput): Promise<Fa
     group by 1, 2, 3, 4
   `) as unknown as { sel: boolean; src: "da" | "contracts"; y: string | null; div: string | null; n: number; v: string; cons_n: number; cons_v: string; cons_full: string; single: number; multi: number; first: string | null; last: string | null }[];
 
-  // The direct acquisitions the sums leave out (> 2 mil. lei, ≤ 0), and the contracts the contract mart leaves out.
-  const outsideDa = (await s`
+  // The direct acquisitions the sums leave out (no value above zero; one taken out by a decision on its value, read
+  // below from the published list), and the contracts the contract mart leaves out.
+  const nonPositiveDa = (await s`
     select coalesce((${selectionWhere(s, ctx, input, false)}), false) sel, d.ref_id::text ref, d.da_code code, substr(d.finalization_date, 1, 10) date,
            d.cpv_name what, ${recordValue(s)}::text v, d.estimated_value_ron::text est,
-           case when ${recordValue(s)} > ${DA_PLAFOND_RON} then 'da_above' else 'da_nonpositive' end category
+           'da_nonpositive'::text category
     from ${tx} d
     where d.src = 'da' and ${andAll(s, rowPredicates(bare, { values: false }))}
-      and not (coalesce(${recordValue(s)}, 0) > 0 and ${recordValue(s)} <= ${DA_PLAFOND_RON})
+      and not coalesce(${recordValue(s)}, 0) > 0
     order by ${recordValue(s)} desc nulls last, d.ref_id desc
     limit ${OUTSIDE_READ_LIMIT}
   `) as unknown as OutsideRow[];
+  const heldDa = (await s`
+    select coalesce((${selectionWhere(s, ctx, input, false)}), false) sel, d.ref_id::text ref, d.da_code code, substr(d.finalization_date, 1, 10) date,
+           d.cpv_name what, ${recordValue(s)}::text v, d.estimated_value_ron::text est,
+           case when d.reason = 'over_bound' then 'da_above' else 'da_held' end category
+    from ${heldDaTx(s)} d
+    where ${andAll(s, rowPredicates(bare, { values: false }))}
+    order by ${recordValue(s)} desc nulls last, d.ref_id desc
+    limit ${OUTSIDE_READ_LIMIT}
+  `) as unknown as OutsideRow[];
+  const outsideDa = [...heldDa, ...nonPositiveDa];
   const outsideContracts = (await s`
     select coalesce((${selectionWhere(s, ctx, input, false)}), false) sel, d.contract_id::text ref, d.nid::text nid, d.da_code code, d.finalization_date date,
            d.cpv_name what, d.full_value::text v, null::text est, d.procedure_type procedure, d.currency, d.category
@@ -284,7 +313,7 @@ export async function factCheckData(s: DbSql, input: FactCheckInput): Promise<Fa
 
 interface OutsideRow { sel: boolean; ref: string; nid?: string | null; code: string | null; date: string | null; what: string | null; v: string | null; est: string | null; procedure?: string | null; currency?: string | null; category: FactOutsideCategory | "framework_in_sums" }
 const outsideRow = (r: OutsideRow): FactOutsideRow => ({
-  category: r.category as FactOutsideCategory, src: r.category === "da_above" || r.category === "da_nonpositive" ? "da" : "contracts",
+  category: r.category as FactOutsideCategory, src: r.category === "da_above" || r.category === "da_held" || r.category === "da_nonpositive" ? "da" : "contracts",
   refId: r.ref, nid: r.nid ?? null, code: r.code, date: r.date, what: r.what, value: r.v === null ? null : Number(r.v),
   estimated: r.est === null ? null : Number(r.est), procedure: r.procedure ?? null,
   // The source's currency of an amount without a value in lei ("EUR"): legacy foreign amounts are never converted.
@@ -374,7 +403,7 @@ async function readShare(s: DbSql, tx: Fragment, input: FactCheckInput): Promise
 
 /** "Nu" in the whole archive (final §5.4): how many firms the buyer bought from, how many buyers the firm sold to. */
 async function readPartners(s: DbSql, tx: Fragment, A: string, S: string): Promise<{ authoritySuppliers: number; supplierAuthorities: number }> {
-  const sums = s`${recordValue(s)} > 0 and (d.src = 'contracts' or ${recordValue(s)} <= ${DA_PLAFOND_RON})`;
+  const sums = s`${recordValue(s)} > 0`;
   const [r] = (await s`
     select (select count(distinct d.supplier_id) from ${tx} d where d.authority_id = ${A} and d.supplier_id is not null and ${sums})::int a,
            (select count(distinct d.authority_id) from ${tx} d where d.supplier_id = ${S} and d.authority_id is not null and ${sums})::int s
@@ -396,7 +425,7 @@ async function readTwins(s: DbSql, tx: Fragment, A: string, S: string): Promise<
   `) as unknown as { id: string; name: string; cui: string | null; county: string | null; role: "authority" | "supplier" }[];
   if (!twins.length) return [];
   const authorities = twins.filter((t) => t.role === "authority").map((t) => t.id), suppliers = twins.filter((t) => t.role === "supplier").map((t) => t.id);
-  const sums = s`${recordValue(s)} > 0 and (d.src = 'contracts' or ${recordValue(s)} <= ${DA_PLAFOND_RON})`;
+  const sums = s`${recordValue(s)} > 0`;
   const records = (await s`
     select d.authority_id::text a, d.supplier_id::text s, count(*)::int n, min(substr(d.finalization_date, 1, 4)) y1, max(substr(d.finalization_date, 1, 4)) y2
     from ${tx} d

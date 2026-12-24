@@ -188,7 +188,7 @@ describe.skipIf(!connection)('da-award-list:v1', () => {
       await tx`set local time zone 'Europe/Bucharest'`;
       await tx`truncate marts.contract_transactions, marts.da_value_review`;
       await tx`delete from app.da_value_decisions`;
-      // 804 is taken out by an administrator; 808 carries only a proposal, so the bound alone keeps it out.
+      // 804 is taken out by an administrator; 808 carries only a proposal and 803 nothing: both count, at any size.
       await tx`insert into app.da_value_decisions(sicap_da_id,proposal,decision,reason,note,evidence_da_id,decided_by) values
         (-804,'exclude','exclude','republished','Aceeași achiziție apare și la 4.000 lei.',-807,'test'),
         (-808,'exclude',null,'aberrant','De văzut.',null,null)`;
@@ -196,7 +196,7 @@ describe.skipIf(!connection)('da-award-list:v1', () => {
       await tx`update core.direct_acquisitions set catalog_twin_da_id=4242 where award_notice_id=806`;
       await tx`update core.direct_acquisitions set contract_twin_id=999999 where award_notice_id=807`;
       await buildDaValueReview(tx);
-      expect(await buildDaOutsideTotals(tx)).toEqual({ rows: 7, byValue: 4, twins: 3 });
+      expect(await buildDaOutsideTotals(tx)).toEqual({ rows: 5, byValue: 2, twins: 3 });
       const listed = await tx`select sicap_da_id::int id, reason, value_ron::float v, record_date, offline, title, cpv_code, cpv_name is null no_cpv_name,
         authority_id = ${ids!.a} own_authority, supplier_id = ${ids!.s} own_supplier, authority_name, supplier_name, ref_da_id::int ref_da,
         ref_contract_nat_id::int ref_contract, note from marts.da_outside_totals order by sicap_da_id desc`;
@@ -205,35 +205,40 @@ describe.skipIf(!connection)('da-award-list:v1', () => {
         ref_da: null, ref_contract: null, note: null };
       expect(listed.map(({ authority_name: _a, supplier_name: _s, no_cpv_name: _c, ...r }) => r)).toEqual([
         { ...row, id: -802, reason: 'no_value', v: 0, title: 'Obiect 802' },
-        { ...row, id: -803, reason: 'over_bound', v: 3000000, title: 'Obiect 803' },
         // The decision's kind of evidence, its written reason and the acquisition it points at; the title on one line.
         { ...row, id: -804, reason: 'republished', v: 4000000, title: 'Becuri de iluminat', ref_da: -807, note: 'Aceeași achiziție apare și la 4.000 lei.' },
         { ...row, id: -805, reason: 'catalog_list', v: 100, title: 'Obiect 805' },
         { ...row, id: -806, reason: 'catalog_twin', v: 100, title: 'Obiect 806', ref_da: 4242 },
         { ...row, id: -807, reason: 'contract_twin', v: 5000, title: 'Obiect 807' },
-        { ...row, id: -808, reason: 'over_bound', v: 2500000, title: 'Obiect 808' },
       ]);
       expect(listed.every((r) => typeof r.authority_name === 'string' && typeof r.supplier_name === 'string')).toBe(true);
-      // Written again by every run: a withdrawn decision gives the acquisition back to the bound.
+      // Written again by every run: a withdrawn decision gives the acquisition back to the totals.
       await tx`delete from app.da_value_decisions where sicap_da_id=-804`;
       await buildDaValueReview(tx);
-      expect(await buildDaOutsideTotals(tx)).toEqual({ rows: 7, byValue: 4, twins: 3 });
-      expect(await tx`select reason, ref_da_id, note from marts.da_outside_totals where sicap_da_id=-804`).toEqual([{ reason: 'over_bound', ref_da_id: null, note: null }]);
+      expect(await buildDaOutsideTotals(tx)).toEqual({ rows: 4, byValue: 1, twins: 3 });
+      expect(await tx`select reason from marts.da_outside_totals where sicap_da_id=-804`).toEqual([]);
       throw rollback;
     })).rejects.toBe(rollback);
   });
 
   it('the transactions mart holds the counted notices, on their publication day, under their negative key', async () => {
-    await insert('da-award-list:v1', page([item(501), item(502), item(503, { awardedValue: 2500000 })]));
+    await insert('da-award-list:v1', page([item(501), item(502), item(503, { awardedValue: 2500000 }), item(504, { awardedValue: 7000000 })]));
     await insert('da-award-list:v1', page([item(502)], true));
     await runNormalize(connection!.db, q(), { only: 'da-award-list:v1' });
     const rollback = Error('rollback mart fixture');
     await expect(q().begin(async (tx) => {
+      // One of any size is in the mart (the bound of 2,000,000 lei is lifted); 504, taken out by a decision on its
+      // value, is not written: marts.da_outside_totals lists it.
+      await tx`truncate marts.da_value_review`;
+      await tx`delete from app.da_value_decisions`;
+      await tx`insert into app.da_value_decisions(sicap_da_id,proposal,decision,reason,note,decided_by) values (-504,'exclude','exclude','aberrant','De probă.','test')`;
+      await tx`set local time zone 'Europe/Bucharest'`;
+      expect(await buildDaValueReview(tx)).toMatchObject({ held: 1 });
       await buildTransactionMarts(tx);
       expect(await tx`select sicap_da_id::int sid, award_notice_id::int id, da_code, finalization_date, closing_value::float v, value_suspect, da_flags
         from marts.da_transactions where award_notice_id is not null order by 2`).toEqual([
         { sid: -501, id: 501, da_code: 'DAN501', finalization_date: '2025-06-12 10:00', v: 100, value_suspect: false, da_flags: null },
-        { sid: -503, id: 503, da_code: 'DAN503', finalization_date: '2025-06-12 10:00', v: 2500000, value_suspect: true, da_flags: null },
+        { sid: -503, id: 503, da_code: 'DAN503', finalization_date: '2025-06-12 10:00', v: 2500000, value_suspect: false, da_flags: null },
       ]);
       throw rollback;
     })).rejects.toBe(rollback);

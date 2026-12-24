@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { perWinnerReadingForTests } from "./joint";
 import { buildAskRollups, createDb, TRANSACTION_MART_BUILD_INDEXES, type DbSql } from "@seap/db";
-import { CSV_MAX_ROWS, DA_PLAFOND_RON, DATA_CHANGED, runRows, runSpec, TABLE_PAGE_SIZE, type BlockData } from "./compile";
+import { CSV_MAX_ROWS, DATA_CHANGED, runRows, runSpec, TABLE_PAGE_SIZE, type BlockData } from "./compile";
 import { employeesCond, trendGroupOf } from "./predicates";
 import { trendGroupOfRow, trendListOf, trendNoun, trendPartition, trendProfiles, trendRowLabels, type TrendList } from "./trend-partition";
 import { evidenceCsv, sumDecimalStrings } from "./evidence";
@@ -60,7 +60,6 @@ async function load(q: DbSql) {
       (107,3,13,'Iasi','30190000-7',2500.5,'2025-02-01 10:00'),
       (108,4,13,'Iasi','33600000-6',4000,'2025-08-01 10:00'),
       (109,4,10,'Iasi','33600000-6',1999999.99,'2025-09-01 10:00'),
-      (110,4,10,'Iasi','33600000-6',2000000.01,'2025-09-02 10:00'),
       (111,5,14,null,'45000000-7',800,'2024-11-01 10:00'),
       (112,3,null,'Iasi',null,120,'2025-01-15 10:00'),
       (113,1,14,'Cluj','33600000-6',0,'2025-01-01 10:00'),
@@ -82,21 +81,21 @@ async function load(q: DbSql) {
   // A firm's total_ron_split is its sum over the same records, as the marts build writes it: the ranking of
   // firms by their size alone reads it (compile.ts firmSizeOnly, F3), the live answer of these cases.
   await q`update marts.entity_profile ep set total_ron_split =
-      coalesce((select sum(d.closing_value) from marts.da_transactions d where d.supplier_id = ep.entity_id and d.closing_value > 0 and d.closing_value <= 2000000), 0)
+      coalesce((select sum(d.closing_value) from marts.da_transactions d where d.supplier_id = ep.entity_id and d.closing_value > 0), 0)
     + coalesce((select sum(c.closing_value) from marts.contract_transactions c where c.supplier_id = ep.entity_id and c.closing_value > 0), 0)
     where ep.role = 'supplier'`;
   // The national fast paths, with the marts build's own definitions (transaction-marts.ts): the ranking with a firm
   // left out reads them (F4, rankedWithout).
   await q`insert into marts.agg_national
     select src, coalesce(sum(cv) filter (where plaf), 0), count(*) filter (where plaf), coalesce(sum(cv), 0), count(*)
-    from (select 'da'::text src, closing_value cv, (closing_value <= 2000000) plaf from marts.da_transactions where closing_value > 0
+    from (select 'da'::text src, closing_value cv, true plaf from marts.da_transactions where closing_value > 0
           union all select 'contracts', closing_value, true from marts.contract_transactions where closing_value > 0) x
     group by src`;
   await q`insert into marts.agg_top_entities
     with base as (
-      select authority_id eid, 'authority'::text role, authority_name nm, closing_value cv, (closing_value <= 2000000) plaf from marts.da_transactions where closing_value > 0
+      select authority_id eid, 'authority'::text role, authority_name nm, closing_value cv, true plaf from marts.da_transactions where closing_value > 0
       union all select authority_id, 'authority', authority_name, closing_value, true from marts.contract_transactions where closing_value > 0
-      union all select supplier_id, 'supplier', supplier_name, closing_value, (closing_value <= 2000000) from marts.da_transactions where closing_value > 0
+      union all select supplier_id, 'supplier', supplier_name, closing_value, true from marts.da_transactions where closing_value > 0
       union all select supplier_id, 'supplier', supplier_name, closing_value, true from marts.contract_transactions where closing_value > 0
     ), g as (
       select role, eid, max(nm) nm, coalesce(sum(cv) filter (where plaf), 0) v_plaf, count(*) filter (where plaf) n_plaf,
@@ -389,7 +388,6 @@ const THRESHOLD_SPECS: { name: string; spec: AskSpec; g?: Grounding }[] = [
 
 describe.runIf(Boolean(connection))("rollups give the live answers (dedicated rollback fixture)", () => {
   it("answers every rollup case exactly as the live queries, through runSpec and runRows too, and compare and scatter as theirs", async () => {
-    expect(DA_PLAFOND_RON).toBe(2_000_000);
     const sql = connection!.sql, prefix = `rollup_fixture_${process.pid}_${Date.now()}`;
     const rollback = new Error("rollback rollup fixture");
     try {
@@ -821,7 +819,7 @@ describe.runIf(Boolean(connection))("rollups give the live answers (dedicated ro
           if ("reason" in plan) throw new Error(`${c.name}: ${plan.reason}`);
           const party = (c.spec.minimumRecords!.role === "authority" ? q`d.authority_id` : q`d.supplier_id`) as unknown as ReturnType<DbSql>;
           const [rows] = await q`select count(*)::int n, coalesce(sum(d.closing_value), 0)::text v from ${union} d
-            where d.closing_value > 0 and (d.src = 'contracts' or d.closing_value <= ${DA_PLAFOND_RON}) and ${c.extra}
+            where d.closing_value > 0 and ${c.extra}
               and ${rollupMinimumCond(q, plan, party)!}`;
           expect([c.name, rows]).toEqual([c.name, { n: live.sourceTotal, v: live.sourceValue }]);
           expect([c.name, live.sourceTotal > 0]).toEqual([c.name, true]);
@@ -842,7 +840,7 @@ describe.runIf(Boolean(connection))("rollups give the live answers (dedicated ro
                  finalization_date, is_single_bidder, 'contracts'::text
           from marts.contract_transactions
         )`;
-        const where = q`d.closing_value > 0 and (d.src = 'contracts' or d.closing_value <= ${DA_PLAFOND_RON}) and d.supplier_id in (${"10"}, ${"11"})`;
+        const where = q`d.closing_value > 0 and d.supplier_id in (${"10"}, ${"11"})`;
         // Fragments as compile.ts passes them (txAggFragment, whereFrag).
         const parts = { source: slim as unknown as ReturnType<DbSql>, where: where as unknown as ReturnType<DbSql>, focalRole: "supplier" as const, focalId: "10", compareId: "11" };
         const top = await compareTopPartners(q, parts), shared = await compareSharedPartners(q, parts), parties = await compareParties(q, parts);

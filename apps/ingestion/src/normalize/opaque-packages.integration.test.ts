@@ -32,7 +32,7 @@ it.skipIf(!connection)("marks goods written as packages and counts them per inst
       // No type at the source: the CPV division says goods (30) or services (79).
       [9112, null, "30192700-8", 1200, [["Pachet birotica", "pachet", 1]], true],
       [9113, null, "79952000-2", 1300, [["Pachet servicii", "pachet", 1]], false],
-      // Above the plausibility limit: marked, but outside the counted purchases, as in every total.
+      // A large one: marked and counted as any other (a direct acquisition of any size counts).
       [9114, "Furnizare", "30192700-8", 2500000, [["Pachet mobilier", "pachet", 1]], true],
     ];
     for (const code of new Set(cases.map((c) => c[2]))) await q`insert into core.cpv_codes(code,name_ro,revision,division) values(${code},'Categorie de test','2008',${code.slice(0, 2)}) on conflict do nothing`;
@@ -46,11 +46,11 @@ it.skipIf(!connection)("marks goods written as packages and counts them per inst
     expect(before).toBe(cases.length);
     const rows = await q`select sicap_da_id::int id, package from marts.da_transactions order by 1`;
     expect(Object.fromEntries(rows.map((r) => [r.id, r.package]))).toEqual(Object.fromEntries(cases.map((c) => [c[0], c[5]])));
-    // Goods the totals count: 9101–9109, 9111 and 9112 (11 purchases); the packages among them: 9101–9104 and 9112.
-    const goods = 66007.26 + 500 + 19145 + 800 + 300 + 244 + 900 + 700 + 150 + 400 + 1200, packages = 66007.26 + 500 + 19145 + 800 + 1200;
+    // Goods the totals count: 9101–9109, 9111, 9112 and 9114 (12 purchases); the packages among them: 9101–9104, 9112 and 9114.
+    const goods = 66007.26 + 500 + 19145 + 800 + 300 + 244 + 900 + 700 + 150 + 400 + 1200 + 2500000, packages = 66007.26 + 500 + 19145 + 800 + 1200 + 2500000;
     for (const [role, id] of [["authority", a!.id], ["supplier", s!.id]] as const) {
       const [p] = await q`select year, goods_n, goods_value::float8 gv, package_n, package_value::float8 pv from marts.entity_packages where entity_id=${id} and role=${role}`;
-      expect(p).toMatchObject({ year: 2026, goods_n: 11, package_n: 5 });
+      expect(p).toMatchObject({ year: 2026, goods_n: 12, package_n: 6 });
       expect(p!.gv).toBeCloseTo(goods, 2);
       expect(p!.pv).toBeCloseTo(packages, 2);
     }

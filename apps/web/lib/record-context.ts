@@ -168,7 +168,7 @@ export async function getPairContexts(
       from (
         select supplier_id, 'da' src, closing_value cv, left(finalization_date, 4) y from marts.da_transactions
         where authority_id = ${authorityId} and supplier_id = any(${q.array(ids)}::bigint[])
-          and closing_value > 0 and closing_value <= ${DA_LIMIT_RON} and sicap_da_id <> ${daId}
+          and closing_value > 0 and sicap_da_id <> ${daId}
         union all
         select supplier_id, 'ct', coalesce(contract_value_full, closing_value), left(finalization_date, 4) from marts.contract_transactions
         where authority_id = ${authorityId} and supplier_id = any(${q.array(ids)}::bigint[])

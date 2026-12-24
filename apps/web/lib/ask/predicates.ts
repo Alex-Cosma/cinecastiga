@@ -23,8 +23,17 @@ import { kindApplies, NAMED_PROCEDURE_TYPES, PROCEDURE_TYPES, PROCEDURE_WORDS, P
 
 type Fragment = ReturnType<DbSql>;
 
-/** DA rows above this are treated as data-entry errors (legal DA thresholds are far lower). */
-export const DA_PLAFOND_RON = 2_000_000;
+/**
+ * Direct acquisitions stopped at 2,000,000 lei until the bound was lifted (owner, 21 December 2026; migration 0135):
+ * one of any size counts, and one taken out by a decision on its value is not in the transactions mart at all. A
+ * link saved before (the home page's count of direct acquisitions) still carries that bound as its population; it is
+ * read as no condition, so the link keeps giving the national count.
+ */
+export const LEGACY_DA_BOUND = "2000000";
+export function legacyDaBound(spec: Pick<AskSpec, "dataset" | "population">): boolean {
+  const p = spec.population, g = p?.groups.length === 1 ? p.groups[0] : undefined, c = g?.conditions.length === 1 ? g.conditions[0] : undefined;
+  return spec.dataset === "da" && !!c && "value" in c && c.field === "value" && c.op === "lte" && c.value === LEGACY_DA_BOUND;
+}
 /** Minimum DA count before an entity participates in risk-based blocks. */
 export const RISK_MIN_DAS = 10;
 /** "Cine conduce?" on the risk index ranks profiles with at least this many direct acquisitions. */
@@ -32,9 +41,9 @@ export const ENTITY_CARD_MIN_DAS = 20;
 export const profileMinDas = (block: string): number => block === "entity_card" ? ENTITY_CARD_MIN_DAS : RISK_MIN_DAS;
 
 /**
- * DA plausibility bound: "strict" filters every row (dataset da),
- * "da-branch" filters only the DA rows of the union (dataset all),
- * "none" for contracts. It applies to every measure: a count question shows
+ * Which stream the rows come from: "strict" is the direct acquisitions alone (dataset da), "da-branch" the union
+ * (dataset all), "none" the contracts. The names come from the bound of 2,000,000 lei on direct acquisitions, which
+ * these once applied (lifted, see LEGACY_DA_BOUND); they still pick the stream's caveats and rollup columns. It applies to every measure: a count question shows
  * the same population (and the same RON total) as the value question.
  */
 export type Plafond = "none" | "strict" | "da-branch";
@@ -160,7 +169,7 @@ export function predicateContext(
   const uat = f.uatSiruta && grounding.uat?.authorityIds?.length ? grounding.uat : null;
   return {
     sql,
-    population: spec.population ?? null,
+    population: legacyDaBound(spec) ? null : spec.population ?? null,
     minimumRecords: spec.minimumRecords ?? null,
     cpvPrefixes: grounding.cpv?.prefixes ?? [],
     cpvExclude: grounding.cpv?.excludePrefixes ?? [],
@@ -390,8 +399,6 @@ export function rowPredicates(ctx: PredicateCtx, opts: { years?: boolean; values
   const values = opts.values ?? true;
   const parts: Fragment[] = values ? [sql`${recordValue(sql)} > 0`] : [sql`true`];
   if (ctx.population) parts.push(populationSql(sql, ctx.population, ctx.plafond !== "strict"));
-  if (values && ctx.plafond === "strict") parts.push(sql`${recordValue(sql)} <= ${DA_PLAFOND_RON}`);
-  if (values && ctx.plafond === "da-branch") parts.push(sql`(d.src = 'contracts' or ${recordValue(sql)} <= ${DA_PLAFOND_RON})`);
   if (ctx.cpvPrefixes.length > 0) parts.push(sql`(${cpvLike(sql, ctx.cpvPrefixes)})`);
   if (ctx.cpvExclude.length > 0) parts.push(sql`not (${cpvLike(sql, ctx.cpvExclude)})`);
   // The kind and the domain combine (kit §5.3): both conditions on the same code.
@@ -616,12 +623,6 @@ export function displayPredicates(ctx: PredicateCtx, table: string): string[] {
       return `${c.op === "not_in" ? "not " : ""}coalesce(${match}, false)`;
     }).join(group.operator === "and" ? " and " : " or ") + ")").join(ctx.population.operator === "and" ? " and " : " or ").replace(/^(.+)$/s, "($1)"));
   }
-  if (ctx.plafond === "strict")
-    conds.push(`closing_value <= ${DA_PLAFOND_RON}  -- plafon plauzibilitate`);
-  if (ctx.plafond === "da-branch")
-    conds.push(
-      `(src = 'contracts' or closing_value <= ${DA_PLAFOND_RON})  -- plafon doar pe achizițiile directe`,
-    );
   if (ctx.cpvPrefixes.length > 0)
     conds.push("(" + ctx.cpvPrefixes.map((p) => `cpv_code like '${p}%'`).join(" or ") + ")");
   if (ctx.cpvExclude.length > 0)

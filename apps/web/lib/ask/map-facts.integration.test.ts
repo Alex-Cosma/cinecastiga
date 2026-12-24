@@ -41,7 +41,7 @@ async function fill(q: DbSql) {
       (203,2,10,'Cluj','45000000-7',500.5,'2025-05-01 10:00'), (204,2,13,'Cluj','79000000-4',750.75,'2025-07-01 10:00'),
       (205,3,12,'Iasi','45233140-2',3000,'2024-06-01 10:00'), (206,3,14,'Iasi','30190000-7',2500.5,'2025-02-01 10:00'),
       (207,3,null,'Iasi',null,120,'2025-01-15 10:00'), (208,4,11,'Bucuresti','45000000-7',4000,'2025-08-01 10:00'),
-      (209,4,12,'Bucuresti','33600000-6',1999999.99,'2025-09-01 10:00'), (210,4,12,'Bucuresti','33600000-6',2000000.01,'2025-09-02 10:00'),
+      (209,4,12,'Bucuresti','33600000-6',1999999.99,'2025-09-01 10:00'),
       (211,1,10,'Cluj','33600000-6',2000.25,'2025-04-01 10:00')
     ) v(id,a,s,county,cpv,cv,dt)`);
   await q.unsafe(`insert into marts.contract_transactions (contract_id,supplier_id,authority_id,authority_name,supplier_name,county,cpv_code,closing_value,finalization_date,is_single_bidder,n_winners)

@@ -1,7 +1,6 @@
 import { canonicalConnectionSelection } from "./canonical-connections";
 import { createHash } from "node:crypto";
 import { createDb, withMonitoringSnapshot, MonitoringRefreshUnavailableError, type DbSql } from "@seap/db";
-import { DA_PLAFOND_RON } from "./ask/compile";
 import { adjustedValueSql } from "./price-adjusted-sql";
 import { CONNECTION_UNION_MAX, connectionPairSpec, connectionUnion, type ConnectionEntity, type ConnectionInput, type ConnectionRole, type ConnectionTotals, type ConnectionUnionInput, type ConnectionUnionResult, type ConnectionUnionRow, type ConnectionsResult } from "./connections-shared";
 
@@ -117,7 +116,7 @@ export async function getConnections(input: ConnectionInput, sql = connectionDat
       const da = q`select ${partnerColumn} partner_id, ${value}, nullif(finalization_date,'') finalization_date,
           'da'::text src, null::bigint contract_id, 0::numeric joint_part, 0::numeric joint_full, 0::numeric other_joint_part, 0::numeric other_joint_full
         from marts.da_transactions
-        where ${focalColumn}=${input.entityId} and closing_value>0 and closing_value<=${DA_PLAFOND_RON} and ${bounds}`;
+        where ${focalColumn}=${input.entityId} and closing_value>0 and ${bounds}`;
       const contracts = q`select ${partnerColumn} partner_id, ${value}, nullif(finalization_date,'') finalization_date,
           'contracts'::text src, contract_id, ${joint(share, true)} joint_part, ${joint(whole, true)} joint_full,
           ${joint(share, false)} other_joint_part, ${joint(whole, false)} other_joint_full
@@ -221,7 +220,7 @@ export async function getConnectionUnion(input: ConnectionUnionInput, sql = conn
       const sums = (value: ReturnType<DbSql>) => q`trim_scale(coalesce(sum(${value}),0))::text "seapExact", trim_scale(coalesce(sum(${adjustedValueSql(q, value, year)}),0))::text "realExact"`;
       const whole = q`coalesce(contract_value_full,closing_value)`;
       const da = q`select 'da'::text src, null::text "contractId", count(*)::int "rows", ${sums(q`closing_value`)}
-        from marts.da_transactions where ${mine} and closing_value<=${DA_PLAFOND_RON}`;
+        from marts.da_transactions where ${mine}`;
       // A contract with one winner is one firm's alone; one with several winners comes once per winner among the firms.
       const contracts = q`select 'contracts'::text src, null::text "contractId", count(*)::int "rows", ${sums(q`closing_value`)}
         from marts.contract_transactions where ${mine} and n_winners<=1

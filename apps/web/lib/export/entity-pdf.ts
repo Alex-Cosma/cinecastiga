@@ -249,7 +249,7 @@ export function buildEntityPdf(data: EntityExportData, o: ExportOptions, generat
   l.gap(8);
   l.text("Ce includ cifrele", font("text", 8.5, 600), INK.ink2, l.left, l.y + 8);
   l.y += 14;
-  l.paragraph(`Achiziții directe (acceptate în catalog sau offline), cu valoare peste 0 și de cel mult 2 milioane lei, și contracte și comenzi subsecvente din proceduri, cu valoare în lei. Acordurile-cadru sunt plafoane și nu se adună. ${isAuth
+  l.paragraph(`Achiziții directe (acceptate în catalog sau offline), cu valoare peste 0, și contracte și comenzi subsecvente din proceduri, cu valoare în lei. Acordurile-cadru sunt plafoane și nu se adună. ${isAuth
     ? "Un contract cu mai mulți câștigători se numără o dată; între firme e împărțit egal, o estimare, fiindcă SEAP nu publică partea fiecăruia."
     : `Totalul firmei: ce a câștigat singură plus valoarea întreagă a contractelor câștigate ${WITH_OTHERS}, fiindcă SEAP nu publică partea fiecăruia.`} Sumele sunt valori contractate, publicate în SEAP (e-licitatie.ro) și TED, nu plăți. Datele se schimbă zilnic: pagina la zi e la ${address}. Cum se formează totalurile: ${SITE}/metodologie.`, font("text", 8, 400), INK.muted, 11.5);
 

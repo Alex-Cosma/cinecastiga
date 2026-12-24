@@ -22,12 +22,21 @@ type ReviewSql = DbSql | Parameters<Parameters<DbSql['begin']>[1]>[0];
  * One processing run has one answer: buildDaValueReview writes marts.da_value_review in the marts stage and readers
  * take `held` from it; a decision made during a run, or after it, takes effect at the next run.
  *
- * Until the bound of 2,000,000 lei is lifted (a later change, after the owner's decisions on what it holds today),
- * nothing reads `held`: the review only feeds the administrators' list.
+ * Since the bound of 2,000,000 lei was lifted (migration 0135), `held` is what takes an acquisition out: the
+ * processing stages read it through daValueHeld (da-counted.ts), and the transactions stage does not write a held
+ * acquisition to marts.da_transactions, which the rollups and the site read.
+ *
+ * Which acquisitions are worth a look (owner, 23 December 2026): those above the floor, and the catalogue ones whose
+ * value is at least 90 times the institution's own estimate (from 20,000 lei up; under it a wrong value moves no
+ * total). Both only bring a record in front of the administrator; neither takes anything out.
  */
 
 /** Above this value an otherwise counted direct acquisition is always in the review, decided or not. */
 export const DA_VALUE_REVIEW_FLOOR_RON = 2_000_000;
+/** A catalogue acquisition is also in the review when its value is at least this many times the estimate… */
+export const DA_VALUE_REVIEW_ESTIMATE_FACTOR = 90;
+/** …and at least this large. */
+export const DA_VALUE_REVIEW_ESTIMATE_MIN_RON = 20_000;
 /** A republication is looked for at the value divided by each of these. */
 export const DA_VALUE_TWIN_FACTORS = [10, 100, 1000, 10000, 100000] as const;
 export const DA_VALUE_REASONS = ['corrected', 'republished', 'aberrant'] as const;
@@ -36,7 +45,8 @@ export type DaValueDecision = 'exclude' | 'keep';
 
 /**
  * Rewrites marts.da_value_review: every otherwise counted direct acquisition (countedDa, value above zero) that is
- * above the floor or has a decision or a proposal, with this run's reading of the decision and the evidence. Run
+ * above the floor, far above its catalogue estimate, or has a decision or a proposal, with this run's reading of the
+ * decision and the evidence. Run
  * inside the transaction that builds the marts, after marts.contract_transactions is filled and the notices that
  * repeat a contract are linked (the review reads both), with the session in Romanian time.
  *
@@ -45,7 +55,7 @@ export type DaValueDecision = 'exclude' | 'keep';
  * the epoch, so the acquisitions already known are not announced as new.
  */
 export async function buildDaValueReview(q: ReviewSql): Promise<{ reviewed: number; held: number; added: number }> {
-  const floor = DA_VALUE_REVIEW_FLOOR_RON;
+  const floor = DA_VALUE_REVIEW_FLOOR_RON, factor = DA_VALUE_REVIEW_ESTIMATE_FACTOR, least = DA_VALUE_REVIEW_ESTIMATE_MIN_RON;
   // Three writes in one statement, without ON CONFLICT: the test fixtures clone the tables without their constraints.
   const rows = await q`
     with first_review as (select not exists (select 1 from marts.da_value_review) empty),
@@ -54,7 +64,9 @@ export async function buildDaValueReview(q: ReviewSql): Promise<{ reviewed: numb
         da.estimated_value_ron e, ${daActivityDate(q)} as counted_on, d.decision,
         case when d.decision = 'exclude' then d.reason end reason
       from core.direct_acquisitions da left join app.da_value_decisions d on d.sicap_da_id = da.sicap_da_id
-      where ${countedDa(q)} and da.closing_value > 0 and (da.closing_value > ${floor} or d.sicap_da_id is not null)
+      where ${countedDa(q)} and da.closing_value > 0 and (da.closing_value > ${floor} or d.sicap_da_id is not null
+        or (da.award_notice_id is null and da.closing_value >= ${least} and da.estimated_value_ron > 0
+          and da.closing_value >= ${factor}::numeric * da.estimated_value_ron))
     ), found as materialized (
       select c.sicap_da_id, c.v, c.decision, c.reason, c.e, coalesce(pr.n, 0) pair_n,
         nullif(greatest(coalesce(pr.mx, 0), coalesce(pc.mx, 0)), 0) pair_max,

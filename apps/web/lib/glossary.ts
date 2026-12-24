@@ -17,7 +17,7 @@ export interface GlossaryEntry {
 export const GLOSSARY = {
   "achizitie-directa": {
     title: "Achiziție directă",
-    text: "Cumpărare fără licitație, cu valoarea estimată fără TVA sub pragul legal, numit pe site și plafon.\n– Pentru majoritatea instituțiilor (Legea 98/2016), din 10.09.2022 plafonul este 270.120 lei pentru produse și servicii și 900.400 lei pentru lucrări.\n– Înainte era mai mic, iar utilitățile pot avea alte praguri.\n– În totaluri intră cele acceptate în catalog și cele offline, de cel mult 2 milioane lei: această limită este un filtru de plauzibilitate al site-ului, nu pragul legal.",
+    text: "Cumpărare fără licitație, cu valoarea estimată fără TVA sub pragul legal, numit pe site și plafon.\n– Pentru majoritatea instituțiilor (Legea 98/2016), din 10.09.2022 plafonul este 270.120 lei pentru produse și servicii și 900.400 lei pentru lucrări.\n– Înainte era mai mic, iar utilitățile pot avea alte praguri.\n– În totaluri intră cele acceptate în catalog și cele offline, la orice valoare. Una iese doar prin decizie, când suma e greșită în sursă; rămâne pe pagina instituției, cu motivul.",
   },
   "contract-procedura": {
     title: "Contract din licitație sau procedură",
@@ -123,7 +123,7 @@ export const GLOSSARY = {
   },
   "plafoane-totaluri": {
     title: "Ce intră în totaluri",
-    text: "Achizițiile directe de cel mult 2 milioane lei (acceptate în catalog sau offline) și contractele din proceduri. Un contract de peste 1 miliard lei intră doar dacă anunțul lui nu-i contrazice valoarea. Un contract cu valoarea probabil greșită în sursă rămâne afară, oricât de mic; în liste e marcat.",
+    text: "Achizițiile directe (acceptate în catalog sau offline; la orice valoare, dacă nu au fost scoase prin decizie) și contractele din proceduri. Un contract de peste 1 miliard lei intră doar dacă anunțul lui nu-i contrazice valoarea. Un contract cu valoarea probabil greșită în sursă rămâne afară, oricât de mic; în liste e marcat.",
   },
   "cronologie-redactie": {
     title: "Cronologie",
@@ -160,7 +160,7 @@ export const GLOSSARY = {
   },
   "excluse-total": {
     title: "Excluse din total",
-    text: "Achiziții directe cu valoare nulă, negativă sau peste 2 milioane lei (filtru de plauzibilitate, nu prag legal). Rămân verificabile, dar nu intră în total.",
+    text: "Achiziții directe fără valoare pozitivă sau cu suma greșită în sursă, scoase prin decizie. Rămân verificabile, dar nu intră în total.",
   },
   "act-aditional": {
     title: "Act adițional",

@@ -24,7 +24,6 @@ it.skipIf(!connection)("reads the page's populations, orders by the amount as a 
     const purchases: [number, string, string, string][] = [
       [9931, a, "9800", "2026-03-01"], [9932, b, "98000", "2026-02-01"], [9933, c, "980000", "2025-06-01"],
       [9934, a, "500", "2021-05-05"],          // outside a period of 2025–2026
-      [9935, b, "2500000", "2026-04-01"],      // above the 2 million lei limit: in no total
       [9936, b, "0", "2026-04-02"],            // no positive value: in no total
     ];
     for (const [id, firm, value, day] of purchases)

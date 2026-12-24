@@ -15,7 +15,7 @@ import type { KitTip } from "./kit-types";
 export const HISTORICAL_DA = {
   label: "Achiziții directe",
   words: "",
-  tip: { title: "Achiziții directe", text: "Toată arhiva, fiecare de cel mult 2 mil. lei (filtru analitic, nu prag legal). Perioada și domeniul nu se aleg aici." },
+  tip: { title: "Achiziții directe", text: "Toată arhiva, la orice valoare. Perioada și domeniul nu se aleg aici." },
 } as const satisfies { label: string; words: string; tip: KitTip };
 
 export default function ScopeLine({ label = HISTORICAL_DA.label, words = HISTORICAL_DA.words, tip = HISTORICAL_DA.tip }: { label?: string; words?: string; tip?: KitTip }) {

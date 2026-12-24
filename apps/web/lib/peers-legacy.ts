@@ -1,5 +1,4 @@
 import { createDb, withMonitoringSnapshot, MonitoringRefreshUnavailableError, type DbSql } from "@seap/db";
-import { DA_PLAFOND_RON } from "./ask/compile";
 import { adjustedValueSql } from "./price-adjusted-sql";
 import { authorityKindExpression, authorityPeerKind, readAuthorityKinds } from "./ask/authority-kind";
 import { ConnectionError, readConnectionEntity, readConnectionEntities, assertConnectionIdentity } from "./connections";
@@ -46,7 +45,7 @@ function source(q: DbSql, input: PeerInput, focalOnly: boolean, year?: PeerYear,
   // value on such a contract's row, 0 on any other (peerSums).
   const da = q`select ${id} entity_id,${value},nullif(finalization_date,'') finalization_date,cpv_code,'da'::text src,null::bigint contract_id,
       ${read(q`closing_value`)} whole_value,0::numeric joint_full
-    from marts.da_transactions where closing_value>0 and closing_value<=${DA_PLAFOND_RON} and ${conditions}`;
+    from marts.da_transactions where closing_value>0 and ${conditions}`;
   const contracts = q`select ${id} entity_id,${value},nullif(finalization_date,'') finalization_date,cpv_code,'contracts'::text src,contract_id,
       ${read(q`coalesce(contract_value_full,closing_value)`)} whole_value,case when n_winners>1 then ${read(q`coalesce(contract_value_full,closing_value)`)} else 0 end joint_full
     from marts.contract_transactions where closing_value>0 and ${conditions}`;
@@ -77,7 +76,7 @@ const methodologyTexts: PeersResult["methodology"] = { version: "peers-2", descr
   "Județul restrânge sediul înregistrat al celorlalți membri, nu locul lucrărilor ori al livrării. Entitatea analizată rămâne reperul chiar dacă are sediul în alt județ.",
   "Mediana folosește toți ceilalți membri, indiferent de pagina afișată. Entitatea analizată este exclusă. Sub cinci alți membri, grupul este prea mic pentru interpretare comparativă.",
   "Valorile reprezintă valori înregistrate, nu plăți. {joint} Media pe înregistrare este rotunjită la două zecimale și nu este un preț unitar comparabil.",
-  "Sunt incluse valori pozitive; achizițiile directe peste plafonul tehnic de 2 milioane lei sunt excluse. Înregistrările fără an sau CPV utilizabil nu intră în grup. Un an încheiat nu garantează colectare completă. Diferențele nu stabilesc o neregulă.",
+  "Sunt incluse valori pozitive; achizițiile directe cu suma greșită în sursă, scoase prin decizie, sunt excluse. Înregistrările fără an sau CPV utilizabil nu intră în grup. Un an încheiat nu garantează colectare completă. Diferențele nu stabilesc o neregulă.",
 ] };
 
 /** Called only within the analytic shared gate and a repeatable-read transaction. */

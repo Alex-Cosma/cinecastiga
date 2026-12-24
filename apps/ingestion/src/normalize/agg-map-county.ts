@@ -31,7 +31,7 @@ export async function buildAggMapCounty(q: TransactionSql): Promise<void> {
                   when ep.seat_county = x.county then 'same' else 'other' end seat,
              coalesce(ep.seat_county = '${SEAT_BUCURESTI}' and x.county <> '${SEAT_BUCURESTI}', false) buc
       from (
-        select county, supplier_id, closing_value cv, (closing_value <= 2000000) plaf
+        select county, supplier_id, closing_value cv, true plaf
         from marts.da_transactions where closing_value > 0
         union all
         select county, supplier_id, closing_value, true from marts.contract_transactions where closing_value > 0

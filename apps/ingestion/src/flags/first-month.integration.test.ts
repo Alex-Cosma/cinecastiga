@@ -40,7 +40,7 @@ async function cases(q: DbSql, fixture: {
       as r(id bigint, name_display text)),
     thresholds as (${thresholds(q)})
     select c.side, c.subject_id::int subject, c.partner_id::int partner, c.period, c.severity::float8 severity, c.evidence
-    from (${firstMonthCasesSql(q, { maxPlausible: 2_000_000, buyers: q`select value::bigint eid from jsonb_array_elements_text(${JSON.stringify(fixture.buyers)}::jsonb)` }, {
+    from (${firstMonthCasesSql(q, { buyers: q`select value::bigint eid from jsonb_array_elements_text(${JSON.stringify(fixture.buyers)}::jsonb)` }, {
       acquisitions: q`acquisitions`, registrations: q`registrations`, thresholds: q`thresholds`,
       representatives: q`select * from representatives`, entities: q`entities`,
     })}) c
@@ -135,11 +135,11 @@ describe("contracte în prima lună de la înființare (rf-2026.24, read-only fi
           { supplier: 26, authority: 1, value: 300_000, published: "2023-08-10T09:00:00Z" },
           // 27: an institution recorded as its own supplier is not a supplier.
           { supplier: 27, authority: 27, value: 300_000, published: "2018-04-10T09:00:00Z" },
-          // above the plausibility bound
+          // 21 again, within the month: a direct acquisition of any size counts (no bound on its value).
           { supplier: 21, authority: 1, value: 2_500_000, published: "2023-08-10T09:00:00Z" },
         ],
       });
-      expect(rows.map((r) => [r.side, r.subject, r.partner])).toEqual([["authority", 1, 20], ["authority", 1, 22], ["supplier", 20, 1], ["supplier", 22, 1]]);
+      expect(rows.map((r) => [r.side, r.subject, r.partner])).toEqual([["authority", 1, 20], ["authority", 1, 21], ["authority", 1, 22], ["supplier", 20, 1], ["supplier", 21, 1], ["supplier", 22, 1]]);
       expect(rows.find((r) => r.side === "supplier" && r.subject === 20)!.evidence).toMatchObject({ first_award_on: "2023-09-01", age_days: 30, date_fallback_count: 0 });
       expect(rows.find((r) => r.side === "supplier" && r.subject === 22)!.evidence).toMatchObject({ first_award_on: "2023-08-20", age_days: 18, date_fallback_count: 1 });
     });

@@ -1,4 +1,4 @@
-import { countedDa, cuiCorroborated, daActivityDate, onrcIdentityBirthDate, repRoleLinksFirms, withoutNestedLoops, type DbSql } from "@seap/db";
+import { countedDa, cuiCorroborated, daActivityDate, daValueHeld, onrcIdentityBirthDate, repRoleLinksFirms, withoutNestedLoops, type DbSql } from "@seap/db";
 import { DA_CPV_TYPE_PATTERN } from "@seap/domain";
 import { METHODOLOGY_VERSION } from "./methodology.js";
 import { assertCeilingEras, daThresholdDateSql, daThresholdKeySql } from "./thresholds.js";
@@ -31,7 +31,6 @@ const V = METHODOLOGY_VERSION;
 
 const DEFAULTS: Record<string, number> = {
   // Analytical plausibility cutoff, distinct from the date-aware legal limits.
-  da_max_plausible: 2_000_000,
   da_conc_top_pct: 0.6,
   da_conc_min_suppliers: 3,
   da_conc_min_total: 100_000,
@@ -144,10 +143,12 @@ async function buildFlags(
   // is often not a new purchase at all (a call-off, an addendum, a rent, a monthly fee of a contract).
   const counted = countedDa(sql, "da");
   const activity = daActivityDate(sql, "da");
-  const maxPlausible = await t("da_max_plausible");
+  // A direct acquisition of any size is read; one leaves the rules, as it leaves the totals, only when an
+  // administrator has taken it out for its value (da-value-review.ts; this run's marts.da_value_review).
+  const held = daValueHeld(sql, "da");
   const awMaxPlausible = await t("award_max_plausible");
-  if (maxPlausible !== 2_000_000 || awMaxPlausible !== 1_000_000_000) {
-    throw new Error("Plausibility bounds differ from the canonical transaction population; update all consumers together before rebuilding flags");
+  if (awMaxPlausible !== 1_000_000_000) {
+    throw new Error("The award plausibility bound differs from the canonical transaction population; update all consumers together before rebuilding flags");
   }
   const concTopPct = await t("da_conc_top_pct");
   const concMinSup = await t("da_conc_min_suppliers");
@@ -214,7 +215,7 @@ async function buildFlags(
        and (th.valid_to is null or (th.valid_to at time zone 'UTC')::date > ${daDate})
       where da.state = 'Oferta acceptata'
         and da.closing_value is not null and da.closing_value > 0
-        and da.closing_value <= ${maxPlausible}
+        and not ${held}
         and da.finalization_date is not null
     ) d
     where closing_value >= ${roundFloor}::float8 * ceil and closing_value < ceil
@@ -237,7 +238,7 @@ async function buildFlags(
       where da.state = 'Oferta acceptata'
         and da.authority_entity_id is not null and da.supplier_entity_id is not null
         and da.supplier_entity_id <> da.authority_entity_id -- not a supplier (audit F12)
-        and da.closing_value > 0 and da.closing_value <= ${maxPlausible}
+        and da.closing_value > 0 and not ${held}
         and da.finalization_date is not null
         and btrim(da.cpv_code) ~ ${DA_CPV_TYPE_PATTERN}
         and not ${privateBuyer(sql`da.authority_entity_id`)}
@@ -273,7 +274,7 @@ async function buildFlags(
       where ${counted}
         and authority_entity_id is not null and supplier_entity_id is not null
         and supplier_entity_id <> authority_entity_id -- not a supplier (audit F12)
-        and closing_value > 0 and closing_value <= ${maxPlausible}
+        and closing_value > 0 and not ${held}
       group by a, s
     ),
     agg as (
@@ -315,7 +316,7 @@ async function buildFlags(
       where ${counted}
         and authority_entity_id is not null and supplier_entity_id is not null
         and supplier_entity_id <> authority_entity_id -- not a supplier (audit F12)
-        and closing_value > 0 and closing_value <= ${maxPlausible}
+        and closing_value > 0 and not ${held}
       group by s, a
     ),
     agg as (select s, sum(st) total, count(*) authorities from per group by s),
@@ -348,7 +349,7 @@ async function buildFlags(
       jsonb_build_object('year', y, 'total', tot, 'december', dec,
         'december_pct', round(share::numeric, 4), 'kind', kind,
         'peer_p95', round(p95::numeric, 4), 'threshold', round(threshold::numeric, 4)), ${V}
-    from (${authorityDecemberSql(sql, { maxPlausible, minTotal: yeMinTot, shareFloor: yeShare })}) d
+    from (${authorityDecemberSql(sql, { minTotal: yeMinTot, shareFloor: yeShare })}) d
     where flagged
   `;
 
@@ -386,7 +387,7 @@ async function buildFlags(
       join buyer_regime br on br.eid = da.authority_entity_id and br.regime = 'classic'
       join core.entities es on es.id = da.supplier_entity_id
       where da.state = 'Oferta acceptata'
-        and da.closing_value > 0 and da.closing_value <= ${maxPlausible}
+        and da.closing_value > 0 and not ${held}
         and da.finalization_date is not null
         and da.supplier_entity_id <> da.authority_entity_id
         and da.closing_value > 1.1 * th.value_num
@@ -422,7 +423,7 @@ async function buildFlags(
       where ${counted}
         and supplier_entity_id is not null and ${activity} is not null
         and supplier_entity_id is distinct from authority_entity_id -- not a supplier (audit F12)
-        and closing_value > 0 and closing_value <= ${maxPlausible}
+        and closing_value > 0 and not ${held}
       group by 1, 2
       having sum(closing_value) >= ${capMinValue}
     ),
@@ -475,7 +476,7 @@ async function buildFlags(
     select c.side, c.subject_id, c.partner_id,
       case c.side when 'supplier' then 'da_first_month' else 'da_first_month_buyer' end,
       c.period, true, c.severity, c.evidence, ${V}
-    from (${firstMonthCasesSql(sql, { maxPlausible, buyers: sql`select eid from buyer_regime where regime = 'classic'` })}) c
+    from (${firstMonthCasesSql(sql, { buyers: sql`select eid from buyer_regime where regime = 'classic'` })}) c
   `;
 
   // ══ Procedure flags ═══════════════════════════════════════════════════════
@@ -572,7 +573,7 @@ async function buildFlags(
         and supplier_entity_id is not null and ${activity} is not null
         and supplier_entity_id is distinct from authority_entity_id -- not a supplier (audit F12)
         and closing_value is not null and closing_value > 0
-        and closing_value <= ${maxPlausible}::numeric
+        and not ${held}
       group by 1, 2
       union all
       select supplier_id, left(finalization_date, 4)::int, sum(closing_value)
@@ -662,7 +663,7 @@ async function buildFlags(
       from core.direct_acquisitions da
       where da.supplier_entity_id = y.eid and ${counted}
         and da.supplier_entity_id is distinct from da.authority_entity_id
-        and da.closing_value > 0 and da.closing_value <= ${maxPlausible}::numeric
+        and da.closing_value > 0 and not ${held}
         and ${activity} is not null and extract(year from ${activity})::int = y.y
     ) d
   `;
@@ -700,7 +701,7 @@ async function buildFlags(
       where ${counted}
         and supplier_entity_id is not null and authority_entity_id is not null
         and supplier_entity_id <> authority_entity_id -- not a supplier (audit F12)
-        and closing_value > 0 and closing_value <= ${maxPlausible}::numeric
+        and closing_value > 0 and not ${held}
       group by 1, 2
       union all
       select supplier_id, authority_id, sum(closing_value)

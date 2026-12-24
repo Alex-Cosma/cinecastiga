@@ -11,7 +11,7 @@ type Query = DbSql | Parameters<Parameters<DbSql['begin']>[1]>[0];
  * so any set of years or of divisions is a sum of these rows.
  *
  * The population is agg_map_year's, the per-inhabitant map of Întreabă (buildAskMapRollup): accepted DAs with
- * 0 < closing_value <= 2,000,000 lei (the analysis ceiling, ASK_ROLLUP_DA_CEILING) and contract allocations with
+ * closing_value > 0 (none taken out of the totals for its value is in the mart) and contract allocations with
  * closing_value > 0 (consortium shares and the contract ceiling are applied when contract_transactions is built), so
  * a county's sum for a year equals that map's to the leu. y is substr(finalization_date, 1, 4), null when undated;
  * cpv2 the first two digits of the code, null without one. Rows without an institution are left out (no map holds them).
@@ -31,7 +31,7 @@ export async function buildMapCpvRollup(q: Query): Promise<number> {
            sum(x.closing_value) v, count(*) n
     from (
       select authority_id, cpv_code, finalization_date, closing_value, 'da'::text src
-      from marts.da_transactions where closing_value > 0 and closing_value <= 2000000 and authority_id is not null
+      from marts.da_transactions where closing_value > 0 and authority_id is not null
       union all
       select authority_id, cpv_code, finalization_date, closing_value, 'contracts'
       from marts.contract_transactions where closing_value > 0 and authority_id is not null

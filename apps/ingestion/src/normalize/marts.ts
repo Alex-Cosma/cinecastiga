@@ -1,4 +1,4 @@
-import { countedDa, daActivityDate, calloffCeilingScale, scaledCalloffValue, withoutNestedLoops, contractReportable, contractDatePlausible, cuiCorroborated, refreshCuiCorroborations } from '@seap/db';
+import { countedDa, daActivityDate, daValueHeld, calloffCeilingScale, scaledCalloffValue, withoutNestedLoops, contractReportable, contractDatePlausible, cuiCorroborated, refreshCuiCorroborations } from '@seap/db';
 import { buildContractsOutsideTotals, buildDaOutsideTotals, buildDaValueReview, contractRonValue, canonicalContract, assertContractIdentityQuality, assertContractExclusionsQuality, CONTRACT_VALUE_CAP_RON, buildContractValueReview, buildNoticeFrameworks, contractValueAdmitted, contractValueHeld, winnerIsSupplier, ensureTransactionMartIndexes, SEAT_ABROAD_LABEL, SEAT_UNKNOWN_LABEL } from "@seap/db";
 import type { DbSql, SnapshotHashCache } from "@seap/db";
 import { applyFirmRegistry, type FirmRegistryReport } from "./firm-registry.js";
@@ -35,7 +35,6 @@ export interface MartsReport {
 
 export const TOP_ENTITIES_LIMIT = 200;
 const TOP_PARTNERS_PER_ENTITY = 5;
-const DA_BOUND_FALLBACK = 2_000_000;
 const AWARD_BOUND_FALLBACK = CONTRACT_VALUE_CAP_RON;
 
 async function threshold(sql: DbSql, key: string, fallback: number): Promise<number> {
@@ -94,12 +93,13 @@ export async function runMarts(
   opts: { log?: (m: string) => void; identityHashes?: SnapshotHashCache } = {},
 ): Promise<MartsReport> {
   const log = opts.log ?? (() => {});
-  const daBound = await threshold(sql, "da_max_plausible", DA_BOUND_FALLBACK);
+  // Direct acquisitions have no value bound (owner, 21 December 2026): one of any size counts unless an administrator
+  // has taken it out for its value, which this run reads below (buildDaValueReview → daValueHeld).
   const awBound = await threshold(sql, "award_max_plausible", AWARD_BOUND_FALLBACK);
-  if (daBound !== DA_BOUND_FALLBACK || awBound !== AWARD_BOUND_FALLBACK) {
-    throw new Error("Plausibility bounds differ from the query population; update all consumers together before rebuilding marts");
+  if (awBound !== AWARD_BOUND_FALLBACK) {
+    throw new Error("The award plausibility bound differs from the query population; update all consumers together before rebuilding marts");
   }
-  log(`marts bounds: da_max_plausible=${daBound} award_max_plausible=${awBound}`);
+  log(`marts bounds: award_max_plausible=${awBound}`);
 
   const report = await sql.begin(async (q) => {
     await assertContractIdentityQuality(q, opts.identityHashes);
@@ -254,7 +254,7 @@ export async function runMarts(
              null::numeric joint_part, null::numeric joint_full
       from core.direct_acquisitions da
       where ${countedDa(q)}
-        and da.closing_value > 0 and da.closing_value <= ${daBound}
+        and da.closing_value > 0 and not ${daValueHeld(q)}
       union all
       select auth, winner, 'award', contract_id, share, share, dt,
              case when winners > 1 then share end, case when winners > 1 then whole end
@@ -275,9 +275,9 @@ export async function runMarts(
           from core.awards
         union all
         select 'da', extract(year from ${daActivityDate(q)})::int,
-               case when closing_value <= ${daBound} then closing_value end
+               closing_value
           from core.direct_acquisitions da
-          where ${countedDa(q)} and closing_value > 0 and closing_value <= ${daBound}
+          where ${countedDa(q)} and closing_value > 0 and not ${daValueHeld(q)}
       ) s
       group by grouping sets ((kind, y), (kind))
     `;
@@ -294,9 +294,9 @@ export async function runMarts(
         select 'award'::text kind, atype, share val from award_spend
         union all
         select 'da', acquisition_type,
-               case when closing_value <= ${daBound} then closing_value end
+               closing_value
           from core.direct_acquisitions da
-          where ${countedDa(q)} and closing_value > 0 and closing_value <= ${daBound}
+          where ${countedDa(q)} and closing_value > 0 and not ${daValueHeld(q)}
       )
       select 'all', atype, count(*)::int, sum(val) from s group by atype
       union all
@@ -315,10 +315,10 @@ export async function runMarts(
           from award_spend where cpv is not null
         union all
         select left(cpv_code, 2), 'da',
-               case when closing_value <= ${daBound} then closing_value end
+               closing_value
           from core.direct_acquisitions da
           where ${countedDa(q)} and cpv_code is not null
-            and closing_value > 0 and closing_value <= ${daBound}
+            and closing_value > 0 and not ${daValueHeld(q)}
       ),
       agg as (
         select division, 'all'::text kind, count(*)::int n, sum(val) t from s group by division

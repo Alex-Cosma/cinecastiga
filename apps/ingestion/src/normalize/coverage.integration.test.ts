@@ -34,7 +34,7 @@ function isolatedSql(connection: DbSql, prefix: string): DbSql {
 
 const TABLES = {
   core: ["direct_acquisitions", "da_award_online", "contracts", "awards", "contract_winners", "entities", "notices", "ted_lot_results", "ted_notices", "scrape_runs"],
-  marts: ["cui_corroborations", "contract_value_review", "contract_notice_frameworks", "contract_transactions_held", "contracts_outside_totals",
+  marts: ["cui_corroborations", "contract_value_review", "da_value_review", "contract_notice_frameworks", "contract_transactions_held", "contracts_outside_totals",
     "contract_identity_exclusions", "contract_identity_archives", "contract_identity_members", "contract_identity_decisions",
     "contract_identity_candidates", "contract_identity_observations", "da_transactions", "contract_transactions", "data_coverage"],
 };
@@ -72,6 +72,7 @@ describe("runCoverage (isolated rollback fixtures)", () => {
     await fixture(async q => {
       // Three accepted source records qualify, but only two have reached the
       // query mart. Available and included deliberately describe different sets.
+      // The mart's rows with a value above zero are the included ones, at any size (8: above the lifted bound of 2 mil. lei).
       await q`insert into core.direct_acquisitions (sicap_da_id, state, closing_value, finalization_date, cpv_code, raw_id) values
         (1, 'Oferta acceptata', 10, '2020-01-01T12:00:00Z', '03000000-1', 1),
         (2, 'Oferta acceptata', 20, '2020-12-31T12:00:00Z', '03000000-1', 2),
@@ -97,7 +98,7 @@ describe("runCoverage (isolated rollback fixtures)", () => {
       expect(actual["da"]?.kind).toBe("object");
       expect(actual["contracts"]?.kind).toBe("object");
       expect(actual["ted"]?.kind).toBe("object");
-      expect(actual["da"]?.observation).toMatchObject({ available: "4", award_notices: "2", award_notices_counted: "1", included: "2",
+      expect(actual["da"]?.observation).toMatchObject({ available: "4", award_notices: "2", award_notices_counted: "1", included: "3",
         missing_date: "1", missing_cpv: "2", missing_raw: "2", date_from: "2020-01-01", date_to: "2021-01-01" });
       // A contract's CPV is its award notice's (audit F38): none of these has one.
       expect(actual["contracts"]?.observation).toMatchObject({ available: "3", included: "2", allocations: "4", missing_date: "1",

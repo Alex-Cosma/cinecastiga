@@ -1,6 +1,5 @@
-import { countedDa, type DbSql } from "@seap/db";
+import { countedDa, daValueHeldPublished, type DbSql } from "@seap/db";
 import { flagLabel } from "../flags";
-import { DA_PLAFOND_RON } from "./predicates";
 import type { ScatterFlag, ScatterFlagFact, ScatterRole } from "./scatter-shared";
 
 /*
@@ -192,7 +191,7 @@ export async function builtFlagTotals(sql: DbSql, role: ScatterRole, flag: Scatt
       select count(*)::text n, coalesce(sum(da.closing_value), 0)::text v
       from core.flags f join core.direct_acquisitions da on da.id = f.subject_id
       where f.subject_type = 'da' and f.flag_code = ${flag} and f.triggered and ${countedDa(sql, "da")}
-        and da.closing_value > 0 and da.closing_value <= ${DA_PLAFOND_RON} and ${party}`) as unknown as { n: string; v: string }[];
+        and da.closing_value > 0 and not ${daValueHeldPublished(sql, "da")} and ${party}`) as unknown as { n: string; v: string }[];
     return row ? { records: Number(row.n), value: row.v } : null;
   }
   if (flag === "da_split") {
@@ -203,7 +202,7 @@ export async function builtFlagTotals(sql: DbSql, role: ScatterRole, flag: Scatt
       from (select distinct s::bigint sid from core.flags f, jsonb_array_elements_text(f.evidence->'source_ids') s
             where f.flag_code = 'da_split' and f.subject_type = 'pair' and f.triggered and ${owner} in (${entities})) z
       join core.direct_acquisitions da on da.sicap_da_id = z.sid
-      where ${countedDa(sql, "da")} and da.closing_value > 0 and da.closing_value <= ${DA_PLAFOND_RON}`) as unknown as { n: string; v: string }[];
+      where ${countedDa(sql, "da")} and da.closing_value > 0 and not ${daValueHeldPublished(sql, "da")}`) as unknown as { n: string; v: string }[];
     return row ? { records: Number(row.n), value: row.v } : null;
   }
   if (flag === "da_year_end") {

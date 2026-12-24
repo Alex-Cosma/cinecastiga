@@ -27,11 +27,14 @@ it.skipIf(!connection)('builds the Ask rollups and the covering indexes with eve
    (17005,${iasi},${a},0,'Oferta acceptata','2024-09-24','45000000-7'),
    (17006,${iasi},${a},70,'Oferta refuzata','2024-09-25','45000000-7'),
    (17007,${iasi},${iasi},30,'Oferta acceptata','2024-09-26',null)`;
+  // 17004 is taken out of the totals by a decision on its value (this run's review): the mart does not hold it, so no
+  // rollup counts it. 17003, of 2,000,000 lei, counts as any other (no bound on a direct acquisition's size).
+  await q`insert into marts.da_value_review(sicap_da_id,value_ron,held,decision,reason,first_seen_at) values (17004,2000000.01,true,'exclude','aberrant',now())`;
   const first=await buildTransactionMarts(q);
   expect(first.buildIndexes).toEqual(['da_tx_supplier_cover_idx','da_tx_authority_cover_idx','da_tx_cpv_cover_idx','da_tx_value_desc_idx','da_tx_flagged_idx','da_tx_flagged_supplier_idx']);
   const ids=new Set([cluj,iasi,a,b]);
   const own=<T extends Record<string,unknown>>(rows:T[],key:keyof T)=>rows.filter(r=>ids.has(String(r[key]))).map(r=>({...r}));
-  // Only accepted, positive DAs up to the 2M ceiling; the authority as its own supplier has no supplier.
+  // Only accepted, positive DAs not held out for their value; the authority as its own supplier has no supplier.
   expect(own(await q`select role,eid::text,y,src,county,nm,v::text,n::int from marts.agg_entity_year order by role,eid::bigint,y`,'eid')).toEqual([
    {role:'authority',eid:cluj,y:'2024',src:'da',county:'Cluj',nm:'Spital Cluj',v:'2000000',n:1},
    {role:'authority',eid:cluj,y:'2025',src:'da',county:'Cluj',nm:'Spital Cluj',v:'1000.50',n:2},
@@ -60,7 +63,7 @@ it.skipIf(!connection)('builds the Ask rollups and the covering indexes with eve
   ]);
   const [days]=await q`select count(*)::int differ from (
     select r.role, r.eid, left(d.finalization_date,4) y, d.src, min(left(d.finalization_date,10)) d0, max(left(d.finalization_date,10)) d1
-    from (select authority_id, supplier_id, finalization_date, 'da'::text src from marts.da_transactions where closing_value > 0 and closing_value <= 2000000
+    from (select authority_id, supplier_id, finalization_date, 'da'::text src from marts.da_transactions where closing_value > 0
           union all select authority_id, supplier_id, finalization_date, 'contracts' from marts.contract_transactions where closing_value > 0) d
     cross join lateral (values ('authority'::text, d.authority_id), ('supplier'::text, d.supplier_id)) r(role, eid)
     where r.eid is not null group by 1, 2, 3, 4) live
@@ -84,7 +87,7 @@ it.skipIf(!connection)('builds the Ask rollups and the covering indexes with eve
   const [countyMonths]=await q`select count(*)::int differ from (
     select d.src, left(d.finalization_date,4) y, substr(d.finalization_date,6,2) m, d.county, sum(d.closing_value) v, count(*)::bigint n,
            min(left(d.finalization_date,10)) d0, max(left(d.finalization_date,10)) d1
-    from (select county, finalization_date, closing_value, 'da'::text src from marts.da_transactions where closing_value > 0 and closing_value <= 2000000
+    from (select county, finalization_date, closing_value, 'da'::text src from marts.da_transactions where closing_value > 0
           union all select county, finalization_date, closing_value, 'contracts' from marts.contract_transactions where closing_value > 0) d
     group by 1, 2, 3, 4) live
     full join marts.agg_county_month rolled on live.src = rolled.src and live.y is not distinct from rolled.y

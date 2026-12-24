@@ -54,7 +54,6 @@ async function load(q: DbSql) {
     (105,'DA105',3,'Scoala Trei',13,'Delta SRL','Cluj','30190000-7',900,'2025-06-01 10:00'),
     (106,'DA106',3,'Scoala Trei',14,'Epsilon SRL','Cluj','30190000-7',120.25,'2025-07-01 10:00'),
     (107,'DA107',1,'Primaria Unu',14,'Epsilon SRL','Cluj','30190000-7',80,'2024-07-01 10:00'),
-    (108,'DA108',2,'Spital Doi',10,'Alfa SRL','Iasi','33600000-6',2500000,'2025-08-01 10:00'),
     (109,'DA109',2,'Spital Doi',11,'Beta SRL','Iasi','33600000-6',0,'2025-08-02 10:00'),
     (110,'DA110',3,'Scoala Trei',null,null,'Cluj','30190000-7',60,'2025-09-01 10:00')`;
   await q`insert into marts.contract_transactions (contract_id,contract_no,authority_id,authority_name,supplier_id,supplier_name,county,cpv_code,closing_value,finalization_date,ca_notice_id,n_winners,contract_value_full) values
@@ -67,7 +66,7 @@ async function load(q: DbSql) {
     await q`insert into marts.entity_profile (entity_id, role, name_display, county, n_das, n_contracts, total_ron_split)
       select g.id, ${role}, e.name_display, null, g.n_das, g.n_contracts, g.v from (
         select ${id} id, count(*) filter (where src = 'da')::int n_das, count(*) filter (where src = 'contracts')::int n_contracts, sum(cv) v from (
-          select authority_id, supplier_id, 'da' src, closing_value cv from marts.da_transactions where closing_value > 0 and closing_value <= 2000000
+          select authority_id, supplier_id, 'da' src, closing_value cv from marts.da_transactions where closing_value > 0
           union all select authority_id, supplier_id, 'contracts', closing_value from marts.contract_transactions where closing_value > 0
         ) x where ${id} is not null group by 1
       ) g join core.entities e on e.id = g.id`;
@@ -75,14 +74,14 @@ async function load(q: DbSql) {
   // The national fast paths, with the marts build's own definitions (transaction-marts.ts).
   await q`insert into marts.agg_national
     select src, coalesce(sum(cv) filter (where plaf), 0), count(*) filter (where plaf), coalesce(sum(cv), 0), count(*)
-    from (select 'da'::text src, closing_value cv, (closing_value <= 2000000) plaf from marts.da_transactions where closing_value > 0
+    from (select 'da'::text src, closing_value cv, true plaf from marts.da_transactions where closing_value > 0
           union all select 'contracts', closing_value, true from marts.contract_transactions where closing_value > 0) x
     group by src`;
   await q`insert into marts.agg_top_entities
     with base as (
-      select authority_id eid, 'authority'::text role, authority_name nm, closing_value cv, (closing_value <= 2000000) plaf from marts.da_transactions where closing_value > 0
+      select authority_id eid, 'authority'::text role, authority_name nm, closing_value cv, true plaf from marts.da_transactions where closing_value > 0
       union all select authority_id, 'authority', authority_name, closing_value, true from marts.contract_transactions where closing_value > 0
-      union all select supplier_id, 'supplier', supplier_name, closing_value, (closing_value <= 2000000) from marts.da_transactions where closing_value > 0
+      union all select supplier_id, 'supplier', supplier_name, closing_value, true from marts.da_transactions where closing_value > 0
       union all select supplier_id, 'supplier', supplier_name, closing_value, true from marts.contract_transactions where closing_value > 0
     ), g as (
       select role, eid, max(nm) nm, coalesce(sum(cv) filter (where plaf), 0) v_plaf, count(*) filter (where plaf) n_plaf,

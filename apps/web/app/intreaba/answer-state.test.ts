@@ -34,11 +34,11 @@ describe("the applied question and the strip", () => {
     expect(streamOptions(breakdown).map((o) => o.disabled ?? null)).toEqual([null, null, null]);
     const single = streamOptions({ filters: { ...breakdown.filters, singleBidder: true } });
     expect(single.map((o) => [o.value, o.disabled ?? null])).toEqual([["all", SINGLE_OFFER_STREAM], ["da", SINGLE_OFFER_STREAM], ["contracts", null]]);
-    // F3: a procedure is a contract's; a size above the DA ceiling holds no direct acquisition.
+    // F3: a procedure is a contract's. A size refuses no stream: a direct acquisition of any size counts.
     const open = streamOptions({ filters: { ...breakdown.filters, procedure: "deschisa" } });
     expect(open.map((o) => [o.value, o.disabled ?? null])).toEqual([["all", PROCEDURE_STREAM], ["da", PROCEDURE_STREAM], ["contracts", null]]);
     const huge = streamOptions({ filters: { ...breakdown.filters, purchaseValueMin: 5_000_000 } });
-    expect(huge.map((o) => o.disabled ?? null)).toEqual([null, "Achizițiile directe se numără până la 2 mil. lei. Alege o limită mai mică sau și contractele.", null]);
+    expect(huge.map((o) => o.disabled ?? null)).toEqual([null, null, null]);
   });
 
   it("shows the server's pills and SQL of the lens on screen, without a new request (variants)", () => {

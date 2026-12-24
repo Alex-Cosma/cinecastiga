@@ -82,7 +82,7 @@ export async function getEntityExportData(entityId: string, role: Role, o: Expor
     select 'da'::text src, ${partnerId} pid, ${partnerName} pname, closing_value v, closing_value whole, finalization_date d, cpv_name obj, null::text proc,
       1 nw, null::bigint cid, 1 member_no
     from marts.da_transactions
-    where ${own} = ${id} and closing_value > 0 and closing_value <= 2000000 and ${inPeriod(q`finalization_date`)}
+    where ${own} = ${id} and closing_value > 0 and ${inPeriod(q`finalization_date`)}
     union all
     -- v: the row's share of the contract; whole: the contract's value. An institution's rows of one contract are
     -- numbered, so a list of records can hold the contract once (its first winner by id, as the page's table).

@@ -48,9 +48,11 @@ async function seed(q: DbSql): Promise<void> {
     select (r->>'id')::bigint, r->>'role', r->>'name', r->>'county', 1, 0, 1000, 1000, false
     from jsonb_array_elements(${JSON.stringify(entities.map((e, i) => ({ ...e, role: role(ENTITIES[i]![0]) })))}::jsonb) r`;
   await q`insert into core.cpv_codes (code, name_ro) values ('45000000-7', 'Lucrări de construcţii'), ('71000000-8', 'Servicii de arhitectură')`;
-  // Direct acquisitions: three in the sums (2024, 2024, 2025), one above 2 mil. lei and one of 0 lei outside them;
-  // one above the filter of another firm (its only row); records of the twin and of other partners.
+  // Direct acquisitions: three in the sums (2024, 2024, 2025), one taken out by a decision on its value (4) and one of
+  // 0 lei outside them; one taken out of another firm (6, its only row); records of the twin and of other partners.
+  // What a decision took out is not in the mart: the published list of what stays out of the totals holds it.
   const da = (ref: number, a: number, s: number, value: number, date: string, cpv = "71200000", estimated: number | null = null) => ({ ref, a: id(a), s: id(s), value, date, cpv, estimated });
+  const HELD = [4, 6];
   const das = [
     da(1, A, S, 100_000, "2024-03-01"), da(2, A, S, 50_000, "2024-07-01"), da(3, A, S, 30_000, "2025-02-01", "45200000"),
     da(4, A, S, 3_500_000, "2024-05-05", "71200000", 35_000), da(5, A, S, 0, "2025-06-01"),
@@ -62,7 +64,14 @@ async function seed(q: DbSql): Promise<void> {
       closing_value, estimated_value_ron, finalization_date, value_suspect)
     select (r->>'ref')::bigint, 'DA' || (r->>'ref'), (r->>'a')::bigint, 'A', (r->>'s')::bigint, 'S', 'Alba', r->>'cpv', 'Servicii', (r->>'value')::numeric,
       (r->>'estimated')::numeric, r->>'date', false
-    from jsonb_array_elements(${JSON.stringify(das)}::jsonb) r`;
+    from jsonb_array_elements(${JSON.stringify(das.filter((d) => !HELD.includes(d.ref)))}::jsonb) r`;
+  const held = das.filter((d) => HELD.includes(d.ref));
+  await q`insert into core.direct_acquisitions (sicap_da_id, da_code, authority_entity_id, supplier_entity_id, estimated_value_ron, closing_value, state)
+    select (r->>'ref')::bigint, 'DA' || (r->>'ref'), (r->>'a')::bigint, (r->>'s')::bigint, (r->>'estimated')::numeric, (r->>'value')::numeric, 'Oferta acceptata'
+    from jsonb_array_elements(${JSON.stringify(held)}::jsonb) r`;
+  await q`insert into marts.da_outside_totals (sicap_da_id, authority_id, supplier_id, cpv_code, cpv_name, value_ron, record_date, offline, reason)
+    select (r->>'ref')::bigint, (r->>'a')::bigint, (r->>'s')::bigint, r->>'cpv', 'Servicii', (r->>'value')::numeric, r->>'date', false, 'aberrant'
+    from jsonb_array_elements(${JSON.stringify(held)}::jsonb) r`;
   // Contracts in the sums: one with two winners (2 mil. lei, a row per winner with its equal share), an open tender with one confirmed
   // offer; one without a plausible date.
   await q`insert into marts.contract_transactions (contract_id, supplier_id, contract_no, ca_notice_id, authority_id, authority_name, supplier_name, county, cpv_code, cpv_name,
@@ -150,8 +159,8 @@ describe.runIf(Boolean(connection))("the verification (fact_check-2, isolated Po
     expect(out.single).toBe(1);
     // Outside the sums: two direct acquisitions, then a contract above 1 mld., one of an unclear kind, one of uncertain identity; the ceiling apart.
     expect(f.excluded!.count).toBe(5);
-    expect(f.excluded!.rows.map((r) => r.category).sort()).toEqual(["above_cap", "da_above", "da_nonpositive", "identity", "kind"]);
-    expect(f.excluded!.rows.find((r) => r.category === "da_above")).toMatchObject({ code: "DA4", value: 3_500_000, estimated: 35_000 });
+    expect(f.excluded!.rows.map((r) => r.category).sort()).toEqual(["above_cap", "da_held", "da_nonpositive", "identity", "kind"]);
+    expect(f.excluded!.rows.find((r) => r.category === "da_held")).toMatchObject({ code: "DA4", value: 3_500_000, estimated: 35_000 });
     expect(f.frameworks).toMatchObject({ count: 1, ceiling: 9_000_000, inSums: 0 });
     expect(f.frameworks!.rows[0]).toMatchObject({ nid: "900103", date: "2023-03-03" });
     // The weight. Among the firm's clients, its own totals: 2,88 mil. lei here of 3,88 mil. lei with Orasul Fixture. Among the
@@ -181,7 +190,7 @@ describe.runIf(Boolean(connection))("the verification (fact_check-2, isolated Po
     }));
     expect(out.framework).toMatchObject({ state: "framework", verdict: false, count: 0, frameworks: { count: 1, ceiling: 28_160_000 } });
     expect(out.excluded).toMatchObject({ state: "yes", verdict: true, count: 0, excluded: { count: 1 } });
-    expect(out.excluded.excluded!.rows[0]).toMatchObject({ category: "da_above", value: 135_000_000, estimated: 135_000, date: "2023-06-22" });
+    expect(out.excluded.excluded!.rows[0]).toMatchObject({ category: "da_held", value: 135_000_000, estimated: 135_000, date: "2023-06-22" });
     // 2023 holds the framework ceiling of the pair, nothing else: "Acord-cadru" there, with the whole relation beside it.
     expect(out.in2023).toMatchObject({ state: "framework", restricted: true, relation: { count: 5, frameworks: 1, excluded: 5 } });
     expect(out.in2026).toMatchObject({ state: "no", reason: "choices", count: 0, relation: { count: 5, value: 2_880_000, joint: 2_000_000, yearFirst: 2024, yearLast: 2025 } });

@@ -15,14 +15,14 @@ export function smtpSender(env=process.env):SendAlert|null {
 }
 
 type Pending={key:string;kind:string;subject:string;body:string};
-const DIGEST_TITLES:Record<string,string>={'contract-value':'Contracte noi peste 1 mld. lei','identity-revoked':'Grupuri de publicări excluse din totaluri',
+const DIGEST_TITLES:Record<string,string>={'contract-value':'Contracte noi peste 1 mld. lei','da-value':'Achiziții directe noi de verificat în „Valori”','identity-revoked':'Grupuri de publicări excluse din totaluri',
  'quarantine':'Înregistrări noi care nu au putut fi procesate','stream-auto-paused':'Fluxuri puse automat pe pauză'};
 const romanianHour=(now:Date)=>Number(new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Bucharest',hour:'2-digit',hourCycle:'h23'}).format(now));
 /** One line of subject and the few lines that tell the incidents of a kind apart. */
 function digestItem(a:Pending) {
  const lines=a.body.split('\n').map(l=>l.trim());
- const link=lines.find(l=>l.startsWith('Contractul: '))?.slice('Contractul: '.length);
- const details=a.kind==='contract-value'?[lines[0],lines[1],link]
+ const link=lines.find(l=>/^(Contractul|Achiziția): /.test(l))?.replace(/^[^:]+: /,'');
+ const details=a.kind==='contract-value'||a.kind==='da-value'?[lines[0],lines[1],link]
   :a.kind==='quarantine'?[lines[0]?.slice(0,240)]:lines.filter(l=>/^(Grup|Motiv): /.test(l));
  return [`— ${a.subject}`,...details.filter(Boolean).map(l=>`  ${l}`)].join('\n');
 }

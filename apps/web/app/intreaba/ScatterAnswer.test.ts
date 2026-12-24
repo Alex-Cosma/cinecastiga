@@ -121,7 +121,7 @@ describe("the risk cloud's answer", () => {
     // The answer's caveats are in „Cum am calculat” under the answer, not in an (i) at the list's foot (owner, 19 November 2026).
     expect(words).not.toContain("Valori înregistrate, nu plăți");
     expect(markup).not.toContain("sc-foot");
-    expect(scatterNote()).toBe("Tiparele sunt piste, nu dovezi. Valori înregistrate, nu plăți: suma achizițiilor directe, fiecare de cel mult 2 mil. lei. Contractele din proceduri nu intră în profil.");
+    expect(scatterNote()).toBe("Tiparele sunt piste, nu dovezi. Valori înregistrate, nu plăți: suma achizițiilor directe. Contractele din proceduri nu intră în profil.");
     expect(scatterNote(true)).toMatch(/^Semnalele sunt piste, nu dovezi\./);
   });
 

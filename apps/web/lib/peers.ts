@@ -1,6 +1,5 @@
 import { canonicalConnectionSelection } from "./canonical-connections";
 import { createDb, withMonitoringSnapshot, MonitoringRefreshUnavailableError, type DbSql } from "@seap/db";
-import { DA_PLAFOND_RON } from "./ask/compile";
 import { adjustedValueSql } from "./price-adjusted-sql";
 import { readConnectionEntity, readConnectionEntities, assertConnectionIdentity } from "./connections";
 import { peerJointNote, peerSourceSpec, peerScopeDescriptions, type PeerInput, type PeerFilters, type PeersResult, type PeerMember, type PeerPopulation, type PeerCandidatesResult, type PeerYear } from "./peers-shared";
@@ -49,7 +48,7 @@ function source(q: DbSql,input: PeerInput,ids: string[],year?: PeerYear,cpv?: st
   // whole_value and joint_full as in the activity group's source (peers-legacy.ts): what peerSums reads.
   const da=q`select ${column} entity_id,${value},nullif(finalization_date,'') finalization_date,cpv_code,'da'::text src,null::bigint contract_id,
       ${read(q`closing_value`)} whole_value,0::numeric joint_full from marts.da_transactions
-    where closing_value>0 and closing_value<=${DA_PLAFOND_RON} and ${condition}`;
+    where closing_value>0 and ${condition}`;
   const contracts=q`select ${column} entity_id,${value},nullif(finalization_date,'') finalization_date,cpv_code,'contracts'::text src,contract_id,
       ${read(q`coalesce(contract_value_full,closing_value)`)} whole_value,case when n_winners>1 then ${read(q`coalesce(contract_value_full,closing_value)`)} else 0 end joint_full from marts.contract_transactions
     where closing_value>0 and ${condition}`;
@@ -73,7 +72,7 @@ const populationDescriptions=[
   "Anul, canalul de achiziții și diviziunea CPV schimbă măsurătorile, nu admiterea în grupul bazat pe populație. Filtrul județului restrânge teritoriul deservit al grupului automat.",
   "Membrii fără înregistrări eligibile rămân în listă cu date lipsă; nu presupunem cheltuieli zero. Mediana exclude entitatea analizată și membrii fără înregistrări. Sub cinci alți membri cu date, grupul este prea mic pentru interpretare comparativă.",
   "Valorile sunt valori înregistrate, nu plăți. {joint} Media pe înregistrare nu este un preț unitar. Un an încheiat nu garantează colectare completă. Diferențele nu stabilesc o neregulă.",
-  "Sunt incluse valori pozitive; achizițiile directe peste plafonul tehnic de 2 milioane lei sunt excluse, la fel contractele de peste 1 miliard lei a căror valoare e contrazisă de anunț sau semnalată ca greșită. Înregistrările fără an sau CPV utilizabil nu intră în măsurători.",
+  "Sunt incluse valori pozitive; achizițiile directe cu suma greșită în sursă, scoase prin decizie, sunt excluse, la fel contractele de peste 1 miliard lei a căror valoare e contrazisă de anunț sau semnalată ca greșită. Înregistrările fără an sau CPV utilizabil nu intră în măsurători.",
 ];
 /** Analytic shared gate and repeatable-read snapshot are required. Legacy receipts call the separate unchanged getter. */
 export async function getPeersInSnapshot(q:DbSql,raw:PeerInput,checkpoint:ConnectionsResult["checkpoint"],options:{allMembers?:boolean;memberId?:string}={}):Promise<PeersResult> {

@@ -74,7 +74,7 @@ export interface FactSample {
 export interface FactCoWinner { id: string | null; name: string }
 
 /** Why a row of the pair is outside the sums (final §4.5). */
-export type FactOutsideCategory = "framework" | "da_above" | "da_nonpositive" | "identity" | "above_cap" | "no_ron_value" | "kind";
+export type FactOutsideCategory = "framework" | "da_above" | "da_held" | "da_nonpositive" | "identity" | "above_cap" | "no_ron_value" | "kind";
 export interface FactOutsideRow {
   category: FactOutsideCategory;
   src: "da" | "contracts";
@@ -229,14 +229,16 @@ export const VERDICT_TIPS: Record<FactVerdict, string> = {
 export const FACT_TIPS = {
   share: "Partea relației din vânzările firmei și din achizițiile instituției, cu aceleași alegeri. Valori înregistrate, nu plăți.",
   competition: GLOSSARY["concurenta-oferte"].text,
-  excluded: "Filtru analitic, nu prag legal. Rândul rămâne vizibil, dar nu intră în sume.",
+  excluded: "Rândul rămâne vizibil, dar nu intră în sume.",
   undated: "Data din sursă e dinainte de arhivă (2018). Contractul intră în sume, dar nu primește an; o alegere de ani nu îl include.",
   frameworksInSums: "Această copie a datelor e calculată înaintea regulii care scoate plafoanele din sume: acordurile-cadru de aici sunt adunate. Un plafon nu e o comandă.",
 } as const;
 
 /** Why a row is outside the sums, after its value (final §4.5). */
 export const OUTSIDE_WHY: Record<Exclude<FactOutsideCategory, "framework">, string> = {
+  // Until the bound of 2 mil. lei on direct acquisitions was lifted (owner, 21 December 2026): saved answers carry it.
   da_above: "peste filtrul de 2 mil. lei",
+  da_held: "scoasă prin decizie: sumă greșită în sursă",
   da_nonpositive: "fără valoare pozitivă",
   identity: "identitate nesigură (publicare repetată în verificare)",
   above_cap: "valoare probabil greșită, ținut afară",

@@ -283,7 +283,7 @@ async function institutionPeers(sql: DbSql, focal: string, run: Runner): Promise
 
 async function firmPeers(sql: DbSql, focal: string, run: Runner): Promise<Found> {
   // Each branch on its own id index (the union of both read whole would scan every client's records: 11–28 s).
-  const da = (cols: Fragment, where: Fragment) => sql`select ${cols} from marts.da_transactions d where ${where} and d.closing_value > 0 and d.closing_value <= 2000000`;
+  const da = (cols: Fragment, where: Fragment) => sql`select ${cols} from marts.da_transactions d where ${where} and d.closing_value > 0`;
   const ct = (cols: Fragment, where: Fragment) => sql`select ${cols} from marts.contract_transactions d where ${where} and d.closing_value > 0`;
   const both = (cols: Fragment, where: Fragment) => sql`(${da(cols, where)} union all ${ct(cols, where)})`;
   const [main] = await run<{ div: string }>(sql`

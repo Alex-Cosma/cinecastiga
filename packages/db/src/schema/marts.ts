@@ -419,9 +419,10 @@ export const daTransactions = martsSchema.table(
     finalizationDate: text("finalization_date"),
     /** Per-DA flag codes that fired (da_round, da_above_ceiling), plus da_split for a split group's rows. */
     daFlags: text("da_flags").array(),
-    /** Recorded value is implausible (>2M cap, or ≥100× the estimate) — almost
-     *  always a data-entry typo (unit price with a thousands separator). Row
-     *  counts; its VALUE is excluded from sums and warned about in the UI. */
+    /** The recorded value is far from the catalogue's estimate (at least 100 times above it, or at most a
+     *  hundredth of it): a mark on the row, shown beside the value. The value counts; the rules that read single
+     *  prices or small slices (Radiografie, unit prices, the actors' relations) leave such rows out. An acquisition
+     *  taken out of the totals by a decision on its value is not in this table at all (migration 0135). */
     valueSuspect: boolean("value_suspect").notNull().default(false),
     /** „Pachet fără detalii” (owner, 3 December 2026; src/opaque-packages.ts): goods bought as packages, whose
      *  products and prices the record does not show. A description, not a signal; the value counts as any other. */

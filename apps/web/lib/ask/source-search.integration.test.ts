@@ -43,7 +43,6 @@ async function load(q: DbSql) {
     (105,'DA105',1,'Primaria Unu',13,'Delta Cluj SRL','Cluj','30190000-7','Echipamente de birou',900,'2025-06-01 10:00'),
     (106,'DA106',2,'Spitalul Județean Iași',null,'Spitalul Județean Iași','Iasi','30190000-7','Echipamente de birou',120.25,'2025-07-01 10:00'),
     (107,'DA107',1,'Primaria Unu',10,'Alfa SRL','Cluj','30190000-7','Echipamente de birou',80,'2023-07-01 10:00'),
-    (108,'DA108',2,'Spitalul Județean Iași',10,'Alfa SRL','Iasi','33600000-6','Produse farmaceutice',2500000,'2025-08-01 10:00'),
     (109,'DA109',2,'Spitalul Județean Iași',11,'Beta Medicamente SRL','Iasi','33600000-6','Produse farmaceutice',0,'2025-08-02 10:00'),
     (110,'DA110',1,'Primaria Unu',12,'Gama SA','Cluj',null,null,60,'2025-09-01 10:00')`;
   await q`insert into marts.contract_transactions (contract_id,contract_no,authority_id,authority_name,supplier_id,supplier_name,county,cpv_code,cpv_name,closing_value,finalization_date,ca_notice_id,n_winners,contract_value_full) values
@@ -56,7 +55,7 @@ async function load(q: DbSql) {
     await q`insert into marts.entity_profile (entity_id, role, name_display, n_das, n_contracts, total_ron_split)
       select g.id, ${role}, e.name_display, g.n_das, g.n_contracts, g.v from (
         select ${id} id, count(*) filter (where src = 'da')::int n_das, count(*) filter (where src = 'contracts')::int n_contracts, sum(cv) v from (
-          select authority_id, supplier_id, 'da' src, closing_value cv from marts.da_transactions where closing_value > 0 and closing_value <= 2000000
+          select authority_id, supplier_id, 'da' src, closing_value cv from marts.da_transactions where closing_value > 0
           union all select authority_id, supplier_id, 'contracts', closing_value from marts.contract_transactions where closing_value > 0
         ) x where ${id} is not null group by 1
       ) g join core.entities e on e.id = g.id`;
@@ -83,7 +82,7 @@ async function today(q: DbSql, where: Fragment, search: string) {
         select contract_id, contract_no, authority_id, authority_name, supplier_id, supplier_name, county, cpv_code, cpv_name, closing_value, finalization_date, 'contracts', contract_value_full
         from marts.contract_transactions
       ) d
-      where d.closing_value > 0 and (d.src = 'contracts' or d.closing_value <= 2000000) and ${where}
+      where d.closing_value > 0 and ${where}
         and strpos(lower(unaccent(concat_ws(' ', d.da_code, d.authority_name, d.supplier_name, d.cpv_name, d.cpv_code, d.county, d.ref_id::text))), ${fold(search)}) > 0
       order by d.src, d.ref_id, d.supplier_id nulls first
     ) f

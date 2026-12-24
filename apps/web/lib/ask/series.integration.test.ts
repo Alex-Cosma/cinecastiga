@@ -53,7 +53,6 @@ async function load(q: DbSql) {
       (107,3,13,'Iasi','30190000-7',2500.5,'2025-02-01 10:00'),
       (108,4,13,'Iasi','48000000-8',4000,'2025-08-01 10:00'),
       (109,4,10,'Iasi','33600000-6',1999999.99,'2025-09-01 10:00'),
-      (110,4,10,'Iasi','33600000-6',2000000.01,'2025-09-02 10:00'),
       (111,5,14,null,'45000000-7',800,'2024-11-01 10:00'),
       (112,3,13,'Iasi',null,120,'2025-01-15 10:00'),
       (113,1,14,'Cluj','90000000-7',0,'2025-01-01 10:00'),
@@ -77,9 +76,9 @@ async function load(q: DbSql) {
   for (const role of ["authority", "supplier"] as const) {
     const id = role === "authority" ? "authority_id" : "supplier_id";
     await q.unsafe(`update marts.entity_profile ep set
-        total_ron_split = coalesce((select sum(d.closing_value) from marts.da_transactions d where d.${id} = ep.entity_id and d.closing_value > 0 and d.closing_value <= 2000000), 0)
+        total_ron_split = coalesce((select sum(d.closing_value) from marts.da_transactions d where d.${id} = ep.entity_id and d.closing_value > 0), 0)
           + coalesce((select sum(c.closing_value) from marts.contract_transactions c where c.${id} = ep.entity_id and c.closing_value > 0), 0),
-        n_das = (select count(*) from marts.da_transactions d where d.${id} = ep.entity_id and d.closing_value > 0 and d.closing_value <= 2000000),
+        n_das = (select count(*) from marts.da_transactions d where d.${id} = ep.entity_id and d.closing_value > 0),
         n_contracts = (select count(*) from marts.contract_transactions c where c.${id} = ep.entity_id and c.closing_value > 0)
       where ep.role = '${role}'`);
   }
@@ -235,7 +234,7 @@ describe.runIf(Boolean(connection))("F3-rows: the evolution's options, „Din ca
       // 3. The bars' facts, live: an anchored selection reads its largest records; nationally they wait on the rollup.
       const largest = async (filters: string) => Object.fromEntries((await q.unsafe(`
         select k, max(v)::text v from (
-          select substr(finalization_date, 1, 4) k, closing_value v from marts.da_transactions where closing_value > 0 and closing_value <= 2000000 ${filters}
+          select substr(finalization_date, 1, 4) k, closing_value v from marts.da_transactions where closing_value > 0 ${filters}
           union all select substr(finalization_date, 1, 4), coalesce(contract_value_full, closing_value) from marts.contract_transactions where closing_value > 0 ${filters}
         ) x where k between '2024' and '2025' group by 1`) as unknown as { k: string; v: string }[]).map((r) => [r.k, Number(r.v)]));
       const barsCluj = barsOf(await barFacts(q, series({ ...Y, county: "Cluj" })));

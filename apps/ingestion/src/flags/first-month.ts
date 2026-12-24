@@ -1,4 +1,4 @@
-import { countedDa, cuiCorroborated, onrcIdentityBirthDate, repRoleLinksFirms, type DbSql } from "@seap/db";
+import { countedDa, cuiCorroborated, daValueHeld, onrcIdentityBirthDate, repRoleLinksFirms, type DbSql } from "@seap/db";
 import { daThresholdDateSql, daThresholdKeySql } from "./thresholds.js";
 
 type Fragment = ReturnType<DbSql>;
@@ -61,7 +61,7 @@ export interface FirstMonthTables {
  * `buyers` is the set of institutions that count, as (eid). A firm's case has a partner only when one institution
  * alone bought in the window (the evidence always names the largest one); an institution's case has the firm.
  */
-export function firstMonthCasesSql(sql: DbSql, limits: { maxPlausible: number; buyers: Fragment }, tables: FirstMonthTables = {}): Fragment {
+export function firstMonthCasesSql(sql: DbSql, limits: { buyers: Fragment }, tables: FirstMonthTables = {}): Fragment {
   const acquisitions = tables.acquisitions ?? sql`core.direct_acquisitions`;
   const registrations = tables.registrations ?? sql`(select entity_id, registered_on from marts.entity_profile where role = 'supplier')`;
   const thresholds = tables.thresholds ?? sql`core.risk_thresholds`;
@@ -88,7 +88,7 @@ export function firstMonthCasesSql(sql: DbSql, limits: { maxPlausible: number; b
   // rf-2026.27: the offline acquisitions too (countedDa); theirs is the day the notice was published.
   const accepted = sql`${countedDa(sql, "d")} and d.authority_entity_id is not null
     and d.supplier_entity_id <> d.authority_entity_id -- not a supplier (audit F12)
-    and d.closing_value > 0 and d.closing_value <= ${limits.maxPlausible}::numeric`;
+    and d.closing_value > 0 and not ${daValueHeld(sql, "d")}`;
   return sql`
     with firm as materialized (
       select r.entity_id s, r.registered_on reg from ${registrations} r where r.registered_on is not null

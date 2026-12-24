@@ -9,7 +9,7 @@ import type { PopulationCondition, QueryPopulation } from "../population";
  * Plain TypeScript for client and server.
  */
 
-/** The home page's direct-acquisition count states the analysis ceiling itself (predicates.ts DA_PLAFOND_RON). */
+/** The bound of 2 mil. lei that direct acquisitions had (lifted; predicates.ts LEGACY_DA_BOUND): a link saved then states it. */
 export const DA_BOUND_VALUE = "2000000";
 
 /**
@@ -106,9 +106,10 @@ export function selectionOrigin(population: QueryPopulation | undefined, hint?: 
 }
 
 /**
- * The home page's population on direct acquisitions, value ≤ 2 mil. lei: the
- * ceiling the engine applies to them anyway (compile.ts nationalDaBound). A
- * display rule, not a rewrite (plan §2.6): no chip, the spec stays as it is.
+ * The population of a link saved while direct acquisitions stopped at 2 mil. lei
+ * (the home page's count then stated the bound). The engine reads it as no
+ * condition (predicates.ts legacyDaBound). A display rule, not a rewrite (plan
+ * §2.6): no chip, the spec stays as it is.
  */
 export function isDaBoundPopulation(spec: { dataset?: string | undefined; population?: QueryPopulation | undefined }): boolean {
   const group = spec.population ? single(spec.population) : null;

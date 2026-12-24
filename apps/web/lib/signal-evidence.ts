@@ -1,4 +1,4 @@
-import { countedDa, cuiCorroborated, daActivityDate, onrcIdentityBirthDate, repRoleLinksFirms, type DbSql } from "@seap/db";
+import { countedDa, cuiCorroborated, daActivityDate, daValueHeldPublished, onrcIdentityBirthDate, repRoleLinksFirms, type DbSql } from "@seap/db";
 import { flagFindingLabel } from "./flags";
 import { numericSourceIds } from "./signal-sources";
 import { awardUrl, daUrl } from "./elicitatie";
@@ -48,7 +48,7 @@ export async function readSignalEvidence(sql: DbSql, id: string): Promise<Source
   // the supplier-side selections below leave it out, as the flag build does.
   // The population the money rules read (rf-2026.27): the acquisitions the totals count, the offline ones too, each
   // in the year of its activity day. December (da_year_end) reads the catalogue alone, as its rule does.
-  const eligibleDa = sql`${countedDa(sql, "da")} and da.closing_value > 0 and da.closing_value <= 2000000`;
+  const eligibleDa = sql`${countedDa(sql, "da")} and da.closing_value > 0 and not ${daValueHeldPublished(sql, "da")}`;
   const daYear = sql`extract(year from ${daActivityDate(sql, "da")})`;
   if (flag.subject_type === "da") {
     records = await readDaEvidence(sql, sql`da.id = ${flag.subject}`);

@@ -1,4 +1,4 @@
-import { daActivityDate, type DbSql } from "@seap/db";
+import { daActivityDate, daValueHeldPublished, type DbSql } from "@seap/db";
 import type { DrillRow } from "./ask/compile";
 import { sumDecimalStrings } from "./ask/evidence";
 import { roCount } from "./ro-count";
@@ -57,7 +57,7 @@ export async function readDaEvidence(sql: DbSql, where: ReturnType<DbSql>): Prom
       da.closing_value::text "originalValueExact",
       'da'::text src, da.sicap_da_id::text "refId", null::text "caNoticeId", null::text "tedPubnum",
       da.estimated_value_ron::text "estimatedValueRon", da.state,
-      da.closing_value is null or da.closing_value <= 0 or da.closing_value > 2000000 "valueSuspect",
+      da.closing_value is null or da.closing_value <= 0 or ${daValueHeldPublished(sql, "da")} "valueSuspect",
       null::int "nWinners", null::text "contractValueFull"
     from core.direct_acquisitions da
     left join core.entities a on a.id = da.authority_entity_id
