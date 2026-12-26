@@ -65,7 +65,7 @@ function heldDaTx(s: DbSql): Fragment {
     from marts.da_outside_totals o
     left join core.direct_acquisitions da on da.sicap_da_id = o.sicap_da_id
     left join core.entities a on a.id = o.authority_id
-    where o.reason in ('corrected', 'republished', 'aberrant', 'over_bound')
+    where o.reason in ('corrected', 'republished', 'aberrant', 'contract_repeat', 'over_bound')
   )`;
 }
 

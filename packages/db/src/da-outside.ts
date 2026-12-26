@@ -7,14 +7,15 @@ type OutsideSql = DbSql | Parameters<Parameters<DbSql['begin']>[1]>[0];
  * the firm's page in „În afara totalurilor”, with the reason in its own column, like the frameworks and the contracts
  * held for their value. Three kinds:
  *  - no value above zero ('no_value');
- *  - taken out by an administrator's decision on its value, shown with the kind of evidence ('corrected',
- *    'republished', 'aberrant'; this run's marts.da_value_review). 'over_bound' named the acquisitions above
+ *  - taken out by an administrator's decision, shown with the kind of evidence ('corrected', 'republished',
+ *    'aberrant' for its value; 'contract_repeat' for a notice that repeats a contract from a procedure further away
+ *    than the automatic rule links; this run's marts.da_value_review). 'over_bound' named the acquisitions above
  *    2,000,000 lei while that bound stood (until migration 0135); no row carries it any more;
  *  - a published notice that repeats a catalogue acquisition (linked: 'catalog_twin'; listed by SEAP under its
  *    catalogue filter: 'catalog_list') or a contract from a procedure ('contract_twin').
  * Refused or expired catalogue offers are not purchases and are not listed.
  */
-export const DA_OUTSIDE_REASONS = ['no_value', 'over_bound', 'corrected', 'republished', 'aberrant', 'catalog_twin', 'catalog_list', 'contract_twin'] as const;
+export const DA_OUTSIDE_REASONS = ['no_value', 'over_bound', 'corrected', 'republished', 'aberrant', 'contract_repeat', 'catalog_twin', 'catalog_list', 'contract_twin'] as const;
 export type DaOutsideReason = (typeof DA_OUTSIDE_REASONS)[number];
 
 /**
@@ -29,7 +30,7 @@ export async function buildDaOutsideTotals(q: OutsideSql): Promise<{ rows: numbe
     with found as materialized (
       select da.id, da.sicap_da_id, da.raw_id, da.authority_entity_id, da.supplier_entity_id, da.contract_object, da.cpv_code,
         da.acquisition_type, da.closing_value, da.award_notice_id, da.catalog_twin_da_id, da.contract_twin_id,
-        ${daActivityDate(q)} as counted_on, x.reason, vr.sicap_da_id is not null decided
+        ${daActivityDate(q)} as counted_on, x.reason, vr.sicap_da_id is not null decided, vr.contract_twin_nat_id
       from core.direct_acquisitions da
       left join marts.da_value_review vr on vr.sicap_da_id = da.sicap_da_id and vr.held
       cross join lateral (select case
@@ -52,7 +53,7 @@ export async function buildDaOutsideTotals(q: OutsideSql): Promise<{ rows: numbe
       f.cpv_code, cpv.name_ro, f.acquisition_type, f.closing_value,
       to_char(f.counted_on, 'YYYY-MM-DD'), f.award_notice_id is not null, f.reason,
       case when f.reason = 'catalog_twin' then f.catalog_twin_da_id when f.decided then d.evidence_da_id end,
-      case when f.reason = 'contract_twin' then k.ca_notice_contract_id end,
+      case when f.reason = 'contract_twin' then k.ca_notice_contract_id when f.reason = 'contract_repeat' then f.contract_twin_nat_id end,
       case when f.decided then nullif(d.note, '') end
     from found f
     join core.entities a on a.id = f.authority_entity_id

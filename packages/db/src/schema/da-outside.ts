@@ -23,6 +23,6 @@ export const daOutsideTotals=martsSchema.table('da_outside_totals',{
  /** The administrator's written reason. */
  note:text('note'),
 },t=>[
- check('da_outside_totals_reason',sql`${t.reason} in ('no_value','over_bound','corrected','republished','aberrant','catalog_twin','catalog_list','contract_twin')`),
+ check('da_outside_totals_reason',sql`${t.reason} in ('no_value','over_bound','corrected','republished','aberrant','contract_repeat','catalog_twin','catalog_list','contract_twin')`),
  index('dot_authority_idx').on(t.authorityId,t.recordDate),index('dot_supplier_idx').on(t.supplierId,t.recordDate),
 ]);

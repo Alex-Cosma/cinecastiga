@@ -54,5 +54,5 @@ export function daValueHeld(q: Query, alias = 'da') {
 export function daValueHeldPublished(q: Query, alias = 'da') {
   const a = q(alias);
   return q`coalesce(${a}.sicap_da_id = any (array(select o.sicap_da_id from marts.da_outside_totals o
-    where o.reason in ('corrected', 'republished', 'aberrant', 'over_bound'))), false)`;
+    where o.reason in ('corrected', 'republished', 'aberrant', 'contract_repeat', 'over_bound'))), false)`;
 }

@@ -46,6 +46,7 @@ const NAMED = 3;
 const REF_WORDS: Readonly<Record<string, string>> = {
   catalog_twin: "achiziția din catalog",
   contract_twin: "contractul",
+  contract_repeat: "contractul",
   corrected: "corecția",
   republished: "cealaltă publicare",
 };

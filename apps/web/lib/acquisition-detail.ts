@@ -79,7 +79,7 @@ export async function getAcquisitionContext(id: string, detail: AcquisitionDetai
   const year = Number((detail.finalizedAt ?? detail.publishedAt ?? "").slice(0, 4)) || null;
   type Row = {
     cpv_code: string | null; acquisition_type: string | null; county: string | null; minutes: number | null;
-    in_mart: boolean; held_reason: string | null; held_note: string | null; value_suspect: boolean | null; package: boolean | null; mart_value: string | null; fin_day: string | null;
+    in_mart: boolean; held_reason: string | null; held_note: string | null; held_contract: string | null; value_suspect: boolean | null; package: boolean | null; mart_value: string | null; fin_day: string | null;
     items: AcquisitionContext["items"]; flags: RecordFlag[];
     s_n: number | null; s_sum: string | null; s_ceiling: string | null; s_from: string | null; s_to: string | null;
     s_class: string | null; s_name: string | null; s_type: string | null;
@@ -89,7 +89,7 @@ export async function getAcquisitionContext(id: string, detail: AcquisitionDetai
       select d.cpv_code, d.acquisition_type, a.county,
         case when d.finalization_date >= d.publication_date
           then floor(extract(epoch from (d.finalization_date - d.publication_date)) / 60)::int end minutes,
-        dt.sicap_da_id is not null in_mart, o.reason held_reason, o.note held_note, dt.value_suspect, dt.package, dt.closing_value::text mart_value,
+        dt.sicap_da_id is not null in_mart, o.reason held_reason, o.note held_note, o.ref_contract_nat_id::text held_contract, dt.value_suspect, dt.package, dt.closing_value::text mart_value,
         left(dt.finalization_date, 10) fin_day,
         coalesce((select json_agg(json_build_object(
             'itemId', i.id::text, 'name', nullif(btrim(i.catalog_item_name), ''), 'cpvCode', i.cpv_code, 'quantity', i.quantity::text,
@@ -113,7 +113,7 @@ export async function getAcquisitionContext(id: string, detail: AcquisitionDetai
       left join core.entities a on a.id = d.authority_entity_id
       left join marts.da_transactions dt on dt.sicap_da_id = d.sicap_da_id
       left join marts.da_outside_totals o on o.sicap_da_id = d.sicap_da_id
-        and o.reason in ('corrected', 'republished', 'aberrant', 'over_bound')
+        and o.reason in ('corrected', 'republished', 'aberrant', 'contract_repeat', 'over_bound')
       left join marts.da_slicing s on s.authority_id = dt.authority_id and s.supplier_id = dt.supplier_id
       where d.sicap_da_id = ${id}` : Promise.resolve([] as Row[]),
     authorityId && supplierId && !supplierIsAuthority
@@ -136,6 +136,7 @@ export async function getAcquisitionContext(id: string, detail: AcquisitionDetai
     counted: inMart && value != null && value > 0,
     heldReason: r?.held_reason ?? null,
     heldNote: r?.held_note ?? null,
+    heldContractId: r?.held_contract ?? null,
     stateKind: daState(detail.state).kind,
     durationMinutes: r?.minutes == null ? null : Number(r.minutes),
     flags: (r?.flags ?? []).map((f) => ({ code: String(f.code), severity: f.severity == null ? null : Number(f.severity), evidence: f.evidence ?? null })),

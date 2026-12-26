@@ -174,6 +174,46 @@ describe.skipIf(!connection)('da-award-list:v1', () => {
     })).rejects.toBe(rollback);
   });
 
+  // Owner, 24 December 2026: a notice with the value of a procedure contract of the same pair, further away than the
+  // automatic rule links, is read by an administrator; taken out, it is listed with the contract it repeats.
+  it('a notice equal to a procedure contract comes to the review and leaves the totals only by a decision', async () => {
+    await insert('da-award-list:v1', page([item(901, { awardedValue: 250_000 }), item(902, { awardedValue: 99_000 }),
+      item(903, { awardedValue: 300_000 }), item(904, { awardedValue: 180_000 })]));
+    await runNormalize(connection!.db, q(), { only: 'da-award-list:v1' });
+    const [ids] = await q()`select (select id from core.entities where cui_canonical=${AUTHORITY}) a, (select id from core.entities where cui_canonical=${SUPPLIER}) s`;
+    const rollback = Error('rollback contract repeat fixture');
+    await expect(q().begin(async (tx) => {
+      await tx`set local time zone 'Europe/Bucharest'`;
+      await tx`truncate marts.contract_transactions, marts.da_value_review`;
+      await tx`delete from app.da_value_decisions`;
+      const contracts = await tx`insert into core.contracts(raw_id, ca_notice_contract_id)
+        select (select min(id) from raw.raw_documents), nat from unnest(array[990901, 990902, 990903, 990904, 990905]::bigint[]) nat
+        returning id, ca_notice_contract_id::int nat`;
+      const id = (nat: number) => contracts.find((c) => c.nat === nat)!.id;
+      // The notices are published on 12 June 2025. 901 has two contracts of its value: 131 days before (the nearest,
+      // the one shown) and 357 days before. 902 is under 100,000 lei, the contract of 903 is 407 days away and the
+      // contract beside 904 differs by half a leu: none of the three is in the review.
+      await tx`insert into marts.contract_transactions(contract_id,supplier_id,authority_id,closing_value,contract_value_full,n_winners,finalization_date) values
+        (${id(990901)},${ids!.s},${ids!.a},250000,250000,1,'2025-02-01'), (${id(990902)},${ids!.s},${ids!.a},250000,250000,1,'2024-06-20'),
+        (${id(990903)},${ids!.s},${ids!.a},99000,99000,1,'2025-06-01'), (${id(990904)},${ids!.s},${ids!.a},300000,300000,1,'2024-05-01'),
+        (${id(990905)},${ids!.s},${ids!.a},180000.5,180000.5,1,'2025-06-01')`;
+      const review = () => tx`select sicap_da_id::int id, held, reason, contract_twin_nat_id::int contract, contract_twin_days days
+        from marts.da_value_review order by sicap_da_id desc`;
+      expect(await buildDaValueReview(tx)).toEqual({ reviewed: 1, held: 0, added: 1 });
+      expect(await review()).toEqual([{ id: -901, held: false, reason: null, contract: 990901, days: 131 }]);
+      expect(await buildDaOutsideTotals(tx)).toEqual({ rows: 0, byValue: 0, twins: 0 });
+      // Decided: the notice is held, and the list outside the totals points at the contract.
+      await tx`insert into app.da_value_decisions(sicap_da_id,decision,reason,note,decided_by) values
+        (-901,'exclude','contract_repeat','Același contract, anunțat a doua oară.','test')`;
+      expect(await buildDaValueReview(tx)).toEqual({ reviewed: 1, held: 1, added: 0 });
+      expect(await review()).toEqual([{ id: -901, held: true, reason: 'contract_repeat', contract: 990901, days: 131 }]);
+      expect(await buildDaOutsideTotals(tx)).toEqual({ rows: 1, byValue: 1, twins: 0 });
+      expect(await tx`select sicap_da_id::int id, reason, ref_contract_nat_id::int ref_contract, ref_da_id, note from marts.da_outside_totals`).toEqual([
+        { id: -901, reason: 'contract_repeat', ref_contract: 990901, ref_da_id: null, note: 'Același contract, anunțat a doua oară.' }]);
+      throw rollback;
+    })).rejects.toBe(rollback);
+  });
+
   // Owner, 21 December 2026: what stays out of the totals is listed on the institution's and the firm's page, each
   // with its reason in a column of its own.
   it('the list outside the totals holds every acquisition no total counts, with its reason', async () => {

@@ -953,6 +953,13 @@
       "when": 1798020000000,
       "tag": "0135_da_bound_lifted",
       "breakpoints": true
+    },
+    {
+      "idx": 136,
+      "version": "7",
+      "when": 1798110000000,
+      "tag": "0136_da_contract_repeat",
+      "breakpoints": true
     }
   ]
 }

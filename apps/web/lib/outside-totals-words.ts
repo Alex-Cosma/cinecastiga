@@ -70,7 +70,7 @@ export const REVIEW_KIND_SHORT = "tip contrazis de titlu";
 export const OUTSIDE_REASONS = [
   "framework", "contract_framework", "calloff_framework", "framework_calloff", "stale",
   "value_held",
-  "corrected", "republished", "aberrant", "over_bound", "no_value",
+  "corrected", "republished", "aberrant", "contract_repeat", "over_bound", "no_value",
   "catalog_twin", "catalog_list", "contract_twin",
 ] as const;
 export type OutsideReason = (typeof OUTSIDE_REASONS)[number];
@@ -111,6 +111,12 @@ export const OUTSIDE_REASON_WORDS: Record<OutsideReason, ReasonWords> = {
     label: "Sumă aberantă",
     tip: "Suma nu poate fi reală pentru ce s-a cumpărat și pentru mărimea instituției. Nu intră în totaluri.",
     doubt: true,
+  },
+  // Decided record by record (owner, 24 December 2026): here „repetă” is the administrator's reading of the two.
+  contract_repeat: {
+    label: "Repetă un contract din procedură",
+    tip: "Anunțul are aceeași instituție, firmă și valoare ca un contract din procedură și e aceeași cumpărare. Numărăm contractul.",
+    doubt: false,
   },
   over_bound: {
     label: "Peste 2 milioane lei",

@@ -115,8 +115,12 @@ export default async function Acquisition({ params }: { params: Promise<{ id: st
     : !d.repeatsContract ? null
     // The facts, not „repetă” (owner, 21 December 2026): a few of these pairs may be two different purchases.
     : <>Nu intră în totaluri: aceeași instituție, firmă și valoare ca {d.repeatContractId ? <Link href={`/contracte/${d.repeatContractId}`} prefetch={false}>un contract din procedură</Link> : "un contract din procedură"}, la câteva zile distanță.</>;
+  // Taken out by a decision as the repeat of a contract (owner, 24 December 2026): the line links the contract.
+  const repeatDecided = x.heldReason === "contract_repeat" && x.heldContractId && outWhy && purchase && !x.counted && !sameParty
+    ? <>Nu intră în totaluri: repetă <Link href={`/contracte/${x.heldContractId}`} prefetch={false}>un contract</Link> <span style={{ whiteSpace: "nowrap" }}>din procedură <InfoMark title="Motivul" text={outWhy} /></span></>
+    : null;
   const notes = [
-    repeat ?? (!purchase || x.counted || sameParty ? null : outWhy ? outsideLine(held ? `Nu intră în totaluri: ${held.label.charAt(0).toLowerCase()}${held.label.slice(1)}` : "Nu intră în totaluri", outWhy) : "Nu intră în totaluri."),
+    repeat ?? repeatDecided ?? (!purchase || x.counted || sameParty ? null : outWhy ? outsideLine(held ? `Nu intră în totaluri: ${held.label.charAt(0).toLowerCase()}${held.label.slice(1)}` : "Nu intră în totaluri", outWhy) : "Nu intră în totaluri."),
     x.valueSuspect === true && purchase && "Valoare de verificat: diferă mult de estimare.",
     // The method page is Complet only (owner, 18 November 2026): its link goes, the note stays.
     sameParty && (purchase ? <>Furnizorul înregistrat este chiar instituția: neconcordanță în sursă. Rămâne în totalul instituției, nu la furnizori. <Link href="/metodologie#totaluri" data-only="complet">Cum se formează totalurile</Link></> : "Ofertantul înregistrat este chiar instituția: neconcordanță în sursă."),

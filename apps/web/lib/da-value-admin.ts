@@ -16,6 +16,8 @@ export interface ReviewedAcquisition {
   /** What the last run found. Null numbers: nothing to compare with. */
   reviewed: boolean; pairN: number; pairMax: string | null; authorityBestYear: string | null; supplierBestTurnover: string | null;
   estimate: string | null; twin: { id: string; factor: number; valueRon: string } | null; correction: { id: string; title: string } | null;
+  /** For a published notice: the pair's nearest counted contract from a procedure with exactly this value. */
+  contract: { id: string; days: number; title: string } | null;
   isNew: boolean;
   /** The proposal and the decision as they stand now; `pending` when the last run has not applied the decision yet. */
   proposal: ValueVerdict | null; decision: ValueVerdict | null; reason: DaValueReason | null; note: string;
@@ -39,6 +41,7 @@ export async function daValueReviewList(q: DbSql = db()): Promise<DaValueReviewL
       trim_scale(vr.authority_best_year)::text authority_best_year, trim_scale(vr.supplier_best_turnover)::text supplier_best_turnover,
       trim_scale(vr.estimate_ron)::text estimate, vr.twin_da_id::text twin_id, vr.twin_factor, trim_scale(tw.closing_value)::text twin_value,
       vr.correction_da_id::text correction_id, left(regexp_replace(coalesce(co.contract_object, ''), '\\s+', ' ', 'g'), 220) correction_title,
+      vr.contract_twin_nat_id::text contract_id, vr.contract_twin_days contract_days, left(regexp_replace(coalesce(kc.title, ''), '\\s+', ' ', 'g'), 220) contract_title,
       coalesce(vr.first_seen_at > 'epoch'::timestamptz, false) is_new,
       d.proposal, d.decision, d.reason, coalesce(d.note, '') note, d.evidence_da_id::text evidence_id, d.source_url, d.decided_by,
       vr.sicap_da_id is not null and d.decision is distinct from vr.decision pending
@@ -51,6 +54,7 @@ export async function daValueReviewList(q: DbSql = db()): Promise<DaValueReviewL
     left join marts.da_value_review vr on vr.sicap_da_id = k.id
     left join core.direct_acquisitions tw on tw.sicap_da_id = vr.twin_da_id
     left join core.direct_acquisitions co on co.sicap_da_id = vr.correction_da_id
+    left join core.contracts kc on kc.ca_notice_contract_id = vr.contract_twin_nat_id
     left join app.da_value_decisions d on d.sicap_da_id = k.id
     order by da.closing_value desc nulls last, k.id`;
   const list = rows.map((r): ReviewedAcquisition => ({
@@ -60,6 +64,7 @@ export async function daValueReviewList(q: DbSql = db()): Promise<DaValueReviewL
     supplierBestTurnover: text(r.supplier_best_turnover), estimate: text(r.estimate),
     twin: r.twin_id == null ? null : { id: String(r.twin_id), factor: Number(r.twin_factor ?? 0), valueRon: String(r.twin_value ?? "0") },
     correction: r.correction_id == null ? null : { id: String(r.correction_id), title: String(r.correction_title ?? "") },
+    contract: r.contract_id == null ? null : { id: String(r.contract_id), days: Number(r.contract_days ?? 0), title: String(r.contract_title ?? "") },
     isNew: r.is_new === true,
     proposal: (r.proposal as ValueVerdict | null) ?? null, decision: (r.decision as ValueVerdict | null) ?? null,
     reason: isDaValueReason(r.reason) ? r.reason : null, note: String(r.note ?? ""), evidenceId: text(r.evidence_id), sourceUrl: text(r.source_url),

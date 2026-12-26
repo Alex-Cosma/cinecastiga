@@ -141,6 +141,8 @@ export interface AcquisitionContext {
    *  written reason. 'over_bound' only until the first publication after the bound of 2 mil. lei was lifted. */
   heldReason: string | null;
   heldNote: string | null;
+  /** The public id of the contract it repeats, when that is the decision's reason (/contracte/<id>). */
+  heldContractId: string | null;
   /** "accepted" counts; "refused" / "unaccepted" are offers that never became purchases. */
   stateKind: "accepted" | "refused" | "unaccepted" | "other";
   /** Publication → finalization, whole minutes (null when a timestamp is missing or the order is inverted). */

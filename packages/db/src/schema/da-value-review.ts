@@ -8,7 +8,7 @@ import {martsSchema} from './marts.js';
 export const daValueDecisions=appSchema.table('da_value_decisions',{
  sicapDaId:bigint('sicap_da_id',{mode:'bigint'}).primaryKey(),
  proposal:text('proposal'),decision:text('decision'),
- /** Why it is out: 'corrected', 'republished' or 'aberrant'. */
+ /** Why it is out: 'corrected', 'republished', 'aberrant' or 'contract_repeat'. */
  reason:text('reason'),
  /** The written reason, shown on the site. */
  note:text('note').notNull(),
@@ -20,7 +20,7 @@ export const daValueDecisions=appSchema.table('da_value_decisions',{
 },t=>[
  check('da_value_decision',sql`${t.decision} in ('exclude','keep')`),
  check('da_value_proposal',sql`${t.proposal} in ('exclude','keep')`),
- check('da_value_reason',sql`${t.reason} in ('corrected','republished','aberrant')`),
+ check('da_value_reason',sql`${t.reason} in ('corrected','republished','aberrant','contract_repeat')`),
  check('da_value_some_answer',sql`${t.decision} is not null or ${t.proposal} is not null`),
  check('da_value_excluded_reason',sql`coalesce(${t.decision}, ${t.proposal}) <> 'exclude' or ${t.reason} is not null`),
 ]);
@@ -41,9 +41,12 @@ export const daValueReview=martsSchema.table('da_value_review',{
  twinDaId:bigint('twin_da_id',{mode:'bigint'}),twinFactor:integer('twin_factor'),
  /** A notice of the same institution whose object names this acquisition's number. */
  correctionDaId:bigint('correction_da_id',{mode:'bigint'}),
+ /** For a published notice: the nearest counted contract of the pair with exactly this value (its public id) and the
+  * days between the two (migration 0136). */
+ contractTwinNatId:bigint('contract_twin_nat_id',{mode:'bigint'}),contractTwinDays:integer('contract_twin_days'),
  firstSeenAt:timestamp('first_seen_at',{withTimezone:true}).notNull().defaultNow(),
 },t=>[
  check('da_value_review_decision',sql`${t.decision} in ('exclude','keep')`),
- check('da_value_review_reason',sql`${t.reason} in ('corrected','republished','aberrant')`),
+ check('da_value_review_reason',sql`${t.reason} in ('corrected','republished','aberrant','contract_repeat')`),
  check('da_value_review_held',sql`${t.held} = coalesce(${t.decision} = 'exclude', false)`),
 ]);

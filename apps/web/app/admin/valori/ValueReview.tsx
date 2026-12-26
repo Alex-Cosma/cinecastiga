@@ -30,6 +30,7 @@ function Evidence({r}: {r: ReviewedAcquisition}) {
   const lines: React.ReactNode[] = [];
   if (r.correction) lines.push(<><strong>Corecție a instituției:</strong> <a href={`/achizitii/${r.correction.id}`} target="_blank" rel="noopener noreferrer">{r.correction.title || `anunțul ${r.correction.id}`}</a></>);
   if (r.twin) lines.push(<><strong>Aceeași pereche, de {r.twin.factor.toLocaleString('ro-RO')} ori mai puțin:</strong> <a href={`/achizitii/${r.twin.id}`} target="_blank" rel="noopener noreferrer">{lei(r.twin.valueRon)}</a></>);
+  if (r.contract) lines.push(<><strong>Aceeași valoare ca un contract din procedură, la {r.contract.days === 1 ? 'o zi' : `${r.contract.days.toLocaleString('ro-RO')}${r.contract.days >= 20 ? ' de' : ''} zile`}:</strong> <a href={`/contracte/${r.contract.id}`} target="_blank" rel="noopener noreferrer">{r.contract.title || `contractul ${r.contract.id}`}</a></>);
   if (r.pairMax) lines.push(<>Perechea: {r.pairN === 1 ? 'o altă achiziție, ' : r.pairN > 1 ? `${r.pairN.toLocaleString('ro-RO')} alte achiziții, ` : ''}cel mult {lei(r.pairMax)} <span className="value-quiet">({times(r.valueRon, r.pairMax)})</span></>);
   else lines.push(<span className="value-quiet">Perechea nu are alte înregistrări.</span>);
   if (r.authorityBestYear) lines.push(<>Cel mai bun an al instituției: {lei(r.authorityBestYear)} <span className="value-quiet">({times(r.valueRon, r.authorityBestYear)})</span></>);
@@ -74,7 +75,7 @@ export default function ValueReview() {
   const proposed = shown.filter((r) => r.decision === null && r.proposal !== null);
   const pick = (next: Show) => { setShow(next); setPage(1); setDraft(null); setConfirmAll(false); };
   const edit = (r: ReviewedAcquisition) => setDraft({
-    id: r.id, reason: r.reason ?? (r.correction ? 'corrected' : r.twin ? 'republished' : 'aberrant'), note: r.note,
+    id: r.id, reason: r.reason ?? (r.correction ? 'corrected' : r.twin ? 'republished' : r.contract ? 'contract_repeat' : 'aberrant'), note: r.note,
     evidenceId: r.evidenceId ?? r.correction?.id ?? r.twin?.id ?? '', sourceUrl: r.sourceUrl ?? '',
   });
   const state = (r: ReviewedAcquisition) => r.decision === 'exclude' ? `Scoasă din totaluri${r.decidedBy ? ` de ${r.decidedBy}` : ''}`
@@ -86,7 +87,7 @@ export default function ValueReview() {
       {data && <span className="subtle">{data.waiting} de decis · {data.excluded} scoase · {data.kept} rămân</span>}
       <button type="button" className="text-button people-reload" disabled={busy} onClick={() => void load()}>Actualizează</button>
     </div>
-    <p className="section-description">Aici hotărăști ce achiziții directe ies din totaluri pentru că au valoarea greșită: doar cu dovezi foarte bune. Cele scoase rămân pe pagina instituției și a firmei, cu motivul. O decizie intră în totaluri la următoarea procesare.</p>
+    <p className="section-description">Aici hotărăști ce achiziții directe ies din totaluri pentru că au valoarea greșită sau repetă un contract din procedură: doar cu dovezi foarte bune. Cele scoase rămân pe pagina instituției și a firmei, cu motivul. O decizie intră în totaluri la următoarea procesare.</p>
     {error && <p className="people-alert" role="alert">{error}</p>}
     {!data && !error && <p className="value-quiet" role="status">Se încarcă lista…</p>}
     {data && <>
