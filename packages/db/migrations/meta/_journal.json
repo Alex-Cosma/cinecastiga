@@ -960,6 +960,13 @@
       "when": 1798110000000,
       "tag": "0136_da_contract_repeat",
       "breakpoints": true
+    },
+    {
+      "idx": 137,
+      "version": "7",
+      "when": 1798200000000,
+      "tag": "0137_notice_frameworks_others",
+      "breakpoints": true
     }
   ]
 }

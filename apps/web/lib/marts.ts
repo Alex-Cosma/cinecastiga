@@ -1192,7 +1192,8 @@ export interface ContractDetail {
   reviewReason: string | null;
   nonAdditive: boolean;
   /** Why a publication without a SEAP type is read as a framework: 'notice_total' (its notice's total leaves it out,
-   * beside call-offs) or 'title' („Acordul-cadru…”); null when the source's type or the plain title rule says so. */
+   * beside call-offs), 'notice_others' (the same, beside publications that carry no mark either) or 'title'
+   * („Acordul-cadru…”); null when the source's type or the plain title rule says so. */
   frameworkRule: string | null;
   excludedIdentity: string | null;
   /** Held out of the totals by the last processing run's value review: above 1 mld. lei and not admitted, or of any

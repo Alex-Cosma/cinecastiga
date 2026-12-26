@@ -108,10 +108,10 @@ export async function runMarts(
     await q`set local time zone 'Europe/Bucharest'`;
     // Contracts above the value cap (owner, 19 November 2026, contract-reporting-6): this run's answer for each one,
     // from the guard and the administrators' decisions, before anything counts contracts.
-    // Frameworks recorded as contracts (owner, 27 November 2026, contract-reporting-8): this run's reading of the
+    // Frameworks recorded as contracts (owner, 27 November and 23 December 2026, contract-reporting-9): this run's reading of the
     // notices, before the value review and everything else that asks what a publication is.
     const frameworks = await buildNoticeFrameworks(q);
-    log(`marts frameworks read from their notices: ${frameworks.frameworks} (${frameworks.byNoticeTotal} by the notice's total, ${frameworks.byTitle} by the title), ${frameworks.value} lei`);
+    log(`marts frameworks read from their notices: ${frameworks.frameworks} (${frameworks.byNoticeTotal} by the notice's total beside call-offs, ${frameworks.byNoticeOthers} by the notice's total beside unmarked publications, ${frameworks.byTitle} by the title), ${frameworks.value} lei`);
     const review = await buildContractValueReview(q);
     log(`marts contract values under review: ${review.above} (${review.admitted} counted, ${review.held} held, ${review.added} new)`);
     await q`
